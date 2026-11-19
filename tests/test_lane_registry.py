@@ -69,11 +69,11 @@ def among(lanes, keep):
     return [x for x in lanes if x in keep]
 
 
-# The lanes that take the GPU in turn, each unit in Conflicts= with the others: all but the speech lane,
-# which runs on the CPU beside any of them (install-speech.sh, "WHY THE CPU"), and which the switch does
-# not drive. The cockpit starts and stops its unit since v1.58.0 (its Speech card), with sudoers lines of
-# its own: SPEECH below.
-TURNS = [x for x in LANES if LANES[x]["kind"] != "speech"]
+# The lanes that take the GPU in turn, each unit in Conflicts= with the others: all but the speech lane
+# and the embed lane, which run on the CPU beside any of them (install-speech.sh, "WHY THE CPU";
+# install-embeddings.sh), and which the switch does not drive. The cockpit starts and stops the speech
+# lane's unit since v1.58.0 (its Speech card), with sudoers lines of its own: SPEECH below.
+TURNS = [x for x in LANES if LANES[x]["kind"] not in ("speech", "embed")]
 # the lanes install.sh's --with-<lane> and --no-<lane> name
 FLAGGED = family(flags=True)
 # and the speech lane, which install.sh installs by a step of its own since v1.58.0 (speech_step): it has the
@@ -872,8 +872,8 @@ class TheRegistryIsWellFormed(unittest.TestCase):
         for lane, f in LANES.items():
             with self.subTest(lane):
                 self.assertEqual(set(f), fields)
-                self.assertIn(f["kind"], ("text", "image", "video", "speech", "transcribe"))
-                self.assertIn(f["engine"], ("sglang", "vllm", "llamacpp", "diffusion", "own"))
+                self.assertIn(f["kind"], ("text", "image", "video", "speech", "transcribe", "embed"))
+                self.assertIn(f["engine"], ("sglang", "vllm", "llamacpp", "diffusion", "own", "tei"))
                 self.assertTrue(set(f["heavy_64"]) <= set(f["targets"]))
                 self.assertTrue(f["fits_64"] or not f["heavy_64"], "a lane that does not fit has no heavy target")
                 self.assertTrue(f["engine"] == "vllm" or not f["b12x"], "b12x is vLLM's")
@@ -952,7 +952,7 @@ class ThePartialSourcesSayTheSame(unittest.TestCase):
         where = f"{py_line(rel, 'ENGINES')} ENGINES"
         # every engine the cockpit names, the speech lane's (its own server) not among them
         p.same(where, engines.ENGINES, [UNIT[x] for x in LANES if LANES[x]["engine"] != "own"])
-        label = {"sglang": "SGLang", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusion": "SGLang Diffusion"}
+        label = {"sglang": "SGLang", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusion": "SGLang Diffusion", "tei": "TEI"}
         for unit, e in engines.ENGINES.items():
             f = LANES.get(LANE_OF_UNIT.get(unit))
             if f and e["engine"] != label.get(f["engine"]):
@@ -1215,7 +1215,12 @@ class TheOtherScriptsSayTheSame(unittest.TestCase):
             # llama-server names it with --alias, having no --served-model-name (its common/arg.cpp)
             served, at = finds(t.name, body, r"--(?:served-model-name|alias) (\S+)")
             ports, at_port = finds(t.name, body, r"--port ([^\s'\"]+)")
-            if f["kind"] != "text":
+            if f["kind"] == "embed":
+                # TEI names its one model itself (--served-model-name, the name clients ask for on /v1/embeddings),
+                # on the port of its own the unit gives it
+                if served != ["pplx-embed-v1-0.6b"]:
+                    p.append(f"{at} --served-model-name {served}, the embed lane serves pplx-embed-v1-0.6b, once")
+            elif f["kind"] != "text":
                 if served or "__PORT__" in ports:
                     p.append(f"{t.name}: {lane} serves no text, and says {served} {ports}")
             elif t.name in launched:
