@@ -386,13 +386,13 @@ class EveryListNamesThemAll(unittest.TestCase):
         consts = {}
         for tree in trees.values():
             for node in tree.body:
-                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value in ENGINE:
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value in ENGINE | EMBED:
                     for t in node.targets:
                         if isinstance(t, ast.Name):
                             self.assertEqual(consts.setdefault(t.id, node.value.value), node.value.value, t.id)
         self.assertLessEqual({"IMAGE_UNIT", "VIDEO_UNIT", "KOLIBRI_UNIT", "NEMOTRON_UNIT", "NEMOTRON_SUPER_UNIT",
                               "FLASH_LOCAL_UNIT", "ORNITH_UNIT", "FLASH_UNSLOTH_UNIT", "IMAGE_H3_UNIT", "TRANSCRIBE_UNIT",
-                              "LFM25_UNIT", "LFM3_UNIT", "INKLING_UNIT"},
+                              "LFM25_UNIT", "LFM3_UNIT", "INKLING_UNIT", "EMBED_UNIT"},
                              set(consts), consts)
 
         def unit_of(e):
@@ -410,7 +410,7 @@ class EveryListNamesThemAll(unittest.TestCase):
                     items = [k for k in node.keys if k is not None]
                 else:
                     continue
-                named = {unit_of(e) for e in items} & ENGINE
+                named = {unit_of(e) for e in items} & (ENGINE | EMBED)
                 name = assigned.get(id(node))
                 if checked(named, name):
                     read[f"{p.name}:{node.lineno}"] = named
