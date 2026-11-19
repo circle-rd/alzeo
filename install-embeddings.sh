@@ -104,8 +104,6 @@ EMBED_CPUS=0-4,10-14
 EMBED_MAX_BATCH_TOKENS=8192
 # The model whole, 2.38 GB of weights and 17 MB of small files, rounded up: the room its fetch asks.
 EMBED_GB=3
-# Its image's pull at the peak, rounded up (to be measured on the first pull).
-IMAGE_GB=2
 
 # The lane's port, read back as install-transcribe.sh reads its (the unit is this lane's only
 # record; the cockpit's Load re-renders, it does not invent). No bind variable: without a key,
@@ -124,20 +122,24 @@ HF_CACHE="${HF_CACHE:-$(unit_hf_cache "$INSTALLED" $TEXT_UNITS 2>/dev/null || tr
 
 model_files(){ printf '%s\n' "$EMBED_FILE" $EMBED_SMALL; }
 missing_gb(){
-  local f blob size need=0 repo="$HF_CACHE/hub/models--${EMBED_MODEL//\//--}"
+  # fsize and miss, never size or need: lanes.sh's own size-of and need are arrays there, and a
+  # scalar of the same name in this file is SC2178's whole story (the review of 2026-11-19).
+  local f blob fsize miss=0 repo="$HF_CACHE/hub/models--${EMBED_MODEL//\//--}"
   while read -r f; do
-    blob="$repo/blobs/${f##*=}"; blob="${blob%:*}"; size="${f##*:}"
-    if [ ! -f "$blob" ] || [ "$(stat -c %s "$blob" 2>/dev/null || echo 0)" != "$size" ]; then
-      need=$(( need + size ))
+    blob="$repo/blobs/${f##*=}"; blob="${blob%:*}"; fsize="${f##*:}"
+    if [ ! -f "$blob" ] || [ "$(stat -c %s "$blob" 2>/dev/null || echo 0)" != "$fsize" ]; then
+      miss=$(( miss + fsize ))
     fi
   done < <(model_files)
-  echo $(( (need + 999999999) / 1000000000 ))
+  echo $(( (miss + 999999999) / 1000000000 ))
 }
 fetch_model(){
   mkdir -p "$HF_CACHE"
   [ -z "${HF_TOKEN:-}" ] || export HF_TOKEN
+  local files=()
+  mapfile -t files < <(model_files)
   HF_HUB_DOWNLOAD_TIMEOUT=30 python3 -I "$HERE/gguf-fetch.py" "$HF_CACHE" "$EMBED_MODEL" "$EMBED_REV" \
-      $(model_files) \
+      "${files[@]}" \
     || die "the model of $EMBED_MODEL could not be fetched (the line above says why). Causes: no internet, Hugging Face throttling an unauthenticated download (set HF_TOKEN=<your token>), a pinned revision removed upstream, or a permission error in $HF_CACHE. Re-running resumes."
 }
 

@@ -160,6 +160,17 @@ class TheStagedUnit(unittest.TestCase):
                          "/mnt/asked/huggingface")
 
 
+class TheStaticChecks(unittest.TestCase):
+    def test_the_installer_passes_shellcheck_as_the_ci_runs_it(self):
+        """The blind review of 2026-11-19 left the branch's static check RED: SC2034 (IMAGE_GB
+        never read), SC2178 (need and size, arrays in lanes.sh, scalars here) and SC2046 (an
+        unquoted $(model_files)). The CI checks every script together, which is what made
+        lanes.sh's arrays leak into this installer's variables: this pair reproduces it."""
+        r = subprocess.run(["shellcheck", "-S", "warning", str(INSTALLER), str(REPO / "lanes.sh")],
+                          capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class ThePins(unittest.TestCase):
     def test_the_pins_stand_at_column_0(self):
         for name in ("EMBED_MODEL", "EMBED_REV", "EMBED_IMAGE", "EMBED_FILE", "EMBED_MEMORY",

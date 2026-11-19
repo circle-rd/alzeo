@@ -116,7 +116,6 @@ class TheRelay(unittest.TestCase):
             f'[ "$*" = "is-active --quiet qwen38-embed.service" ] && exit {0 if embed_active else 3}\n'
             "exit 3\n")
         (fake / "systemctl").chmod(0o755)
-        dead = localports.held(self)
         env = dict(os.environ,
                    UPSTREAM=f"http://127.0.0.1:{self.text.server_port}",
                    EMBED_UPSTREAM=f"http://127.0.0.1:{self.tei.server_port}",
