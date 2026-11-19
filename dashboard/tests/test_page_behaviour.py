@@ -2466,7 +2466,7 @@ class TheLoadWindowFollowsAStepToItsEnd(unittest.TestCase):
         self.assertNotIn("\x1b", r["at25"]["live"][0])
         self.assertEqual(r["after"]["cls"][0], "done", r["after"])
         self.assertEqual(r["after"]["live"][0], "", "the live line goes once the step is done")
-        self.assertEqual(r["after"]["actions"], ["switch", "unit"], "the step after the download ran")
+        self.assertEqual(r["after"]["actions"], ["lane_load"], "one server-owned action ran the whole chain")
 
     def test_a_failed_step_says_so_and_stops_the_chain(self):
         r = run(self, self.BODY + r"""
@@ -2478,7 +2478,7 @@ class TheLoadWindowFollowsAStepToItsEnd(unittest.TestCase):
         """)
         self.assertEqual(r["after"]["cls"][0], "fail", r["after"])
         self.assertIn("Step 1 failed with exit code 1. Its log is in the dock.", r["after"]["status"])
-        self.assertEqual(r["after"]["actions"], ["switch"], "nothing ran after the failed step")
+        self.assertEqual(r["after"]["actions"], ["lane_load"], "the server owns the chain")
 
     def test_a_job_the_cockpit_forgot_is_said_unknown_not_failed(self):
         r = run(self, self.BODY + r"""
@@ -2493,7 +2493,7 @@ class TheLoadWindowFollowsAStepToItsEnd(unittest.TestCase):
         self.assertEqual(r["after"]["cls"][0], "fail", r["after"])
         self.assertIn("is no longer known to the cockpit (restarted?), so how it ended is unknown", r["after"]["status"])
         self.assertIn("The Now view and Logs say where the lane is", r["after"]["status"])
-        self.assertEqual(r["after"]["actions"], ["switch"], r["after"])
+        self.assertEqual(r["after"]["actions"], ["lane_load"], r["after"])
 
 
 class ALoadThatEndsOnARestartEndsWithIt(unittest.TestCase):
@@ -2551,14 +2551,13 @@ class TheLoadWindowCanBeHiddenWhileItsStepsRun(unittest.TestCase):
         """)
         self.assertEqual(r["during"], {"label": "Hide", "disabled": False}, r)
         self.assertTrue(r["hidden"], "Hide puts the window away")
-        self.assertEqual(r["actions"], ["switch", "unit"], "the next step ran with the window hidden")
+        self.assertEqual(r["actions"], ["lane_load"], "the server-owned load ran on with the window hidden")
 
     def test_nothing_else_starts_while_a_hidden_load_runs(self):
         r = run(self, self.BODY + r"""
         running('j1', 30, 'downloading'); await __advance(1000);
         $('sh-cancel').click(); await __settle();
-        job(null, [done('j1', 'switch')]);              // between two steps: no job runs
-        await __advance(600); await __settle();
+        running('j1', 90, 'downloading'); await __advance(500);
         askAction('flush_cache', {});
         report({scrim: $('scrim').hidden, toast: toastText(), mode: SHEET && SHEET.mode});
         """)
@@ -2571,11 +2570,10 @@ class TheLoadWindowCanBeHiddenWhileItsStepsRun(unittest.TestCase):
         showView('library');
         running('j1', 30, 'downloading'); await __advance(1000);
         $('sh-cancel').click(); await __settle();
-        job(null, [done('j1', 'switch')]); await __advance(2000); await __settle(); await __advance(1000);
-        job(null, [done('j2', 'unit'), done('j1', 'switch')]); await __advance(2000); await __settle(); await __advance(2000);
+        job(null, [done('j1', 'lane_load')]); await __advance(2000); await __settle(); await __advance(1000);
         report({view: activeView, sheet: SHEET, scrim: $('scrim').hidden, toast: toastText(), actions: state().actions});
         """)
-        self.assertEqual(r["actions"], ["switch", "unit"], r)
+        self.assertEqual(r["actions"], ["lane_load"], r)
         self.assertEqual(r["view"], "library", "the page stays where the person went")
         self.assertIsNone(r["sheet"])
         self.assertTrue(r["scrim"])
@@ -2595,26 +2593,24 @@ class TheLoadWindowCanBeHiddenWhileItsStepsRun(unittest.TestCase):
         self.assertIn("Step 1 failed with exit code 1", r["status"])
         self.assertEqual((r["label"], r["go"]), ("Cancel", "Retry from here"))
 
-    def test_between_two_steps_the_job_button_stays_and_brings_the_window_back(self):
+    def test_while_the_job_runs_the_job_button_brings_the_window_back(self):
         r = run(self, self.BODY + r"""
         running('j1', 30, 'downloading'); await __advance(1000);
         $('sh-cancel').click(); await __settle();
-        job(null, [done('j1', 'switch')]);              // the next step is posted, its job not seen yet
-        await __advance(600); await __settle();
-        const between = {pip: !$('jobpip').hidden, what: txt('jobpip-what')};
+        running('j1', 90, 'downloading'); await __advance(500);
+        const during = {pip: !$('jobpip').hidden, what: txt('jobpip-what')};
         $('jobpip').click(); await __settle();
-        report({between, back: !$('scrim').hidden, pipAfter: !$('jobpip').hidden});
+        report({during, back: !$('scrim').hidden});
         """)
-        self.assertEqual(r["between"], {"pip": True, "what": "Load Qwen3.8 27B abliterated NVFP4 · edp1096: between steps"}, r)
+        self.assertTrue(r["during"]["pip"], r)
+        self.assertIn("Qwen3.8 27B abliterated NVFP4 · edp1096", r["during"]["what"], r)
         self.assertTrue(r["back"])
-        self.assertFalse(r["pipAfter"], "the window is back and no job runs: the button has nothing left to bring back")
 
     def test_the_job_button_goes_once_a_hidden_load_has_ended(self):
         r = run(self, self.BODY + r"""
         running('j1', 30, 'downloading'); await __advance(1000);
         $('sh-cancel').click(); await __settle();
-        job(null, [done('j1', 'switch')]); await __advance(2000); await __settle(); await __advance(1000);
-        job(null, [done('j2', 'unit'), done('j1', 'switch')]); await __advance(2000); await __settle(); await __advance(2000);
+        job(null, [done('j1', 'lane_load')]); await __advance(2000); await __settle(); await __advance(1000);
         report({pip: !$('jobpip').hidden, sheet: SHEET});
         """)
         self.assertFalse(r["pip"], "nothing runs and no load waits: no job button")
@@ -2737,17 +2733,19 @@ class TheLoadWindowCanBeHiddenWhileItsStepsRun(unittest.TestCase):
         """)
         self.assertTrue(r["done"], "a predicate that threw twice, then held, ended the wait")
 
-    def test_a_refused_step_says_the_refusal_not_an_error(self):
-        r = run(self, self.BODY + r"""
-        // step 1 was posted by the body already: the next action, step 2, is refused by a gate
+    def test_a_refused_load_says_the_refusal_not_an_error(self):
+        r = run(self, r"""
         __fetch = async url => url === '/api/csrf' ? __response(200, {token: 't'})
           : url === '/api/action' ? __response(409, {reasons: ['the gate says no']})
           : new Promise(() => {});
-        """ + self.HIDE + r"""
-        job(null, [done('j1', 'switch')]); await __advance(2000); await __settle(); await __advance(1000);
+        const units = JSON.parse(JSON.stringify(UNITS));
+        feed({config: CONFIG, units, lifecycle: life({'qwen38-sglang.service': eng('stopped', {target: 'stock'}),
+                                                      'qwen38-flash.service': eng('stopped', {target: 'flash'})})});
+        askJourney('uncensored');
+        $('sh-go').click(); await __settle();
         report({status: txt('sh-status'), back: !$('scrim').hidden});
         """)
-        self.assertEqual(r["status"], "Step 2 refused: the gate says no", r)
+        self.assertEqual(r["status"], "Step 1 refused: the gate says no", r)
         self.assertTrue(r["back"])
 
     def test_going_to_the_login_does_not_ask(self):
@@ -3319,7 +3317,7 @@ class TheBoxItIs(unittest.TestCase):
                     box: {cls: %s, name: 'ASUS Ascent GX10', fits, targets}, cpu_pct: {cpu: 1}, load: [0, 0, 0], disks: {}}});
     const notes = BIG.map(u => BAYS.get(u).note.textContent);
     showView('lanes');
-    const install = [...document.querySelectorAll('#view-lanes dt')].filter(d => d.textContent === 'Install').map(d => d.nextSibling.textContent);
+    const install = [...document.querySelectorAll('#lanes-list dt')].filter(d => d.textContent === 'Install').map(d => d.nextSibling.textContent);
     BAYS.get('qwen38-flash.service').root.click();
     const toast = toastText();
     // the 27B card's versions, and the Image and Video views of a box without those lanes
@@ -4284,7 +4282,6 @@ class TheTranscriptionTab(unittest.TestCase):
         self.assertTrue(r["sentAudio"].startswith("data:audio/wav;base64,"))
         self.assertTrue(r["sentName"].endswith(".wav"))
         self.assertGreater(r["sentLen"], 100000)      # the whole WAV went out, not a stub
-
 
 if __name__ == "__main__":
     unittest.main()

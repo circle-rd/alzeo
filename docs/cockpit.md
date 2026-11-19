@@ -82,7 +82,7 @@ named in `QWEN38_TLS_CERT` (a proxy that speaks TLS is spoken to over TLS on loo
 
 ![The Lanes view: each lane with its maker's mark, every version it can load in one row of buttons with the one serving marked in green, its Load or Stop button, its facts and its last five boots](img/cockpit-lanes.png)
 
-*Lanes: each lane with what it serves, its engine, what its boot takes here and one button that loads it: switch, stop, start, each step asking first and showing its command. More, on a card, has the rest: its checkpoint, its last boots and the KV pool each one won. The bar over them shows one kind of lane, or the installed ones, and goes to the one that serves.*
+*Lanes: each lane with what it serves, its engine, what its boot takes here and one button that loads it: switch, stop, start, asked once and run as one server-owned job (a sign-out or a closed tab no longer stops it between two steps). More, on a card, has the rest: its checkpoint, its last boots and the KV pool each one won. The bar over them shows one kind of lane, or the installed ones, and goes to the one that serves. The Speech and the two embedding lanes have their own cards: they run on the CPU beside the lane that serves and never take its place.*
 
 A lane installed on demand says so on its card (built at its first Load): its Load builds it first,
 as you, with no sudo (`./prepare-lane.sh <lane>`, with the target it loads for the two Qwen lanes,
