@@ -1,0 +1,79 @@
+# The embeddings lane: pplx-embed v1 0.6B on the CPU, beside every lane
+
+Perplexity's `pplx-embed-v1-0.6b`, 0.6B in float32 with mean pooling, served by Hugging Face's
+text-embeddings-inference (TEI) on the CPU, on a port of its own (30028) and on 127.0.0.1 alone, answering
+`/v1/embeddings` in the OpenAI shape. It is a lane beside every lane, like the
+[speech lane](speech-lane.md): its engine never touches the GPU, so it runs beside whichever lane serves,
+its Load stops nothing, and nothing stops for it. The need it serves is an indexing service (discussion #69:
+one embedding at the start of a task, the queries of an agent beside it), for which the CPU's throughput is
+enough, and a GPU engine would contend with generation.
+
+## Why this model, and why TEI
+
+The model's own card documents the engine ("Text Embeddings Inference v1.9.2+ is required"), and TEI's
+candle backend serves the pplx architecture natively (`backends/candle/src/models/pplx1.rs` at v1.9.4):
+bidirectional attention read from the config, mean pooling imposed, the model's int8 output as it ships.
+vLLM does not know the architecture and llama.cpp has no supported GGUF conversion of it (issue
+llama.cpp 20055); the conversions that exist force the causal Qwen3 attention, which embeds wrong vectors.
+
+## Why no key, and why through the proxy
+
+TEI 1.9.4 writes its whole argument list to the journal at start (`router/src/main.rs`, `api_key`
+unredacted), so no key is passed to it, and it listens on 127.0.0.1 alone: the only door to it from the
+network is the [keepalive proxy](operations.md) on :30001, which checks the box's key on `/v1/embeddings`
+as on every client route, and relays it to the lane only while its unit is active (a stopped lane answers
+503, `engine_unavailable`, not a connection refused). Clients keep one base URL and one key, the box's,
+for chat and embeddings alike; `/v1/models` is unchanged and names no embeddings model. Programs on the
+box reach the engine directly on its port, with no key, as they do the speech lane's routes.
+
+## Installing, loading, removing
+
+It is installed by default and prepared at its first Load, as the image lane and the video lane are: a
+plain `./install.sh` puts its unit in, and its first Load pulls TEI's image (about 1 GB) and fetches the
+model (about 2.4 GB in float32, into the Hugging Face cache), then enables it at boot and starts it, with
+no sudo and nothing stopped. `./install.sh --with-embeddings` installs it whole now and proves it, and
+`--no-embeddings` leaves it out of the run that passes it. A 64 GB DGX Spark holds it: its container is
+capped by its cgroup, not by the pool the engine lanes share.
+
+```bash
+./prepare-lane.sh embeddings        # TEI's image and the model, with no sudo (the cockpit's first Load runs it)
+./install-embeddings.sh --uninstall  # its unit and its container; the model and the image stay, said
+```
+
+## Memory: capped by its cgroup, pinned to the A725 cores
+
+Its 2.22 GB of fp32 weights and its runtime sit in host memory, inside the cap its unit's cgroup sets
+(`--memory` and `--memory-swap` equal, 8g at this pin): a batch whose attention cost grows past the cap
+kills this container alone, never the box. Its CPUs are the A725 cores (`--cpuset-cpus 0-4,10-14`), never
+the X925 the text engines' busy threads run on, and `--max-batch-tokens` (8192 at this pin) bounds one
+batch's tokens. The three values are the pins of the day the lane landed, to be set by the measure
+(`EMBED_MEMORY`, `EMBED_CPUS`, `EMBED_MAX_BATCH_TOKENS` in `install-embeddings.sh`); none of its numbers
+on this page is measured yet.
+
+## The pins
+
+The image is pinned by its digest (the arm64 build: `cpu-1.9.4` is amd64 only), the model at its revision,
+each file by its sha256 (the safetensors) or its git oid (the small files), the way the speech lane pins
+its GGUF. `check-pins.sh` asks the Hub's LFS pointers every day.
+
+| what | pinned |
+|---|---|
+| the image | `ghcr.io/huggingface/text-embeddings-inference@sha256:798cd761...` (cpu-arm64-1.9.4) |
+| the model | `perplexity-ai/pplx-embed-v1-0.6b` at `2c4d510dd4a732063c31a0f70193e35067b51fd8`, float32, 1024 dimensions |
+
+## What the cockpit shows
+
+The Lanes view carries its card, **pplx-embed v1 0.6B**, with Load like the other lanes on demand. Its
+state is TEI's own `/health`, which the cockpit does not even ask: the card says ready when the unit runs,
+stopped when it does not, with no boot to parse and no belt to feed. Its Load prepares what it lacks,
+puts an update that waited in place, then enables it at boot and starts it: no switch drives it, and the
+lane that serves serves throughout. Its journal is one button away, as any lane's.
+
+## Limits
+
+- **No chat route**: it serves embeddings alone, so no served name in opencode and no proxy ceiling; the
+  proxy relays `/v1/embeddings` and nothing else of it.
+- **Nothing measured yet**: the ready time, the throughput and the memory at rest are the measure's to
+  come; the cgroup cap, the cpuset and the batch bound are provisional pins, said as such above.
+- **One embedding model**: the lane serves pplx-embed v1 0.6B and no other; a second model is a second
+  lane's question, not a target of this one.
