@@ -60,6 +60,14 @@ Ten roles, nothing else:
    shared: a conversation stays on the box that holds its prefix, a new one goes to the box with the
    fewest requests in flight (v6.52, docs/pair.md).
 
+v6.62: POST /v1/embeddings goes to the embeddings lane's engine (TEI, on 127.0.0.1:30028,
+EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text engine as before
+otherwise: a box without the lane keeps the 404 it always had. The route keeps the identity
+wall and its key (TEI has no authentication of its own and never listens beyond loopback), and
+it alone is relayed there: the size guard and the served-name rewrite are the text engine's,
+TEI has its own tokenizer and its own bounds, and the text engine may be absent. /v1/models
+does not change (decision of the review of the embeddings lane's conception, 2026-11-19).
+
 v6.62: the Inkling 2 Mini lane, on SGLang under the name inkling-2-mini, is a lane of the pair's routes, its template
 reads a reasoning effort itself, none included (its lowest, 0.0), so a request's "none" reaches it as it came instead of
 becoming the Qwen templates' enable_thinking false, which it does not read (it reasoned at its default, high), and POST
@@ -580,6 +588,9 @@ _VIDEO_SEEN = {"ts": -1e9, "active": False}
 # and the NVIDIA Nemotron Transcribe lane (v6.59), a speech recognizer on a port of its own
 TRANSCRIBE_UNIT = "qwen38-transcribe.service"
 _TRANSCRIBE_SEEN = {"ts": -1e9, "active": False}
+# and the embeddings lane (v6.62), TEI on the CPU beside every lane, on a port of its own
+EMBED_UNIT = "qwen38-embed.service"
+_EMBED_SEEN = {"ts": -1e9, "active": False}
 
 
 def _lane_active(unit: str, seen: dict) -> bool:
@@ -605,6 +616,12 @@ def video_lane_serving():
 
 def transcribe_lane_serving():
     return _lane_active(TRANSCRIBE_UNIT, _TRANSCRIBE_SEEN)
+
+
+def embed_lane_serving():
+    """True while the embeddings lane's unit is active: its engine answers /v1/embeddings on
+    EMBED_UPSTREAM, and the route is relayed to it (v6.62)."""
+    return _lane_active(EMBED_UNIT, _EMBED_SEEN)
 
 
 # ── Holding a request while its engine comes back (v6.28, role 6) ──────────
@@ -821,6 +838,9 @@ def engine_gone_reason():
 # may legitimately point at this port.
 BIND          = os.environ.get("PROXY_BIND", "0.0.0.0").strip() or "0.0.0.0"
 UPSTREAM      = os.environ.get("UPSTREAM", "http://127.0.0.1:30000")
+# the embeddings lane's engine (TEI), on the port of its own: /v1/embeddings is relayed there
+# while the lane is active (embed_lane_serving), and nowhere else goes to it
+EMBED_UPSTREAM = os.environ.get("EMBED_UPSTREAM", "http://127.0.0.1:30028")
 KEEPALIVE_S   = float(os.environ.get("KEEPALIVE_S", "10"))
 MAX_SILENCE_S = float(os.environ.get("MAX_SILENCE_S", "3600"))
 CLIENT_IO_S   = float(os.environ.get("CLIENT_IO_S", "900"))   # write blocked toward a frozen client
@@ -7528,6 +7548,13 @@ class H(BaseHTTPRequestHandler):
         self._t_pair = time.monotonic()
         if self._pair_routed(body, route):     # role 10: another box, or a refusal of the pair
             return
+        # v6.62: the embeddings route goes to the embeddings lane's engine while it serves, and
+        # only it: the guards below read the text engine's shapes (its tokenizer, its served
+        # name, its rid), none of which TEI speaks, and the text engine may be absent altogether.
+        # The wall and the door have already checked this request's key, as on every client route.
+        if self.command == "POST" and route == "/v1/embeddings" and embed_lane_serving():
+            self._embed_relay(body)
+            return
         self._prompt_fp = prompt_fingerprint(body, route)       # role 9
         if self._prompt_fp:
             self._say_resent()
@@ -8826,6 +8853,40 @@ class H(BaseHTTPRequestHandler):
                 + ("enable_thinking false" if ORNITH_EFFORTS[level] == "off"
                    else "enable_thinking true, unless the request names enable_thinking itself"))
         return body
+
+    def _embed_relay(self, body):
+        """POST /v1/embeddings to the embeddings lane's engine, whole (v6.62): TEI answers one
+        JSON body, no stream, so the answer is read whole and relayed as it came, status and all.
+        No Authorization is sent to it: TEI has no key (none may be passed to it, its journal
+        would print one), and this request's key has already been checked at the wall. The
+        engine that did not answer is a 503 the client can retry, as the text engine's is."""
+        host = urllib.parse.urlsplit(EMBED_UPSTREAM)
+        conn = None
+        try:
+            conn = http.client.HTTPConnection(host.hostname, host.port or 80, timeout=CLIENT_IO_S)
+            conn.request("POST", "/v1/embeddings", body=body,
+                         headers={"Content-Type": "application/json",
+                                  "Content-Length": str(len(body)), "Connection": "close"})
+            resp = conn.getresponse()
+            out = resp.read()
+            status, ctype = resp.status, (resp.getheader("Content-Type") or "application/json")
+        except (OSError, http.client.HTTPException) as e:
+            log(f"{self._peer} REFUSED /v1/embeddings: the embeddings lane's engine did not answer ({e})")
+            self._plain(503, {"Content-Type": "application/json", "Retry-After": "10"},
+                        json.dumps({"error": {"type": "engine_unavailable",
+                                              "message": f"keepalive-proxy: the embeddings lane's engine did not "
+                                                         f"answer (qwen38-embed.service on {EMBED_UPSTREAM}): "
+                                                         f"try again"}}).encode())
+            self._done("503 embed engine unreachable")
+            return
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        self._plain(status, {"Content-Type": ctype}, out)
+        self._done("ok embeddings" if status < 400 else f"{status} embeddings")
 
     def _forward(self, body, count_only):
         """The request from the size guard to its answer. None once it is answered. When the
