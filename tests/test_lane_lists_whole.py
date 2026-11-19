@@ -69,7 +69,10 @@ OTHER_TEXT = TEXT & NOT_SGLANG
 SGLANG_TEXT = TEXT - NOT_SGLANG
 # the vLLM lanes whose engine runs b12x, as their installers say: the cockpit's table of that family
 B12X = {u for u in VLLM if "b12x" in (REPO / f"install-{u[len('qwen38-'):-len('.service')]}.sh").read_text()}
-# the lanes whose unit mounts the Hugging Face cache (the flash lane's launcher mounts it for its unit)
+# the lanes whose unit mounts the Hugging Face cache (the flash lane's launcher mounts it for its unit).
+# The embed lane mounts it too, a CPU lane beside the engines: not one of ENGINE (no Conflicts=), as
+# the speech lane is not, and its model is fetched into the cache it mounts (install-embeddings.sh).
+EMBED = {"qwen38-embed.service"}
 HF_UNITS = {("qwen38-flash.service" if t.name == "qwen38-flash-launch.sh.template"
              else t.name[:-len(".template")].replace("qwen38-sglang-1m.", "qwen38-sglang.").replace("qwen38-sglang-64.", "qwen38-sglang."))
             for t in REPO.glob("qwen38-*.template")
@@ -313,9 +316,13 @@ def js_literals(text: str):
 class TheLanesAreWhatTheTemplatesSay(unittest.TestCase):
     def test_the_lanes_and_their_families_are_found(self):
         self.assertGreaterEqual(len(ENGINE), 9, ENGINE)
-        for family in (LANE_BEFORE, CONFORMITY, HF_UNITS):
+        for family in (LANE_BEFORE, CONFORMITY):
             self.assertGreaterEqual(len(family), 3, family)
             self.assertTrue(family < ENGINE, family)
+        # the embed lane mounts the cache and is no engine: the one lane of HF_UNITS outside ENGINE
+        self.assertGreaterEqual(len(HF_UNITS), 3, HF_UNITS)
+        self.assertTrue(HF_UNITS <= ENGINE | EMBED, HF_UNITS)
+        self.assertLessEqual(EMBED, HF_UNITS)
         self.assertTrue(DIFFUSION <= ENGINE)
         self.assertEqual(VLLM, {"qwen38-kolibri.service", "qwen38-nemotron.service",
                                 "qwen38-nemotron-super.service", "qwen38-flash-local.service",

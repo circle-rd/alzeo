@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""The embeddings lane (install-embeddings.sh): the unit its --stage writes, its pins, and the
+shape its engine runs in.
+
+pplx-embed-v1-0.6b on Hugging Face's TEI, on the CPU beside every lane: no Conflicts=, no key
+(TEI 1.9.4 writes its arguments to the journal unredacted), 127.0.0.1 alone, its container capped
+by its cgroup and pinned to the A725 cores, the Hugging Face cache mounted read-only and offline.
+--stage runs the installer as written, in a throwaway home, with no sudo and no docker.
+"""
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+INSTALLER = REPO / "install-embeddings.sh"
+TEXT = INSTALLER.read_text()
+UNIT = "qwen38-embed.service"
+TEMPLATE = (REPO / "qwen38-embed.service.template").read_text()
+PINS = {k: v.strip('"') for k, v in (ln.split("=", 1) for ln in TEXT.splitlines()
+                                     if re.match(r"^EMBED_[A-Z_]+=", ln))}
+MODEL = PINS["EMBED_MODEL"]
+REV = PINS["EMBED_REV"]
+IMAGE = PINS["EMBED_IMAGE"]
+
+
+def exec_command(unit: str) -> str:
+    """The ExecStart command as systemd runs it: the lines a backslash ends joined."""
+    i = unit.index("ExecStart=/usr/bin/docker run")
+    return unit[i:unit.index("\n", unit.index("--port"))].replace("\\\n", " ")
+
+
+class TheStagedUnit(unittest.TestCase):
+    def setUp(self):
+        self.t = pathlib.Path(tempfile.mkdtemp(prefix="embed-stage-"))
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.home = self.t / "home"
+        self.cfg = self.home / ".config" / "qwen38"
+        self.cfg.mkdir(parents=True)
+        (self.cfg / "api-key").write_text("test-key\n")
+        self.units = self.t / "units"
+        self.units.mkdir()
+        self.hf = self.t / "hf"
+        self.out = self.t / "stage.service"
+
+    def stage(self, env=None):
+        e = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "LANES_UNIT_DIR": str(self.units), **(env or {})}
+        r = subprocess.run(["bash", str(INSTALLER), "--stage", str(self.out)],
+                           capture_output=True, text=True, env=e, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def a_unit_mounting(self, unit, cache):
+        (self.units / unit).write_text(
+            f"ExecStart=/bin/bash -c 'exec /usr/bin/docker run --rm --name {unit[:-len('.service')]} "
+            f"-v {cache}:/root/.cache/huggingface:ro x'\n")
+
+    def test_it_serves_the_pinned_model_at_the_pinned_revision_on_the_pinned_image(self):
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        cmd = exec_command(self.out.read_text())
+        self.assertIn(IMAGE, cmd)
+        self.assertIn(f"--model-id {MODEL}", cmd)
+        self.assertIn(f"--revision {REV}", cmd)
+        self.assertIn("--dtype float32", cmd)
+        self.assertIn("--pooling mean", cmd)
+        self.assertIn("--served-model-name pplx-embed-v1-0.6b", cmd)
+
+    def test_no_key_and_loopback_only(self):
+        """TEI 1.9.4 logs its argument list unredacted, so no key is passed to it, and without one
+        it never listens beyond 127.0.0.1: the proxy is the only door to it (the review of the
+        conception, 2026-11-19)."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        unit = self.out.read_text()
+        self.assertNotIn("api-key", unit)
+        self.assertNotIn("API_KEY", unit)
+        self.assertNotIn("--api-key", unit)
+        self.assertNotIn("Authorization", unit)
+        cmd = exec_command(unit)
+        self.assertIn("--hostname 127.0.0.1", cmd)
+        for bind in re.findall(r"(?:--host(?:name)?\s+|Host=)(?!127\.0\.0\.1)\S+", unit):
+            self.fail(f"the lane listens beyond loopback: {bind}")
+
+    def test_its_container_is_capped_by_its_cgroup_and_pinned_to_the_small_cores(self):
+        """A runaway (an attention of the order of n^2 on a long input) kills this container
+        alone, never the box (the unified pool's livelock), and a busy text engine never shares
+        the big cores with it."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        cmd = exec_command(self.out.read_text())
+        mem = re.search(r"--memory (\S+) --memory-swap (\S+)", cmd)
+        self.assertIsNotNone(mem, "the container has no cgroup memory cap")
+        self.assertEqual(mem.group(1), mem.group(2), "--memory and --memory-swap differ: the cap would swap, not kill")
+        self.assertEqual(mem.group(1), PINS["EMBED_MEMORY"])
+        self.assertIn(f"--cpuset-cpus {PINS['EMBED_CPUS']}", cmd)
+        self.assertIn(f"--max-batch-tokens {PINS['EMBED_MAX_BATCH_TOKENS']}", cmd)
+
+    def test_the_cache_is_mounted_read_only_and_the_engine_reads_it_offline(self):
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        unit = self.out.read_text()
+        self.assertIn("-e HF_HUB_OFFLINE=1", unit)
+        m = re.search(r"-v (\S+):/root/\.cache/huggingface:ro", unit)
+        self.assertIsNotNone(m, "the Hugging Face cache is not mounted read-only")
+        self.assertEqual(m.group(1), str(self.hf) if "HF_CACHE" in (out or "") else str(self.home / ".cache" / "huggingface"))
+
+    def test_it_runs_beside_every_lane(self):
+        """No Conflicts=: the lane never takes the GPU, so nothing stops for it and it stops for
+        nothing (the speech lane's shape, not the engine lanes')."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        unit = self.out.read_text()
+        self.assertNotIn("\nConflicts=", "\n" + unit)
+
+    def test_the_port_and_its_override(self):
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--port 30028", exec_command(self.out.read_text()))
+        rc, out = self.stage(env={"EMBED_PORT": "30128"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--port 30128", exec_command(self.out.read_text()))
+
+    def test_the_preflight_names_the_model_and_leaves_the_unit_failed(self):
+        """TEI reads the model offline, so a model that is not whole is a start with no reason to
+        retry: 78 leaves the unit failed with the line that says what to do."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        unit = self.out.read_text()
+        pre = re.search(r"ExecStartPre=/bin/bash -c '(.*?)'\n", unit)
+        self.assertIsNotNone(pre, "the unit checks nothing before it starts")
+        self.assertIn(f"snapshots/{REV}", pre.group(1))
+        self.assertIn("model.safetensors", pre.group(1))
+        self.assertIn("exit 78", pre.group(1))
+        self.assertIn("RestartPreventExitStatus=78", unit)
+
+    def test_the_cache_the_text_lanes_mount_is_the_one_it_fetches_into(self):
+        """A box whose cache lives on another disk (docs/external-disk.md: HF_CACHE=/mnt/ssd/huggingface
+        ./install.sh) keeps the model there, read the way the lanes beside it read theirs."""
+        self.a_unit_mounting("qwen38-sglang.service", "/mnt/ssd/huggingface")
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(re.search(r"-v (\S+):/root/\.cache/huggingface:ro", self.out.read_text()).group(1),
+                         "/mnt/ssd/huggingface")
+
+    def test_its_own_unit_keeps_priority_over_the_text_lanes(self):
+        self.a_unit_mounting(UNIT, "/mnt/own/huggingface")
+        self.a_unit_mounting("qwen38-sglang.service", "/mnt/ssd/huggingface")
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(re.search(r"-v (\S+):/root/\.cache/huggingface:ro", self.out.read_text()).group(1),
+                         "/mnt/own/huggingface")
+
+    def test_hf_cache_in_the_environment_wins_over_every_unit(self):
+        self.a_unit_mounting("qwen38-sglang.service", "/mnt/ssd/huggingface")
+        rc, out = self.stage(env={"HF_CACHE": "/mnt/asked/huggingface"})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(re.search(r"-v (\S+):/root/\.cache/huggingface:ro", self.out.read_text()).group(1),
+                         "/mnt/asked/huggingface")
+
+
+class ThePins(unittest.TestCase):
+    def test_the_pins_stand_at_column_0(self):
+        for name in ("EMBED_MODEL", "EMBED_REV", "EMBED_IMAGE", "EMBED_FILE", "EMBED_MEMORY",
+                     "EMBED_CPUS", "EMBED_MAX_BATCH_TOKENS"):
+            self.assertIn(name, PINS, f"{name} is not pinned at column 0")
+
+    def test_the_measured_values_say_they_are_provisional(self):
+        """EMBED_MEMORY, EMBED_CPUS and EMBED_MAX_BATCH_TOKENS come from the measure
+        (essai-tei.sh); until it runs, the installer says so above them."""
+        self.assertIn("PROVISIONAL", TEXT)
+
+    def test_the_model_is_pplx_embed_v1_06b_at_its_pinned_revision(self):
+        self.assertEqual(MODEL, "perplexity-ai/pplx-embed-v1-0.6b")
+        self.assertEqual(REV, "2c4d510dd4a732063c31a0f70193e35067b51fd8")
+        self.assertRegex(IMAGE, r"^ghcr\.io/huggingface/text-embeddings-inference@sha256:[0-9a-f]{64}$")
+
+    def test_the_safetensors_is_pinned_by_its_sha256_and_its_size(self):
+        sha, size = PINS["EMBED_FILE"].split("=")[1].split(":")
+        self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        self.assertEqual(int(size), 2384233112)
+
+    def test_the_uninstall_keeps_the_model_and_says_so(self):
+        self.assertIn("the model is kept", TEXT)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,12 +6,16 @@ image or venv. llama.cpp's server image has no Python (the server stage of its .
 is a CUDA runtime, curl and llama-server: read at b12291, 2026-11-12), and the host has no
 huggingface_hub. A llama.cpp lane serves a few files of a GGUF repository that holds many (every
 quantization of the model, hundreds of GB), each pinned by its sha256 and its size, the way the speech
-lane pins its GGUF (install-speech.sh). This fetches those files and nothing else, at the pinned
+lane pins its GGUF (install-speech.sh). The embed lane's small files come the same way, pinned by
+their git blob oid (40 hex digits, the name huggingface_hub gives a blob it keeps outside LFS) and
+their size: their content is checked by size alone, the oid being the Hub's own tree, not a digest of
+the bytes (install-embeddings.sh). This fetches those files and nothing else, at the pinned
 revision, into the cache's own layout: blobs/<sha256>, the name huggingface_hub gives a file it keeps
 in LFS, and snapshots/<revision>/<path>, a relative link to it. A file huggingface_hub fetched before
 is the same file here, with not one byte downloaded again, and one fetched here is the same for it.
 
     gguf-fetch.py HF_HOME REPO REVISION PATH=SHA256:SIZE [PATH=SHA256:SIZE ...]
+    (a small file's pin is its git oid: PATH=OID:SIZE, 40 hex digits)
 
 A file whose blob is in the cache with its size answers without the network (a Load on a box that
 holds it, offline or throttled): its content is checked when it is downloaded, as huggingface_hub
@@ -43,6 +47,7 @@ import urllib.request
 ATTEMPTS = 5
 CHUNK = 8 << 20
 SHA = re.compile(r"[0-9a-f]{64}")
+OID = re.compile(r"[0-9a-f]{40}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -58,8 +63,9 @@ def spec(text):
     parts = path.split("/")
     if not sep or not path or path.startswith("/") or any(p in ("", ".", "..") for p in parts):
         raise argparse.ArgumentTypeError(f"{text}: not PATH=SHA256:SIZE with a path inside the repository")
-    if not SHA.fullmatch(sha) or not size.isdigit() or int(size) <= 0:
-        raise argparse.ArgumentTypeError(f"{text}: the sha256 is 64 lowercase hex digits and the size a number of bytes")
+    if not (SHA.fullmatch(sha) or OID.fullmatch(sha)) or not size.isdigit() or int(size) <= 0:
+        raise argparse.ArgumentTypeError(f"{text}: the digest is 64 (sha256) or 40 (a git oid) lowercase hex "
+                                         f"digits and the size a number of bytes")
     return path, sha, int(size)
 
 
@@ -215,7 +221,7 @@ def fetch_one(hf_home, repo, rev, path, sha, size, timeout, say):
                 say(f"download interrupted ({type(e).__name__}), resuming ({attempt}/{ATTEMPTS})...")
                 time.sleep(10)
         got = digest(part)
-        if got != sha:
+        if len(sha) == 64 and got != sha:
             os.unlink(part)
             raise Refused(f"{path} does not match its pinned sha256 (got {got[:12]}, pinned {sha[:12]}): not kept")
         os.chmod(part, 0o644)
@@ -254,7 +260,7 @@ def main(argv=None, say=say_line):
     ap.add_argument("hf_home", help="the Hugging Face home: its hub/ holds the cache")
     ap.add_argument("repo")
     ap.add_argument("rev", help="the pinned commit, 40 hex digits")
-    ap.add_argument("files", nargs="+", type=spec, metavar="PATH=SHA256:SIZE")
+    ap.add_argument("files", nargs="+", type=spec, metavar="PATH=SHA256:SIZE")   # a small file: PATH=OID:SIZE
     a = ap.parse_args(argv)
     if not REPO.fullmatch(a.repo):
         raise Refused(f"{a.repo}: not a repository id (owner/name)")
