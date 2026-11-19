@@ -94,6 +94,11 @@ eval "$l3line"
 # The Inkling 2 Mini lane's: Thinking Machines' checkpoint and SGLang's inkling-2-mini image, pulled as published.
 iline="$(grep -E '^INKLING_(REPO|REV|IMAGE)=' "$REPO_DIR/install-inkling.sh")"
 eval "$iline"
+# The embeddings lane's: Perplexity's model at its revision (its safetensors by the LFS pointer's
+# sha256, the way the Unsloth GGUF lane's parts are checked) and Hugging Face's TEI image on
+# ghcr.io, which nothing checked either (found in review, 2026-11-19).
+eline="$(grep -E '^EMBED_(MODEL|REV|IMAGE|FILE)=' "$REPO_DIR/install-embeddings.sh")"
+eval "$eline"
 # The speech lane's: llama.cpp's commit, each recognizer's two GGUF at its revision with the
 # sha256 the install checks, and Kokoro's two files, which nothing checked either (found in the
 # audit of 2026-10-16). Each recognizer size is a branch of install-speech.sh's case on
@@ -497,6 +502,10 @@ echo "Liquid AI LFM3 lane"
 check_model  lfm3           "$LFM3_REPO" "$LFM3_REV"
 echo "Inkling 2 Mini lane"
 check_model  inkling        "$INKLING_REPO" "$INKLING_REV"
+echo "Embeddings lane"
+esha="${EMBED_FILE##*=}"; esha="${esha%%:*}"
+check_model  embed          "$EMBED_MODEL" "$EMBED_REV" "model.safetensors" "$esha"
+check_image  embed-tei      "$EMBED_IMAGE"
 echo "Speech lane"
 check_commit speech-llama-cpp ggml-org/llama.cpp "$LLAMA_CPP_PIN"
 for size in $ASR_SIZES; do
