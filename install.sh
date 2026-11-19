@@ -595,6 +595,8 @@ WITH_LFM3=0
 NO_LFM3=0
 WITH_INKLING=0
 NO_INKLING=0
+WITH_EMBEDDINGS=0
+NO_EMBEDDINGS=0
 ALL_WEIGHTS=0
 PLAN_ONLY=0
 # --recommended (v1.36.0): every setting the list before step 1 compares, but the site's (the
@@ -653,6 +655,8 @@ while [ $# -gt 0 ]; do
     --no-lfm3) NO_LFM3=1 ;;
     --with-inkling) WITH_INKLING=1 ;;
     --no-inkling) NO_INKLING=1 ;;
+    --with-embeddings) WITH_EMBEDDINGS=1 ;;
+    --no-embeddings) NO_EMBEDDINGS=1 ;;
     --all-weights) ALL_WEIGHTS=1 ;;
     --with-claude-warmup)
       echo "NOTE: --with-claude-warmup was removed in v1.3 (the repo's client story moved to opencode)."
@@ -673,6 +677,7 @@ Usage: ./install.sh [--no-start] [--no-service] [--no-opencode | --with-opencode
                    [--no-lfm25 | --with-lfm25]
                    [--no-lfm3 | --with-lfm3]
                    [--no-inkling | --with-inkling]
+                   [--no-embeddings | --with-embeddings]
                    [--no-speech | --with-speech]
                    [--all-weights] [--plan] [--recommended]
 
@@ -704,7 +709,8 @@ else 45), the Liquid AI LFM2.5 24B-A2B lane (Liquid AI's mixture of
 experts and its draft, on SGLang, in the 27B lane's image: 26 beside it,
 else 74), the Liquid AI LFM3 lane (Liquid AI's LFM3 1.7B, on vLLM's
 own nightly image: 41) and the Inkling 2 Mini lane (Thinking Machines' looped
-mixture of experts, on SGLang's own image for it: 75). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
+mixture of experts, on SGLang's own image for it: 75) and the pplx-embed v1 0.6B lane (Perplexity's
+embeddings model, on TEI, on the CPU beside every lane: 3). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
 of disk, about 39 GB of
 downloads (about 6 to 7 minutes at 100 MB/s). A lane installed whole (--all-weights, --with-<lane>)
 that does not fit on the disk is left out and named at the end, with the
@@ -783,6 +789,9 @@ without a terminal.
   --no-inkling          leave the Inkling 2 Mini lane (SGLang, 75 GB) out of this run,
                         the same way (./install-inkling.sh --uninstall)
   --with-inkling        install it whole now and prove it
+  --no-embeddings       leave the pplx-embed v1 0.6B lane (TEI, 3 GB) out of
+                        this run, the same way (./install-embeddings.sh --uninstall)
+  --with-embeddings     install it whole now and prove it
   --no-speech           leave the speech lane out of this run (speech recognition
                         and synthesis on the CPU, beside any lane, 2 GB; a box
                         that has it keeps it: ./install-speech.sh --uninstall)
@@ -791,10 +800,10 @@ without a terminal.
                         the image, video, Kolibri, both Nemotron, the Flash
                         FP4-Local, the Ornith, the Unsloth GGUF, the
                         MiniMax-H3-Image, the NVIDIA Nemotron Transcribe, the
-                        Liquid AI LFM2.5 24B-A2B, the Liquid AI LFM3 and the
-                        Inkling 2 Mini lanes), runtime and weights, about
-                        1310 GB of disk (1343 with the cache on another
-                        disk), and prove each new one
+                        Liquid AI LFM2.5 24B-A2B, the Liquid AI LFM3, the
+                        Inkling 2 Mini and the pplx-embed v1 0.6B lanes),
+                        runtime and weights, about 1313 GB of disk (1346 with
+                        the cache on another disk), and prove each new one
                         (without it, each is prepared at its first Load from
                         the cockpit; --with-<lane> does the same for that one
                         lane)
@@ -946,6 +955,7 @@ TRANSCRIBE_UNIT_PATH="/etc/systemd/system/qwen38-transcribe.service"
 LFM25_UNIT_PATH="/etc/systemd/system/qwen38-lfm25.service"
 LFM3_UNIT_PATH="/etc/systemd/system/qwen38-lfm3.service"
 INKLING_UNIT_PATH="/etc/systemd/system/qwen38-inkling.service"
+EMBEDDINGS_UNIT_PATH="/etc/systemd/system/qwen38-embed.service"
 for _p in "$SGL_UNIT_PATH" "$FLASH_UNIT_PATH"; do
   if [ -f "$_p" ] && [ ! -r "$_p" ]; then
     echo "NOTE: an installed unit ($_p) exists but is not readable (pre-v1.2.3 installs used mode 600),"
@@ -1195,7 +1205,21 @@ if [ -z "$SECONDARY" ] && systemctl is-enabled --quiet qwen38-inkling.service 2>
     echo "without making one of them the boot lane again. Switch from the cockpit when you want another."
   fi
 fi
-SIDE_BOOT=$((IMAGE_BOOT + VIDEO_BOOT + KOLIBRI_BOOT + NEMOTRON_BOOT + NEMOTRON_SUPER_BOOT + FLASH_LOCAL_BOOT + ORNITH_122B_BOOT + FLASH_UNSLOTH_BOOT + IMAGE_H3_BOOT + TRANSCRIBE_BOOT + LFM25_BOOT + LFM3_BOOT + INKLING_BOOT))
+# And the pplx-embed v1 0.6B lane, under the same promise: a box that boots no text lane.
+EMBEDDINGS_BOOT=0
+if [ -z "$SECONDARY" ] && systemctl is-enabled --quiet qwen38-embed.service 2>/dev/null \
+   && [ "$SGL_ENABLED" -eq 0 ] && [ "$FLASH_ENABLED" -eq 0 ]; then
+  if [ -n "$_ENV_MODEL_CHOICE" ]; then
+    echo "MODEL_CHOICE=$_ENV_MODEL_CHOICE given on a box booting the pplx-embed v1 0.6B lane: making that text lane the boot lane again."
+  elif [ "$RECOMMENDED" -eq 1 ]; then
+    echo "--recommended on a box booting the pplx-embed v1 0.6B lane: the 27B lane becomes the boot lane again, as on a new box."
+  else
+    EMBEDDINGS_BOOT=1
+    echo "The pplx-embed v1 0.6B lane is this box's boot lane: this run brings the other lanes up to date"
+    echo "without making one of them the boot lane again. Switch from the cockpit when you want another."
+  fi
+fi
+SIDE_BOOT=$((IMAGE_BOOT + VIDEO_BOOT + KOLIBRI_BOOT + NEMOTRON_BOOT + NEMOTRON_SUPER_BOOT + FLASH_LOCAL_BOOT + ORNITH_122B_BOOT + FLASH_UNSLOTH_BOOT + IMAGE_H3_BOOT + TRANSCRIBE_BOOT + LFM25_BOOT + LFM3_BOOT + INKLING_BOOT + EMBEDDINGS_BOOT))
 # Which text lane to bring up to date on that path. Both text units can be on disk with
 # neither enabled, since a switch to a side lane disables both, so enablement cannot say which
 # one was in use; switch-model.sh writes it down instead (lanes.sh: one record since v1.30, the
@@ -1628,6 +1652,9 @@ fi
 if [ "$NO_INKLING" -eq 1 ] && [ "$WITH_INKLING" -eq 1 ]; then
   printf -- '--no-inkling and --with-inkling contradict each other (drop one flag)\n' >&2; exit 1
 fi
+if [ "$NO_EMBEDDINGS" -eq 1 ] && [ "$WITH_EMBEDDINGS" -eq 1 ]; then
+  printf -- '--no-embeddings and --with-embeddings contradict each other (drop one flag)\n' >&2; exit 1
+fi
 
 # --no-start and --no-service both return before the image step, so the flag would be
 # accepted and silently do nothing. Say so here rather than at the end of a long install.
@@ -1701,6 +1728,11 @@ if [ "$WITH_INKLING" -eq 1 ] && { [ "$NO_START" -eq 1 ] || [ "$NO_SERVICE" -eq 1
   printf -- 'Run ./install.sh without --no-start/--no-service, or ./install-inkling.sh on its own.\n' >&2
   exit 1
 fi
+if [ "$WITH_EMBEDDINGS" -eq 1 ] && { [ "$NO_START" -eq 1 ] || [ "$NO_SERVICE" -eq 1 ]; }; then
+  printf -- '--with-embeddings needs the full install: it installs a systemd unit and proves it serves.\n' >&2
+  printf -- 'Run ./install.sh without --no-start/--no-service, or ./install-embeddings.sh on its own.\n' >&2
+  exit 1
+fi
 # the same for the whole box: --no-service did none of it, --no-start the other text lane alone
 # (found in review, 2026-10-15)
 if [ "$ALL_WEIGHTS" -eq 1 ] && { [ "$NO_START" -eq 1 ] || [ "$NO_SERVICE" -eq 1 ]; }; then
@@ -1748,6 +1780,7 @@ lane_title(){  # $1 a lane, by its flag's name: the name a run says
     ornith-122b) echo "Ornith 1.5 122B" ;; flash-unsloth) echo "Qwen3.8 Flash-Next Unsloth GGUF" ;;
     image-h3) echo "MiniMax-H3-Image" ;; transcribe) echo "NVIDIA Nemotron Transcribe" ;;
     lfm25) echo "Liquid AI LFM2.5 24B-A2B" ;; lfm3) echo "Liquid AI LFM3" ;; inkling) echo "Inkling 2 Mini" ;;
+    embeddings) echo "pplx-embed v1 0.6B" ;;
     *) echo "$1" ;;
   esac
 }
@@ -1777,7 +1810,7 @@ serves_anyway(){ [ "$1" = "$LANE" ] && [ "$SIDE_BOOT" -eq 0 ]; }   # $1 a lane l
 # Said of it, without "brought up to date": on a GPU outside its ATS mode the flash lane that serves
 # gets its units only, and the run then says so (issue #54; both said, found in review, 2026-10-21).
 serves_said(){ echo "The ${1/27b/27B} lane is the one this run serves: --no-$1 leaves nothing out of it."; }
-WANT_IMAGE=0; WANT_VIDEO=0; WANT_FLASH=0; WANT_27B=0; WANT_KOLIBRI=0; WANT_NEMOTRON=0; WANT_NEMOTRON_SUPER=0; WANT_FLASH_LOCAL=0; WANT_ORNITH_122B=0; WANT_FLASH_UNSLOTH=0; WANT_IMAGE_H3=0; WANT_TRANSCRIBE=0; WANT_LFM25=0; WANT_LFM3=0; WANT_INKLING=0; WANT_SPEECH=0
+WANT_IMAGE=0; WANT_VIDEO=0; WANT_FLASH=0; WANT_27B=0; WANT_KOLIBRI=0; WANT_NEMOTRON=0; WANT_NEMOTRON_SUPER=0; WANT_FLASH_LOCAL=0; WANT_ORNITH_122B=0; WANT_FLASH_UNSLOTH=0; WANT_IMAGE_H3=0; WANT_TRANSCRIBE=0; WANT_LFM25=0; WANT_LFM3=0; WANT_INKLING=0; WANT_EMBEDDINGS=0; WANT_SPEECH=0
 TOO_BIG=()
 if [ -z "$SECONDARY" ]; then
   lane_wanted image "$NO_IMAGE" "$WITH_IMAGE"; WANT_IMAGE="$WANT"
@@ -1795,6 +1828,7 @@ if [ -z "$SECONDARY" ]; then
   lane_wanted lfm25 "$NO_LFM25" "$WITH_LFM25"; WANT_LFM25="$WANT"
   lane_wanted lfm3 "$NO_LFM3" "$WITH_LFM3"; WANT_LFM3="$WANT"
   lane_wanted inkling "$NO_INKLING" "$WITH_INKLING"; WANT_INKLING="$WANT"
+  lane_wanted embeddings "$NO_EMBEDDINGS" "$WITH_EMBEDDINGS"; WANT_EMBEDDINGS="$WANT"
   lane_wanted speech "$NO_SPEECH" "$WITH_SPEECH"; WANT_SPEECH="$WANT"
 fi
 # The Unsloth GGUF lane's target: its installer keeps the one its unit serves, and UD-Q4_K_XL (flash-unsloth) is what
@@ -1901,7 +1935,7 @@ side_gguf_begun(){  # $1 the lane's unit
   [ -n "$dir" ] && [ -n "$hf" ] && [ -d "$hf/hub/$dir" ]
 }
 side_begun(){  # $1 lane (image, video, kolibri, nemotron, nemotron-super, flash-local, ornith-122b, flash-unsloth, image-h3,
-               # transcribe, lfm25, lfm3, inkling)
+               # transcribe, lfm25, lfm3, inkling, embeddings)
   case "$1" in
     image|video|image-h3) [ -x "$(side_lane_dir "$1")/venv/bin/python" ] ;;
     kolibri) side_kolibri_image ;;
@@ -1914,6 +1948,7 @@ side_begun(){  # $1 lane (image, video, kolibri, nemotron, nemotron-super, flash
     lfm25) side_pulled_begun "$LFM25_UNIT_PATH" ;;
     lfm3) side_pulled_begun "$LFM3_UNIT_PATH" ;;
     inkling) side_pulled_begun "$INKLING_UNIT_PATH" ;;
+    embeddings) side_gguf_begun "$EMBEDDINGS_UNIT_PATH" ;;
     *) return 1 ;;
   esac
 }
@@ -1926,12 +1961,14 @@ side_begun(){  # $1 lane (image, video, kolibri, nemotron, nemotron-super, flash
 SIDE_WAITED=" "
 side_install(){  # $1 lane, $2 its mode (side_mode), $3 1 when named (--with-<lane>): runs its installer
   local unit="/etc/systemd/system/qwen38-$1.service"
+  # the embed lane's unit is the short name (install-embeddings.sh), not its flag's name
+  [ "$1" = embeddings ] && unit="/etc/systemd/system/qwen38-embed.service"
   if [ "$2" = --no-smoke ] && [ "${PENDING_PUT:-0}" = 1 ] && [ "$ALL_WEIGHTS" -eq 0 ] && [ "${3:-0}" -eq 0 ]; then
     # a venv whose SGLang moved waits whole, its unit in place untouched: its NEW unit, rendered by --units-only,
     # waits too (PENDING_FORCE, lanes.sh's unit_put), so it never runs on the old venv at the lane's next boot, and
     # the Load that clears the wait applies the moved pin too (review of v1.52.0, 2026-11-19, GLM 5.3: the unit kept
     # waiting was the one in place, and the Load applied the old pin, losing the new one in silence)
-    local runtime_lacks="" force=0 p="$CONFIG_DIR/pending/qwen38-$1.service" _lacks
+    local runtime_lacks="" force=0 p="$CONFIG_DIR/pending/${unit##*/}" _lacks
     runtime_lacks="$(side_runtime_waits "$1")"
     [ -n "$runtime_lacks" ] && force=1
     # every update renders its lane's NEW unit, and lanes.sh's unit_put decides alone between in place and
@@ -4359,7 +4396,7 @@ if [ -n "$SECONDARY" ]; then
   fi
   exit 0
 fi
-if [ -z "$ATS_CANNOT" ] && [ "$IMAGE_BOOT" -eq 0 ] && [ "$VIDEO_BOOT" -eq 0 ] && [ "$KOLIBRI_BOOT" -eq 0 ] && [ "$NEMOTRON_BOOT" -eq 0 ] && [ "$NEMOTRON_SUPER_BOOT" -eq 0 ] && [ "$FLASH_LOCAL_BOOT" -eq 0 ] && [ "$ORNITH_122B_BOOT" -eq 0 ] && [ "$FLASH_UNSLOTH_BOOT" -eq 0 ] && [ "$IMAGE_H3_BOOT" -eq 0 ] && [ "$TRANSCRIBE_BOOT" -eq 0 ] && [ "$LFM25_BOOT" -eq 0 ] && [ "$LFM3_BOOT" -eq 0 ] && [ "$INKLING_BOOT" -eq 0 ]; then
+if [ -z "$ATS_CANNOT" ] && [ "$IMAGE_BOOT" -eq 0 ] && [ "$VIDEO_BOOT" -eq 0 ] && [ "$KOLIBRI_BOOT" -eq 0 ] && [ "$NEMOTRON_BOOT" -eq 0 ] && [ "$NEMOTRON_SUPER_BOOT" -eq 0 ] && [ "$FLASH_LOCAL_BOOT" -eq 0 ] && [ "$ORNITH_122B_BOOT" -eq 0 ] && [ "$FLASH_UNSLOTH_BOOT" -eq 0 ] && [ "$IMAGE_H3_BOOT" -eq 0 ] && [ "$TRANSCRIBE_BOOT" -eq 0 ] && [ "$LFM25_BOOT" -eq 0 ] && [ "$LFM3_BOOT" -eq 0 ] && [ "$INKLING_BOOT" -eq 0 ] && [ "$EMBEDDINGS_BOOT" -eq 0 ]; then
   sudo systemctl enable "$UNIT_NAME"
   text_lane_note "$UNIT_NAME"
 else
@@ -4447,6 +4484,10 @@ else
     side_install inkling "$(side_mode inkling "$WITH_INKLING")" "$WITH_INKLING" \
       || echo "NOTE: the Inkling 2 Mini lane did not install or update; retry with ./install-inkling.sh --no-smoke"
   fi
+  if [ "$WANT_EMBEDDINGS" -eq 1 ]; then
+    side_install embeddings "$(side_mode embeddings "$WITH_EMBEDDINGS")" "$WITH_EMBEDDINGS" \
+      || echo "NOTE: the pplx-embed v1 0.6B lane did not install or update; retry with ./install-embeddings.sh --no-smoke"
+  fi
   speech_step beside
   SERVING_LANE=""
   [ "$IMAGE_BOOT" -eq 1 ] && SERVING_LANE="image"
@@ -4462,6 +4503,7 @@ else
   [ "$LFM25_BOOT" -eq 1 ] && SERVING_LANE="Liquid AI LFM2.5 24B-A2B"
   [ "$LFM3_BOOT" -eq 1 ] && SERVING_LANE="Liquid AI LFM3"
   [ "$INKLING_BOOT" -eq 1 ] && SERVING_LANE="Inkling 2 Mini"
+  [ "$EMBEDDINGS_BOOT" -eq 1 ] && SERVING_LANE="pplx-embed v1 0.6B"
   if [ -n "$ATS_CANNOT" ]; then
     step "Done: this box is up to date, and its flash lane, which this GPU cannot start, was not started"
     echo "  why       : $ATS_CANNOT"
@@ -4796,7 +4838,7 @@ except Exception as e:
     # New here, and proved when this run builds it whole: a lane with no unit yet, or one whose
     # runtime is not on the box (installed on demand, its units only: --all-weights on such a
     # box built every lane and proved none, found in review, 2026-10-15).
-    IMAGE_FRESH=0; VIDEO_FRESH=0; KOLIBRI_FRESH=0; NEMOTRON_FRESH=0; NEMOTRON_SUPER_FRESH=0; FLASH_LOCAL_FRESH=0; ORNITH_122B_FRESH=0; FLASH_UNSLOTH_FRESH=0; IMAGE_H3_FRESH=0; TRANSCRIBE_FRESH=0; LFM25_FRESH=0; LFM3_FRESH=0; INKLING_FRESH=0
+    IMAGE_FRESH=0; VIDEO_FRESH=0; KOLIBRI_FRESH=0; NEMOTRON_FRESH=0; NEMOTRON_SUPER_FRESH=0; FLASH_LOCAL_FRESH=0; ORNITH_122B_FRESH=0; FLASH_UNSLOTH_FRESH=0; IMAGE_H3_FRESH=0; TRANSCRIBE_FRESH=0; LFM25_FRESH=0; LFM3_FRESH=0; INKLING_FRESH=0; EMBEDDINGS_FRESH=0
     { [ -f /etc/systemd/system/qwen38-image.service ] && side_begun image; } || IMAGE_FRESH=1
     { [ -f /etc/systemd/system/qwen38-video.service ] && side_begun video; } || VIDEO_FRESH=1
     { [ -f "$KOLIBRI_UNIT_PATH" ] && side_begun kolibri; } || KOLIBRI_FRESH=1
@@ -4810,7 +4852,8 @@ except Exception as e:
     { [ -f "$LFM25_UNIT_PATH" ] && side_begun lfm25; } || LFM25_FRESH=1
     { [ -f "$LFM3_UNIT_PATH" ] && side_begun lfm3; } || LFM3_FRESH=1
     { [ -f "$INKLING_UNIT_PATH" ] && side_begun inkling; } || INKLING_FRESH=1
-    IMAGE_STATE=off; VIDEO_STATE=off; KOLIBRI_STATE=off; NEMOTRON_STATE=off; NEMOTRON_SUPER_STATE=off; FLASH_LOCAL_STATE=off; ORNITH_122B_STATE=off; FLASH_UNSLOTH_STATE=off; IMAGE_H3_STATE=off; TRANSCRIBE_STATE=off; LFM25_STATE=off; LFM3_STATE=off; INKLING_STATE=off
+    { [ -f "$EMBEDDINGS_UNIT_PATH" ] && side_begun embeddings; } || EMBEDDINGS_FRESH=1
+    IMAGE_STATE=off; VIDEO_STATE=off; KOLIBRI_STATE=off; NEMOTRON_STATE=off; NEMOTRON_SUPER_STATE=off; FLASH_LOCAL_STATE=off; ORNITH_122B_STATE=off; FLASH_UNSLOTH_STATE=off; IMAGE_H3_STATE=off; TRANSCRIBE_STATE=off; LFM25_STATE=off; LFM3_STATE=off; INKLING_STATE=off; EMBEDDINGS_STATE=off
     if [ "$WANT_IMAGE" -eq 1 ]; then
       step "Qwen-Image 2.1 lane (text-to-image, editing, native RGBA)"
       IMAGE_MODE="$(side_mode image "$WITH_IMAGE")"
@@ -4915,13 +4958,21 @@ except Exception as e:
         echo "NOTE: the Inkling 2 Mini lane did not install (the lines above say why); the rest goes on."
       fi
     fi
+    if [ "$WANT_EMBEDDINGS" -eq 1 ]; then
+      step "pplx-embed v1 0.6B lane (embeddings on the CPU, on TEI, beside every lane)"
+      EMBEDDINGS_MODE="$(side_mode embeddings "$WITH_EMBEDDINGS")"
+      if side_install embeddings "$EMBEDDINGS_MODE" "$WITH_EMBEDDINGS"; then EMBEDDINGS_STATE=installed; { [ "$EMBEDDINGS_MODE" = --units-only ] || side_waited embeddings; } && EMBEDDINGS_STATE=units; else
+        EMBEDDINGS_STATE=failed
+        echo "NOTE: the pplx-embed v1 0.6B lane did not install (the lines above say why); the rest goes on."
+      fi
+    fi
     speech_step
     # What to prove: what this run installed for the first time, or what was asked for
     # by name (--with-<lane>, which also proves a lane already there).
     SECOND_WITH=0
     { [ "$SECOND_LANE" = flash ] && [ "$WITH_FLASH" -eq 1 ]; } && SECOND_WITH=1
     { [ "$SECOND_LANE" = 27b ] && [ "$WITH_27B" -eq 1 ]; } && SECOND_WITH=1
-    PROVE_SECOND=0; PROVE_IMAGE=0; PROVE_VIDEO=0; PROVE_KOLIBRI=0; PROVE_NEMOTRON=0; PROVE_NEMOTRON_SUPER=0; PROVE_FLASH_LOCAL=0; PROVE_ORNITH_122B=0; PROVE_FLASH_UNSLOTH=0; PROVE_IMAGE_H3=0; PROVE_TRANSCRIBE=0; PROVE_LFM25=0; PROVE_LFM3=0; PROVE_INKLING=0
+    PROVE_SECOND=0; PROVE_IMAGE=0; PROVE_VIDEO=0; PROVE_KOLIBRI=0; PROVE_NEMOTRON=0; PROVE_NEMOTRON_SUPER=0; PROVE_FLASH_LOCAL=0; PROVE_ORNITH_122B=0; PROVE_FLASH_UNSLOTH=0; PROVE_IMAGE_H3=0; PROVE_TRANSCRIBE=0; PROVE_LFM25=0; PROVE_LFM3=0; PROVE_INKLING=0; PROVE_EMBEDDINGS=0
     { [ "$SECOND_STATE" = installed ] && { [ "$SECOND_NEW" -eq 1 ] || [ "$SECOND_WITH" -eq 1 ]; }; } && PROVE_SECOND=1
     { [ "$IMAGE_STATE" = installed ] && { [ "$IMAGE_FRESH" -eq 1 ] || [ "$WITH_IMAGE" -eq 1 ]; }; } && PROVE_IMAGE=1
     { [ "$VIDEO_STATE" = installed ] && { [ "$VIDEO_FRESH" -eq 1 ] || [ "$WITH_VIDEO" -eq 1 ]; }; } && PROVE_VIDEO=1
@@ -4936,6 +4987,12 @@ except Exception as e:
     { [ "$LFM25_STATE" = installed ] && { [ "$LFM25_FRESH" -eq 1 ] || [ "$WITH_LFM25" -eq 1 ]; }; } && PROVE_LFM25=1
     { [ "$LFM3_STATE" = installed ] && { [ "$LFM3_FRESH" -eq 1 ] || [ "$WITH_LFM3" -eq 1 ]; }; } && PROVE_LFM3=1
     { [ "$INKLING_STATE" = installed ] && { [ "$INKLING_FRESH" -eq 1 ] || [ "$WITH_INKLING" -eq 1 ]; }; } && PROVE_INKLING=1
+    { [ "$EMBEDDINGS_STATE" = installed ] && { [ "$EMBEDDINGS_FRESH" -eq 1 ] || [ "$WITH_EMBEDDINGS" -eq 1 ]; }; } && PROVE_EMBEDDINGS=1
+    # The embed lane runs beside the lane that serves, on the CPU: its proof stops nothing and
+    # waits for none, so it runs on its own, before the proofs that take the GPU in turn.
+    if [ "$PROVE_EMBEDDINGS" -eq 1 ]; then
+      if "$REPO_DIR/install-embeddings.sh"; then EMBEDDINGS_STATE=proved; else EMBEDDINGS_STATE=unproved; fi
+    fi
     if [ $((PROVE_SECOND + PROVE_IMAGE + PROVE_VIDEO + PROVE_KOLIBRI + PROVE_NEMOTRON + PROVE_NEMOTRON_SUPER + PROVE_FLASH_LOCAL + PROVE_ORNITH_122B + PROVE_FLASH_UNSLOTH + PROVE_IMAGE_H3 + PROVE_TRANSCRIBE + PROVE_LFM25 + PROVE_LFM3 + PROVE_INKLING)) -gt 0 ]; then
       step "Proving the new lanes serve: the ${LANE/27b/27B} lane stops meanwhile, then comes back"
       sudo systemctl stop "$UNIT_NAME"
@@ -5067,14 +5124,18 @@ except Exception as e:
     fi
     [ "$COCKPIT" -eq 0 ] && echo "  cockpit    : off, as asked ($(head -1 "$CK_OFF_MARK" 2>/dev/null || echo 'by --no-cockpit')), kept by every update; ./install.sh --with-cockpit turns it on"
     # One line per lane this run did not serve, with what happened to it and what to do.
-    lane_line(){  # $1 label, $2 state, $3 its flag, $4 its switch target, $5 its size, $6 its unit file
+    lane_line(){  # $1 label, $2 state, $3 its flag, $4 its switch target ("-" when the switch does not drive it), $5 its size, $6 its unit file
+      local sw=" (or ./switch-model.sh $4)"
+      [ "$4" = "-" ] && sw=""
       case "$2" in
-        proved)    echo "  $1: installed and proved it serves; Load it from the cockpit's Lanes view (or ./switch-model.sh $4)" ;;
-        installed) echo "  $1: installed and up to date; Load it from the cockpit's Lanes view (or ./switch-model.sh $4)" ;;
+        proved)    echo "  $1: installed and proved it serves; Load it from the cockpit's Lanes view$sw" ;;
+        installed) echo "  $1: installed and up to date; Load it from the cockpit's Lanes view$sw" ;;
         # a GPU outside its ATS mode (issue #54): its units only, whose launcher says why at a start
         cannot)    echo "  $1: installed, and it cannot start on this box: $SECOND_CANNOT" ;;
         units)     if [ "$COCKPIT" -eq 1 ]; then
                      echo "  $1: installed, ready to load: its first Load from the cockpit's Lanes view builds it and fetches its weights ($5)"
+                   elif [ "$4" = "-" ]; then
+                     echo "  $1: installed, ready to load ($5 in all): its first Load from the cockpit's Lanes view builds it and fetches its weights"
                    else
                      echo "  $1: installed, ready to load ($5 in all): ./prepare-lane.sh $3 builds it, then ./switch-model.sh $4 switches to it"
                    fi ;;
@@ -5117,6 +5178,7 @@ except Exception as e:
     lane_line "LFM2.5     " "$LFM25_STATE" lfm25 lfm25 "74 GB" "$LFM25_UNIT_PATH"
     lane_line "LFM3       " "$LFM3_STATE" lfm3 lfm3 "41 GB" "$LFM3_UNIT_PATH"
     lane_line "Inkling    " "$INKLING_STATE" inkling inkling "75 GB" "$INKLING_UNIT_PATH"
+    lane_line "Embeddings " "$EMBEDDINGS_STATE" embeddings - "3 GB" "$EMBEDDINGS_UNIT_PATH"
     speech_line
     [ "$LANE" = "27b" ] && echo "  Benchmark  : ./bench.sh"
     # A 64 GB DGX Spark serves Nemotron 3.5 Bolt (Hasan, 2026-10-24): there the 27B gets two requests

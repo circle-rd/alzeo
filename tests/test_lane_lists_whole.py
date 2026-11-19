@@ -112,11 +112,11 @@ def whole(named: set, own: set, name=None) -> bool:
     """A list is whole when it names all the lanes, all but one of its own, the text lanes (all but
     one of its own among them), the vLLM lanes, or one of the narrower families whole; a list named
     for a family is that family."""
-    named = named & ENGINE
+    named = named & (ENGINE | EMBED)
     fam = family_of(name)
     if fam is not None:
         return named == fam
-    if named in (ENGINE, TEXT, VLLM, NOT_SGLANG, SGLANG_TEXT, LANE_BEFORE, CONFORMITY, HF_UNITS):
+    if named in (ENGINE, ENGINE | EMBED, TEXT, VLLM, NOT_SGLANG, SGLANG_TEXT, LANE_BEFORE, CONFORMITY, HF_UNITS):
         return True
     return any(named == ENGINE - {o} or named == TEXT - {o} for o in own)
 
@@ -126,10 +126,10 @@ def missing(named: set, name=None, own=frozenset()) -> list:
     smallest family it falls short of (the vLLM lanes for one that lost Kolibri, not all nine),
     all but its own lane counted among them: a list of the other lanes that lost one named its
     own lane too, which it must leave out (found in review, 2026-10-20)."""
-    named = named & ENGINE
+    named = named & (ENGINE | EMBED)
     fam = family_of(name)
     if fam is None:
-        fams = [ENGINE, TEXT, VLLM, NOT_SGLANG, SGLANG_TEXT, LANE_BEFORE, CONFORMITY, HF_UNITS]
+        fams = [ENGINE, ENGINE | EMBED, TEXT, VLLM, NOT_SGLANG, SGLANG_TEXT, LANE_BEFORE, CONFORMITY, HF_UNITS]
         fams += [ENGINE - {o} for o in own] + [TEXT - {o} for o in own]
         fam = min((f for f in fams if named <= f), key=len, default=ENGINE)
     return sorted(u[7:-8] for u in fam - named) or [f"no {sorted(u[7:-8] for u in named - fam)}"]
@@ -371,7 +371,8 @@ class EveryListNamesThemAll(unittest.TestCase):
                 elif re.match(r"^fi\b", line):
                     block = set()
                 bare = set() if NOT_LANES.match(line) else {b + ".service" for b in BARE.findall(line)}
-                named = (set(UNIT.findall(line)) | bare) & ENGINE
+                # the embed lane is no engine but mounts the cache: a list of the cache's units names it
+                named = (set(UNIT.findall(line)) | bare) & (ENGINE | EMBED)
                 if "launch-flash.sh" in line:
                     named.add("qwen38-flash.service")   # the flash lane's mounts are in its launcher
                 if len(named) >= 3 and not whole(named, own_file | block):

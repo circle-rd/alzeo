@@ -974,7 +974,8 @@ class TheOtherLanesAndTheirProofs(unittest.TestCase):
             want_nemotron=1, with_nemotron=0, nemotron_rc=0, want_super=1, with_super=0, super_rc=0,
             nemotron_image=None, want_flocal=0, with_flocal=0, flocal_rc=0, want_ornith=0, with_ornith=0, ornith_rc=0,
             want_unsloth=0, with_unsloth=0, unsloth_rc=0, want_h3=0, with_h3=0, h3_rc=0, pending_put=0, waits=(), want_tr=0, with_tr=0, tr_rc=0, want_lfm25=0, with_lfm25=0, lfm25_rc=0, want_lfm3=0, with_lfm3=0, lfm3_rc=0,
-            want_inkling=0, with_inkling=0, inkling_rc=0):
+            want_inkling=0, with_inkling=0, inkling_rc=0,
+            want_embed=0, with_embed=0, embed_rc=0):
         t = tmp("lane-end-")
         unit_dir = t / "units"
         unit_dir.mkdir()
@@ -1055,7 +1056,7 @@ class TheOtherLanesAndTheirProofs(unittest.TestCase):
                          ("install-nemotron-super.sh", super_rc), ("install-flash-local.sh", flocal_rc),
                          ("install-ornith-122b.sh", ornith_rc), ("install-flash-unsloth.sh", unsloth_rc),
                          ("install-image-h3.sh", h3_rc), ("install-transcribe.sh", tr_rc), ("install-lfm25.sh", lfm25_rc),
-                         ("install-lfm3.sh", lfm3_rc), ("install-inkling.sh", inkling_rc)):
+                         ("install-lfm3.sh", lfm3_rc), ("install-inkling.sh", inkling_rc), ("install-embeddings.sh", embed_rc)):
             # a lane in waits: its --units-only leaves its new unit waiting for its Load (lanes.sh's unit_put)
             lane = name[len("install-"):-len(".sh")]
             wait = (f'case "$*" in *--units-only*) mkdir -p "{t}/pending"; echo new > "{t}/pending/qwen38-{lane}.service"; '
@@ -1100,6 +1101,7 @@ class TheOtherLanesAndTheirProofs(unittest.TestCase):
                   f'LFM25_UNIT_PATH="{unit_dir}/qwen38-lfm25.service"\n'
                   f'LFM3_UNIT_PATH="{unit_dir}/qwen38-lfm3.service"\n'
                   f'INKLING_UNIT_PATH="{unit_dir}/qwen38-inkling.service"\n'
+                  f'EMBEDDINGS_UNIT_PATH="{unit_dir}/qwen38-embed.service"\n'
                   'KEEPALIVE_UNIT=qwen38-keepalive.service; PORT=30000; PROXY_PORT=30001; CONTEXT_MODE=1m; OPENCODE=1; KA_CHANGED=0\n'
                   f"WANT_IMAGE={want_image}; WANT_VIDEO={want_video}; WITH_IMAGE={with_image}; WITH_VIDEO={with_video}\n"
                   f"WITH_FLASH={with_flash}; WITH_27B=0; WANT_KOLIBRI={want_kolibri}; WITH_KOLIBRI={with_kolibri}\n"
@@ -1113,6 +1115,7 @@ class TheOtherLanesAndTheirProofs(unittest.TestCase):
                   f"WANT_LFM25={want_lfm25}; WITH_LFM25={with_lfm25}\n"
                   f"WANT_LFM3={want_lfm3}; WITH_LFM3={with_lfm3}\n"
                   f"WANT_INKLING={want_inkling}; WITH_INKLING={with_inkling}\n"
+                  f"WANT_EMBEDDINGS={want_embed}; WITH_EMBEDDINGS={with_embed}\n"
                   # the speech lane (v1.58.0) is no GPU lane and has its own tests (test_install_speech_default.py):
                   # left out here, so these runs stay the GPU lanes' alone
                   "WANT_SPEECH=0; WITH_SPEECH=0\n"
@@ -1120,7 +1123,8 @@ class TheOtherLanesAndTheirProofs(unittest.TestCase):
                   + block + '\necho "STATES second=$SECOND_STATE image=$IMAGE_STATE video=$VIDEO_STATE kolibri=$KOLIBRI_STATE'
                   ' nemotron=$NEMOTRON_STATE super=$NEMOTRON_SUPER_STATE flocal=$FLASH_LOCAL_STATE ornith=$ORNITH_122B_STATE'
                   ' unsloth=$FLASH_UNSLOTH_STATE h3=$IMAGE_H3_STATE tr=$TRANSCRIBE_STATE lfm25=$LFM25_STATE lfm3=$LFM3_STATE'
-                  ' inkling=$INKLING_STATE"\n')
+                  ' inkling=$INKLING_STATE'
+                  ' embed=$EMBEDDINGS_STATE"\n')
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
                            env={"PATH": f"{bin_}:/usr/bin:/bin"})
         return r.returncode, r.stdout + r.stderr, log.read_text().splitlines()
@@ -1493,6 +1497,31 @@ class TheOtherLanesAndTheirProofs(unittest.TestCase):
         self.assertIn("NOTE: the Inkling 2 Mini lane did not install", out)
         self.assertNotIn("install-inkling.sh ", calls)              # nothing to prove
         self.assertIn("inkling=failed", out)
+
+    def test_the_embed_lane_is_installed_on_demand_beside_every_lane(self):
+        # its units only, like any lane on demand: its first Load from the cockpit fetches its
+        # model and starts it (decisions 1323 and 1494)
+        rc, out, calls = self.end(want_embed=1)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("install-embeddings.sh --units-only", calls)
+        self.assertNotIn("install-embeddings.sh --no-smoke", calls)
+        self.assertIn("embed=units", out)
+
+    def test_the_embed_lane_named_is_installed_whole_and_proved_without_stopping_the_text_lane(self):
+        # it runs on the CPU beside the lane that serves: its proof stops nothing, unlike the
+        # proofs that take the GPU in turn (the review of the lane, 2026-11-19)
+        rc, out, calls = self.end(want_embed=1, with_embed=1, second_state="off", second_fresh=0)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([c for c in calls if "embeddings" in c], ["install-embeddings.sh --no-smoke", "install-embeddings.sh "])
+        self.assertNotIn("sudo systemctl stop", " ".join(calls))
+        self.assertIn("embed=proved", out)
+
+    def test_a_failed_embed_install_is_said_and_the_rest_goes_on(self):
+        rc, out, calls = self.end(want_embed=1, embed_rc=1, all_weights=1)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("NOTE: the pplx-embed v1 0.6B lane did not install", out)
+        self.assertNotIn("install-embeddings.sh ", calls)        # nothing to prove
+        self.assertIn("embed=failed", out)
 
     def test_a_failed_ornith_install_is_said_and_the_rest_goes_on(self):
         rc, out, calls = self.end(want_ornith=1, ornith_rc=1, all_weights=1)

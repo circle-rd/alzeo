@@ -83,6 +83,9 @@ NAMED = FLAGGED + SPEECH
 # among them the side lanes, each installed by its own installer, which install.sh runs (it installs
 # the two SGLang text lanes itself: MODEL_CHOICE's)
 SIDE = [x for x in FLAGGED if LANES[x]["installer"] != "install.sh"]
+# among them the side lanes the switch drives, each by a target of its own: the embed lane has no
+# target and switch-model.sh names none of its variables (a lane beside every lane, not switched to)
+SWITCHED = [x for x in SIDE if LANES[x]["targets"]]
 INSTALL_SH = family(installer="install.sh")
 TEXT = family(kind="text")
 VLLM = family(engine="vllm")
@@ -1064,9 +1067,12 @@ class InstallShSaysTheSame(unittest.TestCase):
         p.same(f"{where} its lane_line calls, their flags", [x[0] for x in floor(lines, f"{rel} lane_line", len(FLAGGED))], FLAGGED)
         for flag, target, unit in lines:
             unit = paths.get(unit.strip('"').lstrip("$").strip("{}"), unit.rsplit("/", 1)[-1])
-            if flag in LANES and (TARGET_LANE.get(target) != flag or unit != UNIT[flag]):
-                p.append(f"{where} lane_line {flag} {target} {unit}: {target} is a target of {TARGET_LANE.get(target)}, "
-                         f"{flag}'s unit is {UNIT[flag]}")
+            if flag in LANES:
+                # a lane the switch does not drive names no target: "-" (the embed lane, beside every lane)
+                want = LANES[flag]["targets"][0] if LANES[flag]["targets"] else "-"
+                if target != want or unit != UNIT[flag]:
+                    p.append(f"{where} lane_line {flag} {target} {unit}: its target is {want}, "
+                             f"its unit is {UNIT[flag]}")
         p.check(self)
 
     def test_its_targets(self):
@@ -1142,13 +1148,13 @@ class TheSwitchSaysTheSame(unittest.TestCase):
 
     def test_its_units_names_and_providers(self):
         p, sh, rel = Problems(), self.text, self.SH
-        for lane in SIDE:
+        for lane in SWITCHED:
             for var, want in ((f"{VAR[lane]}_UNIT_NAME", UNIT[lane]), (f"{VAR[lane]}_UNIT", f"/etc/systemd/system/{UNIT[lane]}")):
                 got, line = sh_assign(sh, var, rel)
                 if got != want:
                     p.append(f"{rel}:{line} {var}={got}, the registry says {want}")
         names, where = finds(rel, sh, r'^([A-Z0-9_]+)_UNIT_NAME="qwen38-[a-z0-9-]+\.service"$')
-        p.same(f"{where} its <LANE>_UNIT_NAME", [LANE_OF_VAR.get(v, v) for v in names], SIDE)
+        p.same(f"{where} its <LANE>_UNIT_NAME", [LANE_OF_VAR.get(v, v) for v in names], SWITCHED)
         # the Nemotron lanes' block: each lane's installer, name and served model, by its branch
         m, where = one(rel, sh, r'^if \[ "\$CHOICE" = "nemotron" \] \|\| \[ "\$CHOICE" = "nemotron-super" \]; then\n(.*?)^fi\b', re.M | re.S)
         got = {}
@@ -1552,7 +1558,7 @@ class TheCiAndTheTestsSayTheSame(unittest.TestCase):
         node, line = ci_literal(step, "values")
         got = {LANE_OF_VAR.get(k.value[:-len("_UNIT_NAME")], k.value): sorted(ast.literal_eval(v)) for k, v in zip(node.keys, node.values)
                if isinstance(k, ast.Constant) and k.value.endswith("_UNIT_NAME") and isinstance(v, ast.Set)}
-        p.table(f"{ci}:{line} values[\"<LANE>_UNIT_NAME\"]", got, {x: [UNIT[x]] for x in SIDE})
+        p.table(f"{ci}:{line} values[\"<LANE>_UNIT_NAME\"]", got, {x: [UNIT[x]] for x in SWITCHED})
         p.check(self)
 
     def test_the_other_tests(self):
@@ -1578,7 +1584,7 @@ class TheCiAndTheTestsSayTheSame(unittest.TestCase):
                        f"{rel}: for lane in (...)", lambda n: isinstance(n.target, ast.Name) and n.target.id == "lane")
         p.same(f"{rel}:{loop.lineno} for lane in (...)", ast.literal_eval(loop.iter), among(SIDE, NOT_64))
         rel = "tests/test_boxmem.py"
-        for fn, want in (("test_the_64_gb_class_takes_the_27b_bolt_and_speech_only", family(fits_64=True)),
+        for fn, want in (("test_the_64_gb_class_takes_the_27b_bolt_the_speech_and_the_embed_lanes", family(fits_64=True)),
                          ("test_a_64_gb_box_takes_the_27b_in_nvfp4_only",
                           [t for t, x in TARGET_LANE.items() if LANES[x]["fits_64"] and t not in LANES[x]["heavy_64"]])):
             lit = py_find(py_function(rel, fn), ast.Call, f"{rel}: {fn}'s assertEqual(got, {{...}})",
