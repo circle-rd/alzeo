@@ -13,10 +13,11 @@ User=__USER__
 Group=__GROUP__
 ExecStartPre=-/usr/bin/docker rm -f qwen38-embed
 # What the engine reads has to be there before it runs: the model's snapshot in the cache the
-# container mounts. TEI reads it offline (HF_HUB_OFFLINE below), so a model that is not whole is
-# a start that fails with no reason to retry: 78 leaves the unit failed with this line in its
-# journal, and the lane's card says what to do (its Load fetches the model).
-ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__"; [ -f "$snap/model.safetensors" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap (Load the lane from the cockpit, or ./install-embeddings.sh --fetch)" >&2; exit 78; }'
+# container mounts, every file of it, not the weights alone (the tokenizer and the configs count
+# for TEI as much: a snapshot whole to lanes.sh's ckpt_cached but short of them would die in a
+# restart loop, where 78 leaves the unit failed with this line in its journal, no loop, and the
+# lane's card says what to do: its Load fetches the model).
+ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__"; for f in model.safetensors config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.json merges.txt added_tokens.json 1_Pooling/config.json; do [ -f "$snap/$f" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap/$f (Load the lane from the cockpit, or ./install-embeddings.sh --fetch)" >&2; exit 78; }; done'
 # Hugging Face's text-embeddings-inference (TEI), the engine the model's own card documents, pinned
 # by its digest (cpu-arm64-1.9.4, the arm64 build: its candle backend serves the pplx architecture
 # natively, backends/candle/src/models/pplx1.rs at v1.9.4). On the CPU, like the speech lane: the

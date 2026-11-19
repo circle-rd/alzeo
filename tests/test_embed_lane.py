@@ -135,6 +135,19 @@ class TheStagedUnit(unittest.TestCase):
         self.assertIn("exit 78", pre.group(1))
         self.assertIn("RestartPreventExitStatus=78", unit)
 
+    def test_the_preflight_checks_every_file_the_engine_reads(self):
+        """The checkpoint is whole to lanes.sh's ckpt_cached as soon as model.safetensors is
+        there, a convention shared with every lane (the review of 2026-11-19's point 6); the
+        tokenizer and the configs count for TEI as much as the weights, so the unit's own
+        preflight checks every pinned file: a partial snapshot leaves it failed at 78, which
+        RestartPreventExitStatus blocks, instead of TEI dying in a restart loop every 10 s."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        pre = re.search(r"ExecStartPre=/bin/bash -c '(.*?)'\n", self.out.read_text())
+        self.assertIsNotNone(pre, "the unit checks nothing before it starts")
+        for path in re.findall(r"([\w./]+)=[0-9a-f]{40,64}:\d+", TEXT):
+            self.assertIn(path, pre.group(1), f"the preflight does not check {path}")
+
     def test_the_cache_the_text_lanes_mount_is_the_one_it_fetches_into(self):
         """A box whose cache lives on another disk (docs/external-disk.md: HF_CACHE=/mnt/ssd/huggingface
         ./install.sh) keeps the model there, read the way the lanes beside it read theirs."""
