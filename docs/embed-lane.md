@@ -29,7 +29,9 @@ box reach the engine directly on its port, with no key, as they do the speech la
 ## Installing, loading, removing
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: a
-plain `./install.sh` puts its unit in, and its first Load pulls TEI's image (about 1 GB) and fetches the
+plain `./install.sh` puts its unit in, and its first Load pulls TEI's image (about 120 MB to
+download, compressed: measured from its registry's manifest, its size on disk once unpacked not
+measured yet) and fetches the
 model (about 2.4 GB in float32, into the Hugging Face cache), then enables it at boot and starts it, with
 no sudo and nothing stopped. `./install.sh --with-embeddings` installs it whole now and proves it, and
 `--no-embeddings` leaves it out of the run that passes it. A 64 GB DGX Spark holds it: its container is
@@ -47,8 +49,8 @@ Its 2.22 GB of fp32 weights and its runtime sit in host memory, inside the cap i
 kills this container alone, never the box. Its CPUs are the A725 cores (`--cpuset-cpus 0-4,10-14`), never
 the X925 the text engines' busy threads run on, and `--max-batch-tokens` (8192 at this pin) bounds one
 batch's tokens. The three values are the pins of the day the lane landed, to be set by the measure
-(`EMBED_MEMORY`, `EMBED_CPUS`, `EMBED_MAX_BATCH_TOKENS` in `install-embeddings.sh`); none of its numbers
-on this page is measured yet.
+(`EMBED_MEMORY`, `EMBED_CPUS`, `EMBED_MAX_BATCH_TOKENS` in `install-embeddings.sh`); none of its other
+numbers on this page is measured yet.
 
 ## The pins
 

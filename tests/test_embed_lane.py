@@ -221,6 +221,28 @@ class TheImagePullChecksItsRoom(unittest.TestCase):
         self.assertFalse(log.exists(), out)
 
 
+class TheImageSize(unittest.TestCase):
+    """Three spellings of the image's size lived on the branch (about 300 MB in the installer,
+    about 1 GB in the docs and the cockpit), none measured. The manifest of the pinned digest
+    (cpu-arm64-1.9.4) holds 116,562,311 bytes of layers compressed, read from ghcr.io's
+    registry API on 2026-11-19 with nothing pulled: about 120 MB to download, its size on disk
+    once unpacked not measured yet (no pull has run)."""
+
+    PLACES = {
+        "install-embeddings.sh": TEXT,
+        "docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
+        "docs/models/pplx-embed-v1-0.6b.md": (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text(),
+        "dashboard/static/js/base.js": (REPO / "dashboard" / "static" / "js" / "base.js").read_text(),
+    }
+
+    def test_one_measured_figure_everywhere(self):
+        for name, text in self.PLACES.items():
+            flat = " ".join(text.split())
+            self.assertIn("about 120 MB to download", flat, name)
+            self.assertNotIn("about 1 GB", flat, name)
+            self.assertNotIn("about 300 MB", flat, name)
+
+
 class ThePins(unittest.TestCase):
     def test_the_pins_stand_at_column_0(self):
         for name in ("EMBED_MODEL", "EMBED_REV", "EMBED_IMAGE", "EMBED_FILE", "EMBED_MEMORY",

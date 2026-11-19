@@ -13,7 +13,8 @@ its engine never touches the GPU, so it runs beside whichever lane serves, and i
 ```
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: the
-cockpit's Load pulls TEI's image (about 1 GB), fetches the model (about 2.4 GB), then enables the lane at
+cockpit's Load pulls TEI's image (about 120 MB to download, compressed: measured from its
+registry's manifest), fetches the model (about 2.4 GB), then enables the lane at
 boot and starts it. `--no-embeddings` leaves it out of the run that passes it. A 64 GB DGX Spark holds it.
 
 ## What it is good at
