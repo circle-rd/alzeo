@@ -8,8 +8,8 @@ huggingface_hub. A llama.cpp lane serves a few files of a GGUF repository that h
 quantization of the model, hundreds of GB), each pinned by its sha256 and its size, the way the speech
 lane pins its GGUF (install-speech.sh). The embed lane's small files come the same way, pinned by
 their git blob oid (40 hex digits, the name huggingface_hub gives a blob it keeps outside LFS) and
-their size: their content is checked by size alone, the oid being the Hub's own tree, not a digest of
-the bytes (install-embeddings.sh). This fetches those files and nothing else, at the pinned
+their size: their content is checked against the oid too, which is the git blob's digest of the
+bytes (sha1 of its header and content), not only their size (install-embeddings.sh). This fetches those files and nothing else, at the pinned
 revision, into the cache's own layout: blobs/<sha256>, the name huggingface_hub gives a file it keeps
 in LFS, and snapshots/<revision>/<path>, a relative link to it. A file huggingface_hub fetched before
 is the same file here, with not one byte downloaded again, and one fetched here is the same for it.
@@ -20,8 +20,8 @@ is the same file here, with not one byte downloaded again, and one fetched here 
 A file whose blob is in the cache with its size answers without the network (a Load on a box that
 holds it, offline or throttled): its content is checked when it is downloaded, as huggingface_hub
 trusts a blob it wrote. One that is not is fetched from https://huggingface.co (HF_ENDPOINT moves it)
-into blobs/<sha256>.incomplete, which a later run resumes, then checked against its sha256 and its
-size before it takes its name: a file that does not match is never kept. Refused before the first byte
+into blobs/<sha256>.incomplete, which a later run resumes, then checked against its sha256 (or,
+for a small file, its git oid) and its size before it takes its name: a file that does not match is never kept. Refused before the first byte
 when the cache's disk lacks the room the missing bytes need. Five attempts per file, each resuming.
 The token, HF_TOKEN, is read from the environment, never from the command line, and goes to the Hub
 only: a header that is not passed on when the Hub redirects to its CDN. Each blob is fetched under the
@@ -183,6 +183,19 @@ def digest(path):
             h.update(chunk)
 
 
+def git_oid(path):
+    """The git blob oid of a file: sha1 of its blob header ("blob <size>\\0") and its bytes,
+    the name huggingface_hub gives a blob it keeps outside LFS, and a digest of the bytes."""
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        h.update(b"blob %d\0" % os.path.getsize(path))
+        while True:
+            chunk = f.read(CHUNK)
+            if not chunk:
+                return h.hexdigest()
+            h.update(chunk)
+
+
 @contextlib.contextmanager
 def blob_lock(hf_home, repo, sha):
     """huggingface_hub's own lock of this blob (filelock, an flock on the same file)."""
@@ -224,6 +237,13 @@ def fetch_one(hf_home, repo, rev, path, sha, size, timeout, say):
         if len(sha) == 64 and got != sha:
             os.unlink(part)
             raise Refused(f"{path} does not match its pinned sha256 (got {got[:12]}, pinned {sha[:12]}): not kept")
+        if len(sha) == 40:
+            # a small file's pin is its git oid, itself a digest of the bytes: checked the same
+            # way, where it was checked by size alone until the review of 2026-11-19
+            got = git_oid(part)
+            if got != sha:
+                os.unlink(part)
+                raise Refused(f"{path} does not match its pinned git oid (got {got[:12]}, pinned {sha[:12]}): not kept")
         os.chmod(part, 0o644)
         os.replace(part, blob)
 
