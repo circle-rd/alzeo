@@ -104,6 +104,10 @@ EMBED_CPUS=0-4,10-14
 EMBED_MAX_BATCH_TOKENS=8192
 # The model whole, 2.38 GB of weights and 17 MB of small files, rounded up: the room its fetch asks.
 EMBED_GB=3
+# Its image's pull at the peak, in GiB rounded up, as df -BG counts the free space: the manifest
+# of the pinned digest (cpu-arm64-1.9.4) holds 116,562,311 bytes of layers compressed (read from
+# ghcr.io's registry API, 2026-11-19, nothing pulled), a few hundred MB on disk once unpacked.
+IMAGE_GB=1
 
 # The lane's port, read back as install-transcribe.sh reads its (the unit is this lane's only
 # record; the cockpit's Load re-renders, it does not invent). No bind variable: without a key,
@@ -223,6 +227,13 @@ step "2/4 Image (${EMBED_IMAGE:0:40}...)"
 if docker image inspect "$EMBED_IMAGE" >/dev/null 2>&1; then
   echo "already here"
 else
+  # The room the pull needs, checked before its first byte, the way the model's own fetch checks
+  # its own (vllm-lane.sh's vlane_room): Docker's disk, not the cache's, and an image already
+  # here needs none (the review of 2026-11-19: this check was missing).
+  DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
+  free_gib="$(free_gb_at "$DOCKER_ROOT")"
+  [ "${free_gib:-0}" -ge "$IMAGE_GB" ] \
+    || die "${free_gib:-?} GiB free under Docker's root ($DOCKER_ROOT), the image needs about $IMAGE_GB GiB. Free some space first: nothing was pulled."
   docker pull "$EMBED_IMAGE" \
     || die "docker pull of $EMBED_IMAGE failed. Causes: no internet, a GitHub Container Registry rate limit (retry in a few minutes), or the digest removed upstream."
 fi

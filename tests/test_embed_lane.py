@@ -171,6 +171,56 @@ class TheStaticChecks(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class TheImagePullChecksItsRoom(unittest.TestCase):
+    """The review of 2026-11-19: IMAGE_GB was declared and never read, so --prepare pulled
+    TEI's image with no check of the room, where the model's own fetch refuses before the
+    first byte. The pull refuses the same way now, on Docker's own disk, before docker pull."""
+
+    def prepare(self, free_gib, image_here=False):
+        d = pathlib.Path(tempfile.mkdtemp(prefix="embed-room-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "docker-root").mkdir()
+        (d / "home").mkdir()
+        bin = d / "bin"; bin.mkdir()
+        log = d / "pull.log"
+        (bin / "df").write_text(f"#!/bin/sh\necho Avail\necho {free_gib}G\n")
+        (bin / "getent").write_text("#!/bin/sh\nexit 2\n")
+        (bin / "id").write_text(
+            "#!/bin/sh\ncase $1 in"
+            " -u) echo 1000 ;; -G) echo 1000 ;; -un|-gn) echo user ;; -nG) echo user ;;"
+            " *) exit 1 ;; esac\n")
+        (bin / "docker").write_text(
+            "#!/bin/sh\n"
+            '[ "$1" = info ] && { echo "' + str(d / "docker-root") + '"; exit 0; }\n'
+            f'[ "$1 $2" = "image inspect" ] && exit {0 if image_here else 1}\n'
+            f'[ "$1" = pull ] && {{ echo "pull $*" >> "{log}"; exit 0; }}\n'
+            'exit 0\n')
+        for f in ("df", "getent", "id", "docker"):
+            (bin / f).chmod(0o755)
+        r = subprocess.run(["bash", str(INSTALLER), "--prepare"], capture_output=True, text=True,
+                           env={"PATH": f"{bin}:/usr/bin:/bin", "HOME": str(d / "home"),
+                                "LANES_UNIT_DIR": str(d / "units")},
+                           timeout=60)
+        return r.returncode, r.stdout + r.stderr, log
+
+    def test_a_disk_too_full_for_the_image_refuses_before_the_pull(self):
+        rc, out, log = self.prepare(free_gib=0)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("nothing was pulled", out)
+        self.assertIn("GiB free", out)
+        self.assertFalse(log.exists(), "docker pull ran although the disk was refused")
+
+    def test_a_disk_with_room_pulls(self):
+        rc, out, log = self.prepare(free_gib=8)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(IMAGE, log.read_text())
+
+    def test_an_image_already_here_needs_no_room(self):
+        rc, out, log = self.prepare(free_gib=0, image_here=True)
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(log.exists(), out)
+
+
 class ThePins(unittest.TestCase):
     def test_the_pins_stand_at_column_0(self):
         for name in ("EMBED_MODEL", "EMBED_REV", "EMBED_IMAGE", "EMBED_FILE", "EMBED_MEMORY",
