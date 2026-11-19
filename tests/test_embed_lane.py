@@ -243,6 +243,22 @@ class TheImageSize(unittest.TestCase):
             self.assertNotIn("about 300 MB", flat, name)
 
 
+class TheLicence(unittest.TestCase):
+    """The model's licence, MIT (read from its card by the API, 2026-11-19), was named nowhere:
+    the other model pages name theirs and the cockpit's descriptions carry it in parentheses
+    (decision 1489). The page that chooses the lane and the model's own page say it now."""
+
+    def test_the_model_page_names_it(self):
+        page = (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text()
+        self.assertIn("Its licence is MIT", page)
+
+    def test_the_cockpit_card_names_it(self):
+        base = (REPO / "dashboard" / "static" / "js" / "base.js").read_text()
+        card = re.search(r"\[EMBED_UNIT\]: \{title: 'pplx-embed v1 0\.6B'.*?desc: '([^']+)'", base, re.S)
+        self.assertIsNotNone(card, "the embeddings card has no description")
+        self.assertIn("(MIT)", card.group(1))
+
+
 class ThePins(unittest.TestCase):
     def test_the_pins_stand_at_column_0(self):
         for name in ("EMBED_MODEL", "EMBED_REV", "EMBED_IMAGE", "EMBED_FILE", "EMBED_MEMORY",
