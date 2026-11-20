@@ -3669,6 +3669,9 @@ class TheLaneNamesAreThoseTheUnitsServe(unittest.TestCase):
         for t in REPO.glob("*.template"):
             # llama-server's --alias, the name of a llama.cpp lane (v1.48)
             served |= set(re.findall(r"--(?:served-model-name|alias)[ =]([A-Za-z0-9._/-]+)", t.read_text()))
+        # the embed lane's name is not one of the pair's: /v1/embeddings is no pair route, and a
+        # request for it never leaves the box it reached (decision 966, any other name stays here)
+        served -= {"pplx-embed-v1-0.6b"}
         self.assertEqual(names, served, "a lane's served name and the pair's list of lane names agree")
 
 
