@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.62). No content logging, and the only
+"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.63). No content logging, and the only
 rewriting is the tool-schema guard (role 4); two routes, POST /v1/systemone (role 5) and the
 operator's POST /proxy/stop (role 7), are answered here instead of relayed.
 
@@ -60,9 +60,15 @@ Ten roles, nothing else:
    shared: a conversation stays on the box that holds its prefix, a new one goes to the box with the
    fewest requests in flight (v6.52, docs/pair.md).
 
+v6.63: with EMBED_UPSTREAM unset the embeddings relay aims at the --port of the lane's own
+unit (EMBED_UNIT_FILE, the installed unit by default), read again every few seconds, so an
+EMBED_PORT the installer took is followed and a lane installed after the proxy is too: with
+EMBED_PORT=30128 the relay kept aiming at 30028, a 503 as long as the lane served (the blind
+review of 2026-11-20).
+
 v6.62: POST /v1/embeddings goes to the embeddings lane's engine (TEI, on 127.0.0.1:30028,
 EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text engine as before
-otherwise: a box without the lane keeps the 404 it always had. The route keeps the identity
+otherwise: a box without the lane keeps the 400 it always had. The route keeps the identity
 wall and its key (TEI has no authentication of its own and never listens beyond loopback), and
 it alone is relayed there: the size guard and the served-name rewrite are the text engine's,
 TEI has its own tokenizer and its own bounds, and the text engine may be absent. /v1/models
@@ -620,7 +626,7 @@ def transcribe_lane_serving():
 
 def embed_lane_serving():
     """True while the embeddings lane's unit is active: its engine answers /v1/embeddings on
-    EMBED_UPSTREAM, and the route is relayed to it (v6.62)."""
+    embed_upstream(), and the route is relayed to it (v6.62)."""
     return _lane_active(EMBED_UNIT, _EMBED_SEEN)
 
 
@@ -839,8 +845,33 @@ def engine_gone_reason():
 BIND          = os.environ.get("PROXY_BIND", "0.0.0.0").strip() or "0.0.0.0"
 UPSTREAM      = os.environ.get("UPSTREAM", "http://127.0.0.1:30000")
 # the embeddings lane's engine (TEI), on the port of its own: /v1/embeddings is relayed there
-# while the lane is active (embed_lane_serving), and nowhere else goes to it
-EMBED_UPSTREAM = os.environ.get("EMBED_UPSTREAM", "http://127.0.0.1:30028")
+# while the lane is active (embed_lane_serving), and nowhere else goes to it. EMBED_UPSTREAM
+# names it outright (a proxy run by hand, a test); otherwise the port is read where the lane
+# poses it, the --port of its own unit (EMBED_UNIT_FILE, the installed unit by default), so an
+# EMBED_PORT the installer took is followed without anyone telling the proxy (v6.63: with
+# EMBED_PORT=30128 the relay kept aiming at 30028, a 503 as long as the lane served; the blind
+# review of 2026-11-20). Read again every few seconds, so a lane installed after the proxy
+# is followed too; a unit not there yet leaves the default, the lane's own port.
+EMBED_UPSTREAM = os.environ.get("EMBED_UPSTREAM", "").strip()
+EMBED_UNIT_FILE = os.environ.get("EMBED_UNIT_FILE", "/etc/systemd/system/qwen38-embed.service")
+_EMBED_UPSTREAM_SEEN = {"ts": -1e9, "url": ""}
+
+
+def embed_upstream() -> str:
+    if EMBED_UPSTREAM:
+        return EMBED_UPSTREAM
+    now = time.monotonic()
+    if not _EMBED_UPSTREAM_SEEN["url"] or now - _EMBED_UPSTREAM_SEEN["ts"] > 5:
+        url = "http://127.0.0.1:30028"
+        try:
+            with open(EMBED_UNIT_FILE) as f:
+                ports = re.findall(r"--port (\d+)", f.read())
+            if ports:
+                url = f"http://127.0.0.1:{ports[-1]}"
+        except OSError:
+            pass
+        _EMBED_UPSTREAM_SEEN.update(ts=now, url=url)
+    return _EMBED_UPSTREAM_SEEN["url"]
 KEEPALIVE_S   = float(os.environ.get("KEEPALIVE_S", "10"))
 MAX_SILENCE_S = float(os.environ.get("MAX_SILENCE_S", "3600"))
 CLIENT_IO_S   = float(os.environ.get("CLIENT_IO_S", "900"))   # write blocked toward a frozen client
@@ -8860,7 +8891,7 @@ class H(BaseHTTPRequestHandler):
         No Authorization is sent to it: TEI has no key (none may be passed to it, its journal
         would print one), and this request's key has already been checked at the wall. The
         engine that did not answer is a 503 the client can retry, as the text engine's is."""
-        host = urllib.parse.urlsplit(EMBED_UPSTREAM)
+        host = urllib.parse.urlsplit(embed_upstream())
         conn = None
         try:
             conn = http.client.HTTPConnection(host.hostname, host.port or 80, timeout=CLIENT_IO_S)
@@ -8875,7 +8906,7 @@ class H(BaseHTTPRequestHandler):
             self._plain(503, {"Content-Type": "application/json", "Retry-After": "10"},
                         json.dumps({"error": {"type": "engine_unavailable",
                                               "message": f"keepalive-proxy: the embeddings lane's engine did not "
-                                                         f"answer (qwen38-embed.service on {EMBED_UPSTREAM}): "
+                                                         f"answer (qwen38-embed.service on {embed_upstream()}): "
                                                          f"try again"}}).encode())
             self._done("503 embed engine unreachable")
             return
@@ -9485,7 +9516,7 @@ if __name__ == "__main__":
     holds = (f"holds requests up to {HOLD_MAX_S:.0f}s while {' or '.join(HOLD_UNITS)} comes back"
              if HOLD_UNITS and HOLD_MAX_S > 0 else "holds nothing")
     # one f-string: the cockpit's tests render this line from the source
-    log(f"v6.62 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
+    log(f"v6.63 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
     # v6.47: what the memory floor's refusal reads, read once here, so the journal shows it works where
     # the unit runs this proxy (its sandbox leaves /proc/meminfo readable)
     avail = mem_available_gib()

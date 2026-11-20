@@ -129,6 +129,10 @@ class TheStagedUnit(unittest.TestCase):
         rc, out = self.stage(env={"EMBED_PORT": "30128"})
         self.assertEqual(rc, 0, out)
         self.assertIn("--port 30128", exec_command(self.out.read_text()))
+        # the proxy follows a port taken here: it reads the --port of the installed unit, not a
+        # port written in advance (the blind review of 2026-11-20), and the doc says so
+        doc = " ".join((REPO / "docs" / "embed-lane.md").read_text().split())
+        self.assertIn("The proxy reads the lane's port from its unit", doc)
 
     def test_the_preflight_names_the_model_and_leaves_the_unit_failed(self):
         """TEI reads the model offline, so a model that is not whole is a start with no reason to

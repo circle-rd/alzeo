@@ -121,8 +121,9 @@ EMBED_GB=3
 IMAGE_GB=1
 
 # The lane's port, read back as install-transcribe.sh reads its (the unit is this lane's only
-# record; the cockpit's Load re-renders, it does not invent). No bind variable: without a key,
-# this lane never listens beyond 127.0.0.1 (see WHY NO KEY above).
+# record; the cockpit's Load re-renders, it does not invent). The proxy reads it there too,
+# the --port of the installed unit, so an EMBED_PORT taken here is followed without telling it.
+# No bind variable: without a key, this lane never listens beyond 127.0.0.1 (see WHY NO KEY).
 installed_flag(){  # $1 the flag (--port): the value the installed unit gives it, its last word
   # shellcheck disable=SC2086
   { grep -hoE -- "$1 [^ \\\\']+" "$INSTALLED" 2>/dev/null || true; } | tail -1 | awk '{print $2}'

@@ -26,7 +26,8 @@ network is the [keepalive proxy](operations.md) on :30001, which checks the box'
 as on every client route, and relays it to the lane only while its unit is active: a stopped lane
 leaves the route to the text engine, whose own answer is a 400 (measured in the lane's proof, before
 the lane and after its stop alike), and the 503 `engine_unavailable` is the unit active with its
-engine not answering yet (a start on its way), never a stopped lane. Clients keep one base URL and one key, the box's,
+engine not answering yet (a start on its way), never a stopped lane. The proxy reads the lane's port from
+its unit, so an `EMBED_PORT` the installer took is followed. Clients keep one base URL and one key, the box's,
 for chat and embeddings alike; `/v1/models` is unchanged and names no embeddings model. Programs on the
 box reach the engine directly on its port, with no key, as they do the speech lane's routes.
 

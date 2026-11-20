@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The proxy and the embeddings lane (keepalive-proxy v6.62): POST /v1/embeddings goes to the
+"""The proxy and the embeddings lane (keepalive-proxy v6.63): POST /v1/embeddings goes to the
 lane's engine (TEI, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text
 engine as before otherwise.
 
@@ -110,7 +110,10 @@ class TheRelay(unittest.TestCase):
             self.addCleanup(s.server_close)
         TEI.asked[:], TEI.auths[:], TEI.bodies[:], TextEngine.asked[:] = [], [], [], []
 
-    def spawn(self, embed_active):
+    def spawn(self, embed_active, embed_upstream=True, unit_file=None):
+        """embed_upstream: False leaves EMBED_UPSTREAM unset, so the proxy reads the lane's port
+        where it poses it, the --port of the unit EMBED_UNIT_FILE names (the installed unit in
+        production; a fake one here)."""
         fake = pathlib.Path(tempfile.mkdtemp(prefix="fake-systemctl-"))
         self.addCleanup(shutil.rmtree, fake, True)
         (fake / "systemctl").write_text(
@@ -120,8 +123,11 @@ class TheRelay(unittest.TestCase):
         (fake / "systemctl").chmod(0o755)
         env = dict(os.environ,
                    UPSTREAM=f"http://127.0.0.1:{self.text.server_port}",
-                   EMBED_UPSTREAM=f"http://127.0.0.1:{self.tei.server_port}",
                    PATH=f"{fake}:{os.environ.get('PATH', '')}", HOME=str(self.homes[0]))
+        if embed_upstream:
+            env["EMBED_UPSTREAM"] = f"http://127.0.0.1:{self.tei.server_port}"
+        if unit_file is not None:
+            env["EMBED_UNIT_FILE"] = str(unit_file)
         proc, port = localports.spawn(lambda port: subprocess.Popen(
             [sys.executable, str(REPO / "keepalive-proxy.py"), str(port)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -183,6 +189,23 @@ class TheRelay(unittest.TestCase):
         self.assertEqual(status, 400, "the text engine's own answer, as on a box without the lane")
         self.assertEqual(TEI.asked, [])
         self.assertIn("/v1/embeddings", TextEngine.asked)
+
+    def test_the_port_is_read_where_the_lane_poses_it(self):
+        """EMBED_PORT moves the lane's engine (install-embeddings.sh renders the unit's --port
+        from it) and the proxy followed a port written in advance: with EMBED_PORT=30128 the
+        relay kept aiming at 30028, a 503 as long as the lane served (the blind review of
+        2026-11-20). With EMBED_UPSTREAM unset the relay aims at the --port of the lane's own
+        unit, read again every few seconds so a lane installed later is followed too."""
+        d = pathlib.Path(tempfile.mkdtemp(prefix="fake-embed-unit-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        unit = d / "qwen38-embed.service"
+        unit.write_text("[Service]\n"
+                        "ExecStart=/usr/bin/docker run --rm --name qwen38-embed "
+                        f"--hostname 127.0.0.1 --port {self.tei.server_port}\n")
+        port = self.spawn(embed_active=True, embed_upstream=False, unit_file=unit)
+        status, raw = self.ask(port, "/v1/embeddings", self.embeddings())
+        self.assertEqual(status, 200, raw[:200])
+        self.assertEqual(TEI.asked, ["/v1/embeddings"])
 
     def test_no_other_route_goes_to_its_engine(self):
         port = self.spawn(embed_active=True)
