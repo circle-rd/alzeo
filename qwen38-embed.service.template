@@ -30,7 +30,8 @@ ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/s
 #   --served-model-name: the name clients ask for, pplx-embed-v1-0.6b.
 #   --max-batch-tokens: the bound on one batch's tokens, from the measure (the attention of candle
 #     on CPU costs of the order of n^2: the cgroup cap below turns the worst case into the death
-#     of this container alone, never a box-wide livelock).
+#     of this container alone, never a box-wide livelock). An input longer than it is truncated
+#     (--auto-truncate), which an indexing chunk rarely is.
 #   --hostname 127.0.0.1: TEI has no authentication of its own, and no key is passed to it (TEI
 #     1.9.4 writes its whole argument list to the journal at start, api_key unredacted), so it
 #     never listens beyond this box: the only door to it is the proxy, with the box's key.

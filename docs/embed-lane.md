@@ -12,8 +12,10 @@ enough, and a GPU engine would contend with generation.
 
 The model's own card documents the engine ("Text Embeddings Inference v1.9.2+ is required"), and TEI's
 candle backend serves the pplx architecture natively (`backends/candle/src/models/pplx1.rs` at v1.9.4):
-bidirectional attention read from the config, mean pooling imposed, the model's int8 output as it ships.
-vLLM does not know the architecture and llama.cpp has no supported GGUF conversion of it (issue
+bidirectional attention read from the config, mean pooling imposed, the embeddings returned
+normalized (floats of norm 1, measured on the box: the model's int8 is its ONNX export's own output,
+not what TEI serves). vLLM does not know the architecture and llama.cpp has no supported GGUF
+conversion of it (issue
 llama.cpp 20055); the conversions that exist force the causal Qwen3 attention, which embeds wrong vectors.
 
 ## Why no key, and why through the proxy
@@ -45,11 +47,13 @@ capped by its cgroup, not by the pool the engine lanes share.
 ## Memory: capped by its cgroup, pinned to the A725 cores
 
 Its 2.22 GB of fp32 weights and its runtime sit in host memory, inside the cap its unit's cgroup sets
-(`--memory` and `--memory-swap` equal, 8g at this pin): a batch whose attention cost grows past the cap
-kills this container alone, never the box. Its CPUs are the A725 cores (`--cpuset-cpus 0-4,10-14`), never
-the X925 the text engines' busy threads run on, and `--max-batch-tokens` (8192 at this pin) bounds one
-batch's tokens. The three values are the pins of the day the lane landed, to be set by the measure
-(`EMBED_MEMORY`, `EMBED_CPUS`, `EMBED_MAX_BATCH_TOKENS` in `install-embeddings.sh`); none of its other
+(`--memory` and `--memory-swap` equal, 10g at this pin, to be set by the lane's proof): a batch whose
+attention cost grows past the cap kills this container alone, never the box. Its CPUs are the A725
+cores (`--cpuset-cpus 0-4,10-14`, read from lscpu: the ten cores at 2.8 GHz), never the X925 the text
+engines' busy threads run on, and `--max-batch-tokens` (2048, measured: 399 tokens/s on those cores,
+a death at 32768) bounds one batch's tokens: an input longer than it is truncated (TEI's
+`--auto-truncate`), which an indexing chunk rarely is. `EMBED_MEMORY`, `EMBED_CPUS` and
+`EMBED_MAX_BATCH_TOKENS` are the pins of `install-embeddings.sh`; none of its other
 numbers on this page is measured yet.
 
 ## The pins

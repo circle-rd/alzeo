@@ -25,7 +25,9 @@
 # WHY TEI. The model's own card documents it ("Text Embeddings Inference v1.9.2+ is required"),
 # and TEI's candle backend serves the pplx architecture natively (backends/candle/src/models/
 # pplx1.rs at v1.9.4): bidirectional attention read from the config, mean pooling imposed,
-# the model's int8 output as it ships. vLLM does not know the architecture and llama.cpp has
+# the embeddings returned normalized (floats of norm 1, measured on the box: the model's int8
+# is its ONNX export's own output, not what TEI serves). vLLM does not know the architecture
+# and llama.cpp has
 # no supported GGUF conversion of it (issue llama.cpp 20055); the conversions that exist force
 # the causal Qwen3 attention, which embeds wrong vectors.
 #
@@ -38,8 +40,9 @@
 # The pins are the model's card and the registry's own manifest, read on 2026-11-19: the image
 # by its digest (cpu-arm64-1.9.4, the arm64 build: cpu-1.9.4 is amd64 only), the model at its
 # revision, each file by its sha256 (the safetensors) or its git oid (the small files), the way
-# the speech lane pins its GGUF. The three values the measure will set (~/qa-tools/lanes-novembre/
-# essai-tei.sh) are EMBED_MEMORY, EMBED_CPUS and EMBED_MAX_BATCH_TOKENS, PROVISIONAL until then.
+# the speech lane pins its GGUF. The values the measure set (~/qa-tools/lanes-novembre/
+# essai-tei.sh, 2026-11-19) are EMBED_CPUS and EMBED_MAX_BATCH_TOKENS; EMBED_MEMORY is
+# PROVISIONAL until the lane's proof measures the anonymous peak.
 set -euo pipefail
 # One spelling of the home, without a trailing slash, as install.sh says why: the cockpit's
 # exact-argv sudoers is rendered from it and has to match the cockpit's own calls (2026-10-22).
@@ -95,13 +98,17 @@ EMBED_SMALL="$EMBED_SMALL vocab.json=4783fe10ac3adce15ac8f358ef5462739852c569:27
 EMBED_SMALL="$EMBED_SMALL merges.txt=31349551d90c7606f325fe0f11bbb8bd5fa0d7c7:1671853"
 EMBED_SMALL="$EMBED_SMALL added_tokens.json=b54f9135e44c1e81047e8d05cb027af8bc039eed:707"
 EMBED_SMALL="$EMBED_SMALL 1_Pooling/config.json=3f060ee536308b48017dad1a834f306f115695a3:313"
-# The three values the measure sets (essai-tei.sh): PROVISIONAL until it runs.
+# The values the measure sets (essai-tei.sh, 2026-11-19): EMBED_CPUS and EMBED_MAX_BATCH_TOKENS
+# are its result (399 tokens/s on the ten A725 cores, a death at 32768: never that), EMBED_MEMORY
+# stays PROVISIONAL until the lane's proof measures the anonymous peak.
 # EMBED_MEMORY: the container's cgroup cap, --memory and --memory-swap equal, so the worst case
 #               (an attention of the order of n^2 on long inputs) kills this container alone.
-# EMBED_CPUS:   the A725 cores (2.8 GHz), never the X925 the text engines' busy threads run on.
-EMBED_MEMORY=8g
+# EMBED_CPUS:   the A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), never the X925 the text engines' busy threads run on.
+# EMBED_MAX_BATCH_TOKENS: one batch's bound; TEI's --auto-truncate cuts an input longer than it
+#               (an indexing chunk is rarely longer, said in the doc).
+EMBED_MEMORY=10g
 EMBED_CPUS=0-4,10-14
-EMBED_MAX_BATCH_TOKENS=8192
+EMBED_MAX_BATCH_TOKENS=2048
 # The model whole, 2.38 GB of weights and 17 MB of small files, rounded up: the room its fetch asks.
 EMBED_GB=3
 # Its image's pull at the peak, in GiB rounded up, as df -BG counts the free space: the manifest

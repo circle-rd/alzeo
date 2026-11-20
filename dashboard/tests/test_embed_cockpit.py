@@ -96,9 +96,9 @@ class ItsUnit(Base):
         self.assertIn("--hostname 127.0.0.1", t)
         self.assertNotIn("api-key", t)                      # TEI writes its argv to the journal: no key to it
         self.assertNotIn("\nConflicts=", t)              # beside every lane, like the speech lane
-        self.assertIn("--memory 8g --memory-swap 8g", t)     # the cgroup cap, equal swap: no spill to the box
+        self.assertIn("--memory 10g --memory-swap 10g", t)     # the cgroup cap, equal swap: no spill to the box
         self.assertIn("--cpuset-cpus 0-4,10-14", t)         # the A725 cores, never the X925
-        self.assertIn("--max-batch-tokens 8192", t)
+        self.assertIn("--max-batch-tokens 2048", t)
         self.assertIn("--served-model-name pplx-embed-v1-0.6b", t)
         self.assertIn("-e HF_HUB_OFFLINE=1", t)              # it reads the cache, never the network
         self.assertIn(f"-v {self.hf}:/root/.cache/huggingface:ro", t)

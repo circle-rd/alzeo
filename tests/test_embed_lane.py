@@ -278,10 +278,38 @@ class ThePins(unittest.TestCase):
                      "EMBED_CPUS", "EMBED_MAX_BATCH_TOKENS"):
             self.assertIn(name, PINS, f"{name} is not pinned at column 0")
 
-    def test_the_measured_values_say_they_are_provisional(self):
-        """EMBED_MEMORY, EMBED_CPUS and EMBED_MAX_BATCH_TOKENS come from the measure
-        (essai-tei.sh); until it runs, the installer says so above them."""
+    def test_the_measured_values_say_what_the_measure_set(self):
+        """EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the measure's result (essai-tei.sh,
+        2026-11-19); EMBED_MEMORY stays PROVISIONAL until the lane's proof measures the
+        anonymous peak, and the installer says so above them."""
         self.assertIn("PROVISIONAL", TEXT)
+        self.assertIn("essai-tei.sh, 2026-11-19", TEXT)
+
+    def test_the_measure_set_the_batch_bound_and_the_doc_says_what_truncates(self):
+        """2048, not the 8192 of the first draft: the attention of candle on CPU costs of the
+        order of n^2, and the measure saw a death at 32768. An input longer than the bound is
+        truncated (TEI's --auto-truncate), which the lane's doc says."""
+        self.assertEqual(PINS["EMBED_MAX_BATCH_TOKENS"], "2048")
+        doc = (REPO / "docs" / "embed-lane.md").read_text()
+        self.assertIn("an input longer than it is truncated", doc)
+
+    def test_the_cpus_are_the_a725_cores_lscpu_lists(self):
+        """The A725 cores are 0-4 and 10-14 (lscpu on the box: the ten cores at 2.8 GHz, the
+        X925 at 3.9 GHz are 5-9 and 15-19), and the lane's doc says where the list comes from."""
+        self.assertEqual(PINS["EMBED_CPUS"], "0-4,10-14")
+        doc = (REPO / "docs" / "embed-lane.md").read_text()
+        self.assertIn("read from lscpu", doc)
+
+    def test_no_page_says_the_engine_returns_the_models_int8(self):
+        """TEI returns normalized floats (measured on the box: cosinus 1.0 with the ONNX
+        export's int8, min -0.097, max 0.115, norm 1): the model's int8 is its ONNX export's
+        own output, and no page of the lane says the engine serves it."""
+        pages = [TEXT, TEMPLATE,
+                 (REPO / "docs" / "embed-lane.md").read_text(),
+                 (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text()]
+        for page in pages:
+            self.assertNotIn("int8 output", page)
+        self.assertIn("normalized", (REPO / "docs" / "embed-lane.md").read_text())
 
     def test_the_model_is_pplx_embed_v1_06b_at_its_pinned_revision(self):
         self.assertEqual(MODEL, "perplexity-ai/pplx-embed-v1-0.6b")
