@@ -843,6 +843,11 @@ class FeedOutcomes(unittest.TestCase):
         "403 operator route": "fail",   # a listed client key on an engine operator route (2026-10-16)
         "503 monster held during warmup": "fail",
         "503 engine unreachable": "fail",
+        # v6.62, POST /v1/embeddings relayed to the lane's own engine: the vector came back, or
+        # its status did; the engine that did not answer is a 503 the client can retry
+        "ok embeddings": "ok",
+        "502 embeddings": "fail",
+        "503 embed engine unreachable": "fail",
         "415 body not in UTF-8": "fail",     # v6.51: JSON in UTF-16 or UTF-32 hid every field from the guards
         "400 body unreadable": "fail",       # v6.51: a body of a listed key or the other box whose id cannot be dropped
         "502 engine closed a hop": "fail",   # role 10 (v6.52): the engine closed a request the other box sent on
