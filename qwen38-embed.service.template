@@ -2,6 +2,7 @@
 Description=Embeddings lane (pplx-embed-v1-0.6b on TEI), CPU only, OpenAI embeddings API :__EMBED_PORT__
 Wants=network-online.target
 Requires=docker.service
+After=network-online.target docker.service
 # No Conflicts=, unlike the engine lanes: this one never touches the GPU, so it runs beside
 # whichever lane serves, like the speech lane (install-speech.sh, "WHY THE CPU"). Its 2.22 GB of
 # fp32 weights and its runtime sit in host memory, capped by the cgroup below, and its engine

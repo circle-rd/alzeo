@@ -114,6 +114,14 @@ class TheStagedUnit(unittest.TestCase):
         unit = self.out.read_text()
         self.assertNotIn("\nConflicts=", "\n" + unit)
 
+    def test_it_starts_after_the_network_and_docker_like_every_docker_unit(self):
+        """Every other docker unit of the repo starts After=network-online.target docker.service;
+        without the After= a boot where the lane is enabled raced docker.service, and its run
+        died to be restarted 10 s later (the blind review of 2026-11-20)."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("After=network-online.target docker.service", self.out.read_text())
+
     def test_the_port_and_its_override(self):
         rc, out = self.stage()
         self.assertEqual(rc, 0, out)
