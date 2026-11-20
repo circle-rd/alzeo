@@ -229,6 +229,22 @@ class AWeightIsOneFigureInItsUnit(unittest.TestCase):
 
 
 
+    def test_the_whole_box_total_counts_every_lane(self):
+        """The Quickstart's whole-box total is the sum of the lanes it lists right after it:
+        the embeddings lane's 3 GB arrived and the total stayed 1216, the sum of the lanes
+        without it (the blind review of 2026-11-20)."""
+        readme = (REPO / "README.md").read_text()
+        seg = readme[readme.index("Free disk for the whole box"):readme.index("Each lane checks its own room")]
+        total = int(re.search(r"about \*\*(\d+) GB\*\*", seg).group(1))
+        lanes = re.findall(r"the ([\w.][\w. -]*?) lane (\d+)", seg)
+        names = " ".join(name for name, _ in lanes).lower()
+        sizes = [int(size) for _, size in lanes]
+        self.assertIn("embeddings", names,
+                      "the embeddings lane is missing from the whole-box total's lanes")
+        self.assertEqual(sum(sizes), total,
+                         f"the whole-box total {total} is not the sum of the lanes it lists: {sizes}")
+
+
 class TheGsm8kCountIsTheOneRunEvalAsks(unittest.TestCase):
     def test_our_scores_name_the_questions_they_were_asked(self):
         """run_eval's GSM8K asks the test set's 1,319 questions less the five it shows as examples in
