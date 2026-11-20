@@ -1,5 +1,47 @@
 # Changelog
 
+## v1.60.0 (2026-11-24): the embeddings lane, pplx-embed v1 0.6B served by TEI on the CPU beside every lane
+
+Embeddings arrive as a lane of their own (decisions 1488 and 1536 of Hasan, discussion #69): an
+indexing service beside whichever lane serves, on the CPU, contending with no generation.
+
+- **The lane.** Perplexity's `pplx-embed-v1-0.6b` (MIT), 0.6B in float32 with mean pooling, 1024
+  dimensions, served by Hugging Face's text-embeddings-inference 1.9.4 (its candle backend serves
+  the pplx architecture natively; vLLM does not know it and llama.cpp has no supported conversion).
+  It runs in a container on the CPU, on 127.0.0.1:30028 alone, with no key passed to its engine
+  (TEI 1.9.4 writes its whole argument list to the journal unredacted), so the only door to it
+  from the network is the proxy. Its container is capped by its cgroup (`--memory` and
+  `--memory-swap` equal), so a runaway attention kills that container alone, never the box, and
+  pinned to the A725 cores (`--cpuset-cpus 0-4,10-14`, the ten cores lscpu lists at 2.8 GHz),
+  never the X925 a busy text engine runs on. `--max-batch-tokens` is 2048, from the trial of
+  2026-11-19: an input longer than the bound is truncated (TEI's `--auto-truncate`), which an
+  indexing chunk rarely is. TEI returns normalized floats: the trial measured cosinus 1.0 with the
+  model's ONNX export on ten texts (the int8 is that export's own output, not what the engine
+  serves), and the docs say so. The memory cap stays provisional until the lane's proof on the
+  box measures the anonymous peak; every other figure of the lane comes from that proof.
+- **Installed by default, on demand.** As every lane since v1.52: its unit and configuration now,
+  its image and weights at its first Load from the cockpit, which starts it and enables it at
+  boot. It stops nothing: no `Conflicts=`, like the speech lane. `--with-embeddings` installs it
+  whole and proves it serves; `--no-embeddings` leaves it out of the run that passes it. A 64 GB
+  DGX Spark holds it.
+- **Through the proxy.** The keepalive proxy relays `/v1/embeddings`, and that route alone, to
+  127.0.0.1:30028 while `qwen38-embed.service` is active, and answers as it does today otherwise:
+  a client keeps one base URL for chat and embeddings alike, and the named keys of the socle
+  Accès hold for it. `/v1/models` does not change, to trouble no client of chat.
+- **The cockpit.** A card beside every lane in Lanes, its Load, its enable at boot offered (the
+  one verb a lane with no switch target needs), its licence named on its card, and its model's
+  page in the docs (`docs/embed-lane.md`, `docs/models/pplx-embed-v1-0.6b.md`).
+- **The tests.** `tests/test_embed_lane.py` (26 tests) runs the installer's `--stage` in a
+  throwaway home and reads the unit it writes: the pinned model, image and files, no key and
+  loopback only, the cgroup cap and the cpuset, the cache mounted read-only and offline, the
+  preflight that checks every file the engine reads. `tests/test_proxy_embeddings.py` proves the
+  relay and its guard; `dashboard/tests/test_embed_cockpit.py` the card, its Load and its enable;
+  the lane's pins sit in `check-pins.sh` beside every other lane's. The values the trial of
+  2026-11-19 set (the A725 cores, `--max-batch-tokens` 2048, the normalized floats TEI returns)
+  are asserted by tests that fail on the code before them. Not proven on the box yet: the lane's
+  own figures (throughput, memory at rest and at the peak, the cores' temperature), which its
+  proof measures before this version is released.
+
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window
 
 Thinking Machines' Inkling 2 Mini (Apache-2.0, released on 2026-11-20) becomes a lane of every box, as the other lanes
