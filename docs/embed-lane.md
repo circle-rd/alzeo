@@ -23,8 +23,10 @@ llama.cpp 20055); the conversions that exist force the causal Qwen3 attention, w
 TEI 1.9.4 writes its whole argument list to the journal at start (`router/src/main.rs`, `api_key`
 unredacted), so no key is passed to it, and it listens on 127.0.0.1 alone: the only door to it from the
 network is the [keepalive proxy](operations.md) on :30001, which checks the box's key on `/v1/embeddings`
-as on every client route, and relays it to the lane only while its unit is active (a stopped lane answers
-503, `engine_unavailable`, not a connection refused). Clients keep one base URL and one key, the box's,
+as on every client route, and relays it to the lane only while its unit is active: a stopped lane
+leaves the route to the text engine, whose own answer is a 400 (measured in the lane's proof, before
+the lane and after its stop alike), and the 503 `engine_unavailable` is the unit active with its
+engine not answering yet (a start on its way), never a stopped lane. Clients keep one base URL and one key, the box's,
 for chat and embeddings alike; `/v1/models` is unchanged and names no embeddings model. Programs on the
 box reach the engine directly on its port, with no key, as they do the speech lane's routes.
 
@@ -71,7 +73,8 @@ Every figure below is the proof's own (`~/qa-tools/preuves/v1560/preuve.log`), t
 - **Beside the 27B.** The 27B answered all through the lane's Load, and its unit was untouched by
   the install.
 - **Stopped and removed.** Stopped from the cockpit, the lane left the proxy answering
-  `/v1/embeddings` exactly as before it; uninstalled, its image and its model stay for the next
+  `/v1/embeddings` exactly as before it (the text engine's 400, the same as before the lane);
+  uninstalled, its image and its model stay for the next
   Load.
 
 ## The pins

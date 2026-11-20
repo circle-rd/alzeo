@@ -323,6 +323,19 @@ class TheImageSize(unittest.TestCase):
             self.assertNotIn("about 300 MB", flat, name)
 
 
+class TheStoppedLaneOneStatus(unittest.TestCase):
+    """What the proxy answers on /v1/embeddings with the lane stopped is the text engine's own
+    400, measured in the lane's proof (preuve.log, 09:15:51 before the lane and 09:20:29 after
+    its stop: the same answer both times). The doc said a 503 and the proof's summary a 404:
+    one fact, said everywhere. The 503 engine_unavailable is the unit active with its engine
+    not answering yet (a start on its way), never a stopped lane."""
+
+    def test_the_doc_says_the_measured_status(self):
+        doc = " ".join((REPO / "docs" / "embed-lane.md").read_text().split())
+        self.assertIn("a stopped lane leaves the route to the text engine, whose own answer is a 400", doc)
+        self.assertNotIn("a stopped lane answers 503", doc)
+
+
 class TheLicence(unittest.TestCase):
     """The model's licence, MIT (read from its card by the API, 2026-11-19), was named nowhere:
     the other model pages name theirs and the cockpit's descriptions carry it in parentheses

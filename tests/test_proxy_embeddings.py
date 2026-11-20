@@ -11,7 +11,8 @@ CLIENT_ROUTE_PREFIXES and _is_prompt_route, so the guard counts its body with th
 tokenizer against the text lane's pool; relayed to TEI, that count would be the wrong engine's,
 and the text engine may be absent altogether, so the relayed route skips the text engine's
 guards whole. The fake TEI answers one vector and writes down every request it is asked; the
-fake text engine answers 404 as SGLang does on a route it does not serve. systemd is asked
+fake text engine answers 400 as SGLang does on a route it does not serve (the answer the lane's
+proof measured). systemd is asked
 through PATH, so a fake systemctl stands in for it, in both directions (test_proxy_guard.py's
 shape).
 """
@@ -71,8 +72,9 @@ class TEI(http.server.BaseHTTPRequestHandler):
 
 
 class TextEngine(http.server.BaseHTTPRequestHandler):
-    """The text engine on a route it does not serve: SGLang's own 404, as a box without the
-    lane always had."""
+    """The text engine on a route it does not serve: SGLang's own 400, the answer the lane's
+    proof measured through the proxy without the lane (and with it stopped), as a box without
+    the lane always had."""
     protocol_version = "HTTP/1.1"
     asked = []
 
@@ -89,7 +91,7 @@ class TextEngine(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         TextEngine.asked.append(self.path)
-        self._answer(404, {"error": "not found"})
+        self._answer(400, {"error": "no such route"})
 
     def do_GET(self):
         TextEngine.asked.append(self.path)
@@ -178,7 +180,7 @@ class TheRelay(unittest.TestCase):
     def test_without_the_lane_the_route_goes_to_the_text_engine_as_before(self):
         port = self.spawn(embed_active=False)
         status, raw = self.ask(port, "/v1/embeddings", self.embeddings())
-        self.assertEqual(status, 404, "the text engine's own answer, as on a box without the lane")
+        self.assertEqual(status, 400, "the text engine's own answer, as on a box without the lane")
         self.assertEqual(TEI.asked, [])
         self.assertIn("/v1/embeddings", TextEngine.asked)
 
