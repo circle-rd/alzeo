@@ -208,7 +208,13 @@ class TheImagePullChecksItsRoom(unittest.TestCase):
             f'[ "$1 $2" = "image inspect" ] && exit {0 if image_here else 1}\n'
             f'[ "$1" = pull ] && {{ echo "pull $*" >> "{log}"; exit 0; }}\n'
             'exit 0\n')
-        for f in ("df", "getent", "id", "docker"):
+        # --prepare fetches the model too (ThePreparePosesTheModelToo): a stand-in python3 keeps
+        # this class's runs off the network, its own room check is that other class's subject
+        (bin / "python3").write_text(
+            "#!/bin/sh\n"
+            f'[ "$1" = -I ] && [ "$2" = "{REPO / "gguf-fetch.py"}" ] && exit 0\n'
+            'exec /usr/bin/python3 "$@"\n')
+        for f in ("df", "getent", "id", "docker", "python3"):
             (bin / f).chmod(0o755)
         r = subprocess.run(["bash", str(INSTALLER), "--prepare"], capture_output=True, text=True,
                            env={"PATH": f"{bin}:/usr/bin:/bin", "HOME": str(d / "home"),
@@ -229,9 +235,69 @@ class TheImagePullChecksItsRoom(unittest.TestCase):
         self.assertIn(IMAGE, log.read_text())
 
     def test_an_image_already_here_needs_no_room(self):
-        rc, out, log = self.prepare(free_gib=0, image_here=True)
+        # the image's own room: none is asked when it is here; the model's is, and the disk
+        # below gives it (a disk without room for the model is the other class's refusal)
+        rc, out, log = self.prepare(free_gib=8, image_here=True)
         self.assertEqual(rc, 0, out)
         self.assertFalse(log.exists(), out)
+
+
+class ThePreparePosesTheModelToo(unittest.TestCase):
+    """"--prepare is what the cockpit's first Load runs (prepare-lane.sh embeddings runs it), and a
+    Load that poses the image alone leaves the start to die at the preflight's 78 on a box without
+    the model, an endless reload (the blind review of 2026-11-20): --prepare poses the image AND the
+    model, the room checked before the model's first byte as --fetch checks its own, and the fetch
+    itself idempotent (gguf-fetch.py verifies what the cache holds and downloads what it lacks)."""
+
+    def prepare(self, free_gib, image_here=False):
+        d = pathlib.Path(tempfile.mkdtemp(prefix="embed-prepare-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "docker-root").mkdir()
+        (d / "home").mkdir()
+        bin = d / "bin"; bin.mkdir()
+        pull_log = d / "pull.log"
+        fetch_log = d / "fetch.log"
+        (bin / "df").write_text(f"#!/bin/sh\necho Avail\necho {free_gib}G\n")
+        (bin / "getent").write_text("#!/bin/sh\nexit 2\n")
+        (bin / "id").write_text(
+            "#!/bin/sh\ncase $1 in"
+            " -u) echo 1000 ;; -G) echo 1000 ;; -un|-gn) echo user ;; -nG) echo user ;;"
+            " *) exit 1 ;; esac\n")
+        (bin / "docker").write_text(
+            "#!/bin/sh\n"
+            '[ "$1" = info ] && { echo "' + str(d / "docker-root") + '"; exit 0; }\n'
+            f'[ "$1 $2" = "image inspect" ] && exit {0 if image_here else 1}\n'
+            f'[ "$1" = pull ] && {{ echo "pull $*" >> "{pull_log}"; exit 0; }}\n'
+            "exit 0\n")
+        # the fetch goes through python3 -I gguf-fetch.py: a stand-in records it and answers 0,
+        # so no network is asked and the room check is the one under test
+        (bin / "python3").write_text(
+            "#!/bin/sh\n"
+            f'[ "$1" = -I ] && [ "$2" = "{REPO / "gguf-fetch.py"}" ] '
+            f'&& {{ echo "fetch $*" >> "{fetch_log}"; exit 0; }}\n'
+            'exec /usr/bin/python3 "$@"\n')
+        for f in ("df", "getent", "id", "docker", "python3"):
+            (bin / f).chmod(0o755)
+        r = subprocess.run(["bash", str(INSTALLER), "--prepare"], capture_output=True, text=True,
+                           env={"PATH": f"{bin}:/usr/bin:/bin", "HOME": str(d / "home"),
+                                "LANES_UNIT_DIR": str(d / "units")},
+                           timeout=60)
+        return r.returncode, r.stdout + r.stderr, pull_log, fetch_log
+
+    def test_prepare_fetches_the_model_after_the_image(self):
+        rc, out, pull_log, fetch_log = self.prepare(free_gib=8)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(pull_log.exists() or "already here" in out, out)
+        self.assertTrue(fetch_log.exists(), "--prepare ended before the model was fetched")
+        asked = fetch_log.read_text()
+        self.assertIn(MODEL, asked)
+        self.assertIn(REV, asked)
+
+    def test_a_disk_too_full_for_the_model_refuses_before_the_fetch(self):
+        rc, out, pull_log, fetch_log = self.prepare(free_gib=0, image_here=True)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("nothing was downloaded", out)
+        self.assertFalse(fetch_log.exists(), "gguf-fetch.py ran although the disk was refused")
 
 
 class TheImageSize(unittest.TestCase):

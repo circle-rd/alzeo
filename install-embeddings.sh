@@ -8,10 +8,10 @@
 #   ./install-embeddings.sh --no-smoke      skip the proof at the end
 #   ./install-embeddings.sh --uninstall     remove the unit (the model and the image kept, said)
 #   ./install-embeddings.sh --units-only    the unit alone: no image, no model (install.sh, on demand)
-#   ./install-embeddings.sh --prepare       its image, pulled with no sudo: the cockpit's first Load
-#                                           runs it (./prepare-lane.sh embeddings)
-#   ./install-embeddings.sh --fetch         its model, into the Hugging Face cache, with no sudo:
-#                                           the cockpit's first Load runs it before the start
+#   ./install-embeddings.sh --prepare       its image and its model, with no sudo: the cockpit's
+#                                           first Load runs it (./prepare-lane.sh embeddings),
+#                                           idempotent (what the cache holds is not fetched again)
+#   ./install-embeddings.sh --fetch         its model alone, into the Hugging Face cache, with no sudo
 #   ./install-embeddings.sh --stage FILE    the unit for the model in the cache, written to FILE
 #                                           with no sudo: the tests read what a Load will start
 #
@@ -208,8 +208,11 @@ if [ "$MODE" = stage ]; then
   exit 0
 fi
 
-# --fetch: the model, for the cockpit's Load, with no sudo, the room checked first.
-if [ "$MODE" = fetch ]; then
+# The room the model needs, checked before its first byte, and the fetch itself: what the
+# --fetch mode runs, and what --prepare runs after the image, so the cockpit's first Load
+# poses the model the unit's preflight will ask for (the blind review of 2026-11-20: a Load
+# that posed the image alone left the start to die at 78 on a box without the model).
+fetch_model_with_room(){
   need_gb="$(missing_gb)"
   if [ "$need_gb" -gt 0 ]; then
     need_gib=$(( (need_gb * 1000000000 + 1073741823) / 1073741824 )); free_gib="$(free_gb_at "$HF_CACHE")"
@@ -217,6 +220,11 @@ if [ "$MODE" = fetch ]; then
       || die "${free_gib:-?} GiB free under HF_CACHE=$HF_CACHE, the model needs about $need_gib GiB more. Free some space first: nothing was downloaded."
   fi
   fetch_model
+}
+
+# --fetch: the model, for a terminal, with no sudo, the room checked first.
+if [ "$MODE" = fetch ]; then
+  fetch_model_with_room
   exit 0
 fi
 
@@ -229,7 +237,7 @@ if [ "$MODE" = units ]; then
   echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls its image and fetches"
   echo "               its model (about $EMBED_GB GB, already in the cache on a box that holds it;"
   echo "               the lane's proof measured that first Load at 4943 MB received), then starts it"
-  echo "  a terminal : ./install-embeddings.sh --prepare, then ./install-embeddings.sh --fetch"
+  echo "  a terminal : ./install-embeddings.sh --prepare   (the image and the model, no sudo)"
   exit 0
 fi
 
@@ -251,18 +259,14 @@ pin_tag embeddings "$EMBED_IMAGE"
 unpin_stale embeddings "$EMBED_IMAGE" || true
 
 if [ "$MODE" = prepare ]; then
-  step "Done: the embeddings lane's image is ready; its Load fetches the model and starts it"
+  step "3/4 Model ($EMBED_MODEL @ ${EMBED_REV:0:12}, resumable)"
+  fetch_model_with_room
+  step "Done: the embeddings lane's image and model are ready; its Load starts it"
   exit 0
 fi
 
 step "3/4 Model ($EMBED_MODEL @ ${EMBED_REV:0:12}, resumable)"
-need_gb="$(missing_gb)"
-if [ "$need_gb" -gt 0 ]; then
-  need_gib=$(( (need_gb * 1000000000 + 1073741823) / 1073741824 )); free_gib="$(free_gb_at "$HF_CACHE")"
-  [ "${free_gib:-0}" -ge "$need_gib" ] \
-    || die "${free_gib:-?} GiB free under HF_CACHE=$HF_CACHE, the model needs about $need_gib GiB more. Free some space first: nothing was downloaded."
-fi
-fetch_model
+fetch_model_with_room
 
 install_service
 
