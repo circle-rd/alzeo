@@ -29,7 +29,9 @@ def assigned(script, var):
 
 class EachLaneHasItsEngine(unittest.TestCase):
     def test_every_engine_unit_and_none_other(self):
-        self.assertEqual(set(EN.ENGINES), set(LC.ENGINE_UNITS))
+        # the embed lane is no ENGINE_UNIT (it runs beside every lane, on the CPU), but the
+        # page names its engine like any lane's
+        self.assertEqual(set(EN.ENGINES), set(LC.ENGINE_UNITS) | {"qwen38-embed.service"})
 
     def test_a_label_is_the_engine_and_its_version(self):
         self.assertEqual(EN.label("qwen38-sglang.service"), "SGLang 0.5.22")
@@ -50,7 +52,9 @@ class WhatEachEngineReports(unittest.TestCase):
         for unit, e in EN.ENGINES.items():
             with self.subTest(unit=unit):
                 if e["reports"] is None:
-                    self.assertEqual(e["engine"], "SGLang Diffusion")       # the cockpit reads no version there
+                    # the cockpit reads no version there: the engine is named outright (the
+                    # diffusion lanes, and the embed lane's TEI)
+                    self.assertIn(e["engine"], ("SGLang Diffusion", "TEI"), e["engine"])
                     continue
                 said = said_instead.get(unit) or e["version"].split(" + ")[0].split()[-1]   # 0.5.22, 53295c6, 0.29.0
                 self.assertIn(said, e["reports"], (e["version"], e["reports"]))
