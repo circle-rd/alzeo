@@ -14,9 +14,19 @@ Its licence is MIT.
 ```
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: the
-cockpit's Load pulls TEI's image (about 120 MB to download, compressed: measured from its
-registry's manifest), fetches the model (about 2.4 GB), then enables the lane at
-boot and starts it. `--no-embeddings` leaves it out of the run that passes it. A 64 GB DGX Spark holds it.
+cockpit's Load pulls TEI's image and fetches the model (4943 MB received in the lane's proof of
+2026-11-20, the Hugging Face cache unchanged: the trial of 2026-11-19 had already fetched the model),
+then enables the lane at boot and starts it, while the 27B keeps answering. `--no-embeddings` leaves it
+out of the run that passes it. A 64 GB DGX Spark holds it.
+
+## What the proof measured (2026-11-20)
+
+Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosinus 1.0 with the trial's
+ONNX reference; an input of 2107 tokens was truncated at the 2048 bound. The throughput measure (64
+chunks of 512 tokens, 4 concurrent requests) ran at 384 tokens/s, the A725 cores at 64 °C. The cgroup
+held 5298 Mio at rest and peaked at 5304 Mio over the lane's whole life, its Load included: the cap
+(7680m) is that peak plus 2 GiB of margin. Stopped, the lane leaves the proxy answering
+`/v1/embeddings` as before it; uninstalled, its image and its model stay.
 
 ## What it is good at
 

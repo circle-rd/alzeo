@@ -31,13 +31,14 @@ box reach the engine directly on its port, with no key, as they do the speech la
 ## Installing, loading, removing
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: a
-plain `./install.sh` puts its unit in, and its first Load pulls TEI's image (about 120 MB to
-download, compressed: measured from its registry's manifest, its size on disk once unpacked not
-measured yet) and fetches the
-model (about 2.4 GB in float32, into the Hugging Face cache), then enables it at boot and starts it, with
-no sudo and nothing stopped. `./install.sh --with-embeddings` installs it whole now and proves it, and
-`--no-embeddings` leaves it out of the run that passes it. A 64 GB DGX Spark holds it: its container is
-capped by its cgroup, not by the pool the engine lanes share.
+plain `./install.sh` puts its unit in (the lane's proof received 11 MB and added nothing to the
+Hugging Face cache, the 27B's unit untouched), and its first Load pulls TEI's image and fetches the
+model (4943 MB received in that proof, the Hugging Face cache unchanged: the trial of 2026-11-19
+had already fetched the model, about 2.4 GB in float32), then enables it at boot and starts it, with
+no sudo and nothing stopped: the 27B answered all through that Load. `./install.sh
+--with-embeddings` installs it whole now and proves it, and `--no-embeddings` leaves it out of the
+run that passes it. A 64 GB DGX Spark holds it: its container is capped by its cgroup, not by the
+pool the engine lanes share.
 
 ```bash
 ./prepare-lane.sh embeddings        # TEI's image and the model, with no sudo (the cockpit's first Load runs it)
@@ -47,14 +48,31 @@ capped by its cgroup, not by the pool the engine lanes share.
 ## Memory: capped by its cgroup, pinned to the A725 cores
 
 Its 2.22 GB of fp32 weights and its runtime sit in host memory, inside the cap its unit's cgroup sets
-(`--memory` and `--memory-swap` equal, 10g at this pin, to be set by the lane's proof): a batch whose
+(`--memory` and `--memory-swap` equal, 7680m at this pin): a batch whose
 attention cost grows past the cap kills this container alone, never the box. Its CPUs are the A725
 cores (`--cpuset-cpus 0-4,10-14`, read from lscpu: the ten cores at 2.8 GHz), never the X925 the text
 engines' busy threads run on, and `--max-batch-tokens` (2048, measured: 399 tokens/s on those cores,
 a death at 32768) bounds one batch's tokens: an input longer than it is truncated (TEI's
 `--auto-truncate`), which an indexing chunk rarely is. `EMBED_MEMORY`, `EMBED_CPUS` and
-`EMBED_MAX_BATCH_TOKENS` are the pins of `install-embeddings.sh`; none of its other
-numbers on this page is measured yet.
+`EMBED_MAX_BATCH_TOKENS` are the pins of `install-embeddings.sh`.
+
+## Measured on the box (the lane's proof, 2026-11-20)
+
+Every figure below is the proof's own (`~/qa-tools/preuves/v1560/preuve.log`), the trial of
+2026-11-19 beside it where said.
+
+- **Vectors.** Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosinus
+  1.0 with the trial's ONNX reference (min and median both 1.0). An input of 2107 tokens was
+  truncated at the 2048 bound and still returned 1024 dimensions.
+- **Throughput.** 64 chunks of 512 tokens through 4 concurrent requests ran at 384 tokens/s, the
+  A725 cores at 64 °C (they were at 63 °C when it started).
+- **Memory.** The cgroup held 5298 Mio at rest and peaked at 5304 Mio over the lane's whole life,
+  its Load included; `EMBED_MEMORY` (7680m) is that peak plus 2 GiB of margin.
+- **Beside the 27B.** The 27B answered all through the lane's Load, and its unit was untouched by
+  the install.
+- **Stopped and removed.** Stopped from the cockpit, the lane left the proxy answering
+  `/v1/embeddings` exactly as before it; uninstalled, its image and its model stay for the next
+  Load.
 
 ## The pins
 
@@ -79,7 +97,5 @@ lane that serves serves throughout. Its journal is one button away, as any lane'
 
 - **No chat route**: it serves embeddings alone, so no served name in opencode and no proxy ceiling; the
   proxy relays `/v1/embeddings` and nothing else of it.
-- **Nothing measured yet**: the ready time, the throughput and the memory at rest are the measure's to
-  come; the cgroup cap, the cpuset and the batch bound are provisional pins, said as such above.
 - **One embedding model**: the lane serves pplx-embed v1 0.6B and no other; a second model is a second
   lane's question, not a target of this one.

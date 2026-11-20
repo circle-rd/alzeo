@@ -17,8 +17,9 @@ indexing service beside whichever lane serves, on the CPU, contending with no ge
   2026-11-19: an input longer than the bound is truncated (TEI's `--auto-truncate`), which an
   indexing chunk rarely is. TEI returns normalized floats: the trial measured cosinus 1.0 with the
   model's ONNX export on ten texts (the int8 is that export's own output, not what the engine
-  serves), and the docs say so. The memory cap stays provisional until the lane's proof on the
-  box measures the anonymous peak; every other figure of the lane comes from that proof.
+  serves), and the docs say so. The memory cap is the proof's own measure: the cgroup's peak over
+  the lane's whole life (its Load included) was 5304 Mio, and `EMBED_MEMORY` is that peak plus
+  2 GiB of margin (7680m).
 - **Installed by default, on demand.** As every lane since v1.52: its unit and configuration now,
   its image and weights at its first Load from the cockpit, which starts it and enables it at
   boot. It stops nothing: no `Conflicts=`, like the speech lane. `--with-embeddings` installs it
@@ -36,11 +37,21 @@ indexing service beside whichever lane serves, on the CPU, contending with no ge
   loopback only, the cgroup cap and the cpuset, the cache mounted read-only and offline, the
   preflight that checks every file the engine reads. `tests/test_proxy_embeddings.py` proves the
   relay and its guard; `dashboard/tests/test_embed_cockpit.py` the card, its Load and its enable;
-  the lane's pins sit in `check-pins.sh` beside every other lane's. The values the trial of
-  2026-11-19 set (the A725 cores, `--max-batch-tokens` 2048, the normalized floats TEI returns)
-  are asserted by tests that fail on the code before them. Not proven on the box yet: the lane's
-  own figures (throughput, memory at rest and at the peak, the cores' temperature), which its
-  proof measures before this version is released.
+  the lane's pins sit in `check-pins.sh` beside every other lane's. The values the measures set
+  (the A725 cores, `--max-batch-tokens` 2048, the normalized floats TEI returns, `EMBED_MEMORY`
+  7680m) are asserted by tests that fail on the code before them.
+- **Proven on the box** (the lane's proof, 2026-11-20, `~/qa-tools/preuves/v1560/preuve.log`).
+  The update installed it with 11 MB received and nothing added to the Hugging Face cache, the
+  27B's unit untouched and still serving. Its first Load pulled TEI's image (4943 MB received,
+  nothing added to the Hugging Face cache: the trial of 2026-11-19 had already fetched the
+  model) while the 27B kept answering. Through the proxy, ten texts came back as 1024-dimension
+  vectors of norm 1, cosinus 1.0 with the trial's ONNX reference (min and median both 1.0); an
+  input of 2107 tokens was truncated at the 2048 bound and still returned 1024 dimensions. The
+  throughput measure (64 chunks of 512 tokens, 4 concurrent requests) ran at 384 tokens/s with
+  the A725 cores at 64 °C. The cgroup held 5298 Mio at rest and peaked at 5304 Mio over the
+  lane's whole life, Load included. Stopped from the cockpit, the lane left the proxy answering
+  `/v1/embeddings` exactly as before it; uninstalled, it kept its image and its model for the
+  next Load.
 
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window
 

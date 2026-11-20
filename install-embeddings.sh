@@ -42,7 +42,8 @@
 # revision, each file by its sha256 (the safetensors) or its git oid (the small files), the way
 # the speech lane pins its GGUF. The values the measure set (~/qa-tools/lanes-novembre/
 # essai-tei.sh, 2026-11-19) are EMBED_CPUS and EMBED_MAX_BATCH_TOKENS; EMBED_MEMORY is
-# PROVISIONAL until the lane's proof measures the anonymous peak.
+# the lane's proof's (2026-11-20): the cgroup's peak over the lane's whole life, Load
+# included, 5304 Mio, plus 2 GiB of margin.
 set -euo pipefail
 # One spelling of the home, without a trailing slash, as install.sh says why: the cockpit's
 # exact-argv sudoers is rendered from it and has to match the cockpit's own calls (2026-10-22).
@@ -98,15 +99,16 @@ EMBED_SMALL="$EMBED_SMALL vocab.json=4783fe10ac3adce15ac8f358ef5462739852c569:27
 EMBED_SMALL="$EMBED_SMALL merges.txt=31349551d90c7606f325fe0f11bbb8bd5fa0d7c7:1671853"
 EMBED_SMALL="$EMBED_SMALL added_tokens.json=b54f9135e44c1e81047e8d05cb027af8bc039eed:707"
 EMBED_SMALL="$EMBED_SMALL 1_Pooling/config.json=3f060ee536308b48017dad1a834f306f115695a3:313"
-# The values the measure sets (essai-tei.sh, 2026-11-19): EMBED_CPUS and EMBED_MAX_BATCH_TOKENS
-# are its result (399 tokens/s on the ten A725 cores, a death at 32768: never that), EMBED_MEMORY
-# stays PROVISIONAL until the lane's proof measures the anonymous peak.
+# The values the measures set (essai-tei.sh, 2026-11-19, and the lane's proof, 2026-11-20):
+# EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the trial's result (399 tokens/s on the ten A725
+# cores, a death at 32768: never that), EMBED_MEMORY is the proof's: the cgroup's peak over the
+# lane's whole life (Load included) was 5304 Mio, and the cap is that peak plus 2 GiB of margin.
 # EMBED_MEMORY: the container's cgroup cap, --memory and --memory-swap equal, so the worst case
 #               (an attention of the order of n^2 on long inputs) kills this container alone.
 # EMBED_CPUS:   the A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), never the X925 the text engines' busy threads run on.
 # EMBED_MAX_BATCH_TOKENS: one batch's bound; TEI's --auto-truncate cuts an input longer than it
 #               (an indexing chunk is rarely longer, said in the doc).
-EMBED_MEMORY=10g
+EMBED_MEMORY=7680m
 EMBED_CPUS=0-4,10-14
 EMBED_MAX_BATCH_TOKENS=2048
 # The model whole, 2.38 GB of weights and 17 MB of small files, rounded up: the room its fetch asks.
@@ -224,9 +226,9 @@ if [ "$MODE" = units ]; then
   echo "OK: $(uname -m); the image and the model come with the lane's first Load"
   install_service
   step "Done: the embeddings lane is installed; its first Load prepares it"
-  echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls its image (about 120 MB to download,"
-  echo "               compressed, measured from its registry's manifest) and fetches"
-  echo "               its model (about $EMBED_GB GB, already in the cache on a box that holds it), then starts it"
+  echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls its image and fetches"
+  echo "               its model (about $EMBED_GB GB, already in the cache on a box that holds it;"
+  echo "               the lane's proof measured that first Load at 4943 MB received), then starts it"
   echo "  a terminal : ./install-embeddings.sh --prepare, then ./install-embeddings.sh --fetch"
   exit 0
 fi

@@ -236,10 +236,11 @@ class TheImagePullChecksItsRoom(unittest.TestCase):
 
 class TheImageSize(unittest.TestCase):
     """Three spellings of the image's size lived on the branch (about 300 MB in the installer,
-    about 1 GB in the docs and the cockpit), none measured. The manifest of the pinned digest
-    (cpu-arm64-1.9.4) holds 116,562,311 bytes of layers compressed, read from ghcr.io's
-    registry API on 2026-11-19 with nothing pulled: about 120 MB to download, its size on disk
-    once unpacked not measured yet (no pull has run)."""
+    about 1 GB in the docs and the cockpit), none measured. The lane's proof (2026-11-20)
+    measured the first Load: 4943 MB received, the Hugging Face cache unchanged (the trial of
+    2026-11-19 had already fetched the model). That is the one figure every page carries; the
+    manifest's own count (116,562,311 bytes of layers compressed, read from ghcr.io's registry
+    API on 2026-11-19) stays in the installer's comment above IMAGE_GB."""
 
     PLACES = {
         "install-embeddings.sh": TEXT,
@@ -251,7 +252,7 @@ class TheImageSize(unittest.TestCase):
     def test_one_measured_figure_everywhere(self):
         for name, text in self.PLACES.items():
             flat = " ".join(text.split())
-            self.assertIn("about 120 MB to download", flat, name)
+            self.assertIn("4943 MB", flat, name)
             self.assertNotIn("about 1 GB", flat, name)
             self.assertNotIn("about 300 MB", flat, name)
 
@@ -278,12 +279,16 @@ class ThePins(unittest.TestCase):
                      "EMBED_CPUS", "EMBED_MAX_BATCH_TOKENS"):
             self.assertIn(name, PINS, f"{name} is not pinned at column 0")
 
-    def test_the_measured_values_say_what_the_measure_set(self):
-        """EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the measure's result (essai-tei.sh,
-        2026-11-19); EMBED_MEMORY stays PROVISIONAL until the lane's proof measures the
-        anonymous peak, and the installer says so above them."""
-        self.assertIn("PROVISIONAL", TEXT)
+    def test_the_measured_values_say_what_the_measures_set(self):
+        """EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the trial's result (essai-tei.sh,
+        2026-11-19); EMBED_MEMORY is the lane's proof's (2026-11-20): the cgroup's peak
+        over the lane's whole life, Load included, was 5304 Mio, and the cap is that
+        peak plus 2 GiB of margin, said above them."""
+        self.assertEqual(PINS["EMBED_MEMORY"], "7680m")
+        self.assertIn("5304 Mio", TEXT)
+        self.assertIn("the lane's proof, 2026-11-20", TEXT)
         self.assertIn("essai-tei.sh, 2026-11-19", TEXT)
+        self.assertNotIn("PROVISIONAL", TEXT)
 
     def test_the_measure_set_the_batch_bound_and_the_doc_says_what_truncates(self):
         """2048, not the 8192 of the first draft: the attention of candle on CPU costs of the
