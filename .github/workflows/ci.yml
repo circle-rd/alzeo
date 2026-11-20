@@ -497,20 +497,36 @@ jobs:
           # and the LFM2.5 and Inkling lanes from SGLang, under their own installers). Both sets are asserted, so a
           # target added to the switcher and forgotten in the cockpit's enum is
           # still caught.
+          # A third kind since the embeddings lane (v1.56): a target the lanes view can Load
+          # but the Switch never poses, because the lane runs beside every lane rather than
+          # taking the GPU in turn. `embeddings` sits in LANE_TARGETS (the Load button needs
+          # it) and in the prepare action's enum, in neither switch list.
+          PREPARE_ONLY = ["embeddings"]
           FLAG_LANES = ["image", "image-turbo", "video", "kolibri", "kolibri-nvfp4", "nemotron", "nemotron-super", "flash-local",
                         "ornith-122b", "flash-unsloth", "flash-unsloth-iq3", "image-h3", "transcribe", "lfm25", "lfm3",
                         "inkling"]
           ref = choices
           switch_ref = sorted(ref + FLAG_LANES)
+          prepare_ref = sorted(switch_ref + PREPARE_ONLY)
           text_lists = {"install.sh MODEL_CHOICE": choices, "recipes BUILTIN_IDS": sorted(builtins)}
-          switch_lists = {"index.html select": sorted(ui), "cockpit switch enum": sorted(enum),
-                          "switch-model.sh guard": guard}
+          got_lists = {"index.html select": sorted(ui), "cockpit switch enum": sorted(enum),
+                       "switch-model.sh guard": guard}
+          switch_lists = {"index.html select": prepare_ref, "cockpit switch enum": switch_ref,
+                          "switch-model.sh guard": switch_ref}
           for name, got in text_lists.items():
               if got != ref:
                   fail(f"{name} is {got}, install.sh says {ref}")
-          for name, got in switch_lists.items():
-              if got != switch_ref:
-                  fail(f"{name} is {got}, the switch targets are {switch_ref}")
+          for name, want in switch_lists.items():
+              if got_lists[name] != want:
+                  fail(f"{name} is {got_lists[name]}, it must be {want}")
+          # the prepare action takes every switch target plus the prepare-only ones: the
+          # cockpit builds that enum from the switch's own, so the line is asserted as
+          # written, concatenation and all
+          want = 'ACTIONS["switch"]["params"]["target"] + [' + ", ".join(f'"{t}"' for t in PREPARE_ONLY) + "]"
+          m = re.search(r'ACTIONS\["prepare"\] = \{.*?"params": \{"target": (.*?)\},', cock, re.S)
+          if not m or m.group(1) != want:
+              fail(f"cockpit prepare enum must be {want}, it is "
+                   f"{m.group(1) if m else 'missing'}")
           for lane in FLAG_LANES:
               if lane in ref:
                   fail(f"{lane} is installed by a flag, not MODEL_CHOICE; install.sh must not list it")
@@ -527,8 +543,8 @@ jobs:
                                      or f"the {word} targets" in body
                                      or f"{word} switchable targets" in body):
                       fail(f"{path} still says {word} targets, there are {n}")
-          print(f"{len(ref)} text targets and {len(FLAG_LANES)} flag lane, five lists agree: "
-                f"{', '.join(switch_ref)}")
+          print(f"{len(ref)} text targets, {len(FLAG_LANES)} flag lanes and {len(PREPARE_ONLY)} "
+                f"prepare-only target, six lists agree: {', '.join(prepare_ref)}")
           PYEOF
 
       - name: opencode limits, the one table and both callers
