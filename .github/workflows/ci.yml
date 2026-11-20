@@ -1328,11 +1328,19 @@ jobs:
           sys.path.insert(0, ".")
           import cockpit
           allowed = set(re.findall(r"NOPASSWD:\s*(/usr/bin/systemctl \S+ \S+)", pathlib.Path("sudoers-cockpit.template").read_text()))
-          bad = sorted(f"/usr/bin/systemctl {v} {u}" for u in cockpit.SERVING_UNITS for v in cockpit.UNIT_VERBS
+          # enable is offered for the lanes beside alone (ENABLE_UNITS): an engine lane takes
+          # the boot by its switch, and the server refuses an enable of any other unit
+          # (cockpit.py, "invalid verb"), so its sudoers line is not one the cockpit can ask for
+          bad = sorted(f"/usr/bin/systemctl {v} {u}"
+                       for u in cockpit.SERVING_UNITS
+                       for v in (cockpit.UNIT_VERBS if u in cockpit.ENABLE_UNITS
+                                 else cockpit.UNIT_VERBS - {"enable"})
                        if f"/usr/bin/systemctl {v} {u}" not in allowed)
           if bad:
               print("not in dashboard/sudoers-cockpit.template:", *bad, sep="\n  "); sys.exit(1)
-          print(f"cockpit unit actions: all {len(cockpit.SERVING_UNITS) * len(cockpit.UNIT_VERBS)} covered")
+          n = sum(len(cockpit.UNIT_VERBS if u in cockpit.ENABLE_UNITS else cockpit.UNIT_VERBS - {"enable"})
+                  for u in cockpit.SERVING_UNITS)
+          print(f"cockpit unit actions: all {n} covered")
           PY
 
       - name: Every SGLang patch of the image and video lanes applies to its pinned commit
