@@ -25,7 +25,8 @@ Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosin
 ONNX reference; an input of 2107 tokens was truncated at the 2048 bound. The throughput measure (64
 chunks of 512 tokens, 4 concurrent requests) ran at 384 tokens/s, the A725 cores at 64 °C. The cgroup
 held 5298 Mio at rest and peaked at 5304 Mio over the lane's whole life, its Load included: the cap
-(7680m) is that peak plus 2 GiB of margin. Stopped, the lane leaves the proxy answering
+(7680m) is that peak plus 2 GiB of margin, rounded up to the 512 MB step (7352 Mio becomes
+7680 Mio). Stopped, the lane leaves the proxy answering
 `/v1/embeddings` as before it; uninstalled, its image and its model stay.
 
 ## What it is good at

@@ -369,6 +369,20 @@ class ThePins(unittest.TestCase):
         self.assertIn("essai-tei.sh, 2026-11-19", TEXT)
         self.assertNotIn("PROVISIONAL", TEXT)
 
+    def test_the_cap_s_arithmetic_says_its_rounding(self):
+        """5304 Mio plus 2 GiB is 7352 Mio, not 7680: the cap is that sum rounded up to the
+        512 MB step (the blind review of 2026-11-20: a reader who redid the calculation
+        concluded the figure was wrong). Every place that explains the cap says the rounding."""
+        self.assertEqual((5304 + 2048 + 511) // 512 * 512, 7680)
+        for name, text in {"install-embeddings.sh": TEXT,
+                           "CHANGELOG.md": (REPO / "CHANGELOG.md").read_text(),
+                           "docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
+                           "docs/models/pplx-embed-v1-0.6b.md":
+                               (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text()}.items():
+            flat = " ".join(text.split())
+            self.assertIn("512", flat, f"{name} does not say the rounding step")
+            self.assertIn("7680", flat, name)
+
     def test_the_measure_set_the_batch_bound_and_the_doc_says_what_truncates(self):
         """2048, not the 8192 of the first draft: the attention of candle on CPU costs of the
         order of n^2, and the measure saw a death at 32768. An input longer than the bound is

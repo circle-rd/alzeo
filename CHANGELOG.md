@@ -19,7 +19,7 @@ indexing service beside whichever lane serves, on the CPU, contending with no ge
   model's ONNX export on ten texts (the int8 is that export's own output, not what the engine
   serves), and the docs say so. The memory cap is the proof's own measure: the cgroup's peak over
   the lane's whole life (its Load included) was 5304 Mio, and `EMBED_MEMORY` is that peak plus
-  2 GiB of margin (7680m).
+  2 GiB of margin, rounded up to the 512 MB step (7352 Mio becomes 7680m).
 - **Installed by default, on demand.** As every lane since v1.52: its unit and configuration now,
   its image and weights at its first Load from the cockpit, which starts it and enables it at
   boot. It stops nothing: no `Conflicts=`, like the speech lane. `--with-embeddings` installs it

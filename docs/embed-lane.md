@@ -69,7 +69,8 @@ Every figure below is the proof's own (`~/qa-tools/preuves/v1560/preuve.log`), t
 - **Throughput.** 64 chunks of 512 tokens through 4 concurrent requests ran at 384 tokens/s, the
   A725 cores at 64 °C (they were at 63 °C when it started).
 - **Memory.** The cgroup held 5298 Mio at rest and peaked at 5304 Mio over the lane's whole life,
-  its Load included; `EMBED_MEMORY` (7680m) is that peak plus 2 GiB of margin.
+  its Load included; `EMBED_MEMORY` (7680m) is that peak plus 2 GiB of margin, rounded up to
+  the 512 MB step (7352 Mio becomes 7680 Mio).
 - **Beside the 27B.** The 27B answered all through the lane's Load, and its unit was untouched by
   the install.
 - **Stopped and removed.** Stopped from the cockpit, the lane left the proxy answering
