@@ -152,6 +152,7 @@ The README is the entry point. Everything longer lives next to it, one subject p
 | The NVIDIA Nemotron Transcribe lane: speech to text on the GPU, its port, its memory, its measures | [docs/transcribe-lane.md](docs/transcribe-lane.md) |
 | The embeddings lane: pplx-embed v1 0.6B on the CPU, its port, its cgroup cap, why no key reaches its engine | [docs/embed-lane.md](docs/embed-lane.md) |
 | The Mistral Multimodal Embed 1B lane (Clipstral): texts and images in one space, on the CPU, its requests, its server, how its vectors are proved | [docs/clipstral-lane.md](docs/clipstral-lane.md) |
+| reverse-agent beside the lanes: install, the device flow, which lanes it publishes | [docs/raiversed.md](docs/raiversed.md) |
 | The `lean` reasoning level: method, numbers, negative results | [LEAN.md](LEAN.md) |
 | What changed in every release, with the measurement behind each change | [CHANGELOG.md](CHANGELOG.md) |
 | The layout, the state files, the invariants CI holds | [ARCHITECTURE.md](ARCHITECTURE.md) |
