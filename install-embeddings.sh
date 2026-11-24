@@ -312,7 +312,20 @@ KEEP=$WAS_ACTIVE
 SMOKE_DIR="$(mktemp -d)"
 cleanup(){ rm -rf "${SMOKE_DIR:-}" "${RENDER:-}"; [ "$KEEP" -eq 1 ] || sudo systemctl stop "$UNIT" 2>/dev/null || true; }
 trap cleanup EXIT
-[ "$WAS_ACTIVE" -eq 1 ] || sudo systemctl start "$UNIT"
+# A lane that serves older files than the ones this run put in place restarts for the proof: the engine that
+# runs proved nothing about what this run installed, and a start on an active unit is a no-op systemd answers
+# with success (install-transcribe.sh's reason; this proof asked the container that ran before the run, its
+# unit or its model older than what it installed: code review of v1.60.0). Its files: the unit, and each
+# file of the model as its snapshot names it, the one its engine reads.
+SNAP="$HF_CACHE/hub/models--${EMBED_MODEL//\//--}/snapshots/$EMBED_REV"
+PROVE_FILES=("$INSTALLED")
+while read -r f; do PROVE_FILES+=("$SNAP/${f%%=*}"); done < <(model_files)
+if [ "$WAS_ACTIVE" -eq 1 ] && lane_serves_older "$UNIT" "${PROVE_FILES[@]}"; then
+  echo "the lane runs older files than the ones installed now (its unit or its model): it restarts to prove these"
+  sudo systemctl restart "$UNIT"
+elif [ "$WAS_ACTIVE" -eq 0 ]; then
+  sudo systemctl start "$UNIT"
+fi
 SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
 r0="$(systemctl show -p NRestarts --value "$UNIT" 2>/dev/null | tr -dc '0-9')"
 ready=0

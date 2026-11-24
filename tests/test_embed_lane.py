@@ -531,6 +531,72 @@ class TheUpdateSeesALoadedLane(unittest.TestCase):
         self.assertNotEqual(self.begun(with_repo=False), 0)
 
 
+class TheProofTestsWhatThisRunInstalled(unittest.TestCase):
+    """The proof at the end of a full run asks the engine that runs. A lane that ran before the run was left
+    running as it was: a unit this run put in place (an image, a port, a flag moved) or a model file it fetched
+    was not what answered, and the proof passed on the old container (code review of v1.60.0). Like the
+    other lanes' proofs (install-transcribe.sh, vllm-lane.sh's vlane_prove), a lane that serves files older
+    than the ones installed now restarts first; one that serves them already is left as it is. The run is the
+    installer as written, against stand-ins for docker, systemd, sudo and curl that write down what they
+    are asked."""
+
+    def full_run(self, started):
+        d = pathlib.Path(tempfile.mkdtemp(prefix="embed-proof-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "docker-root").mkdir()
+        (d / "home").mkdir()
+        (d / "units").mkdir()
+        bin = d / "bin"; bin.mkdir()
+        log = d / "systemctl.log"
+        fakes = {
+            "df": "#!/bin/sh\necho Avail\necho 999G\n",
+            "getent": "#!/bin/sh\nexit 2\n",
+            "uname": "#!/bin/sh\necho aarch64\n",
+            "id": "#!/bin/sh\ncase $1 in -u) echo 1000 ;; -G) echo 1000 ;; -un|-gn) echo user ;; -nG) echo user ;; *) exit 1 ;; esac\n",
+            # the image is here, every other docker call answers nothing
+            "docker": "#!/bin/sh\n" + '[ "$1" = info ] && { echo "' + str(d / "docker-root") + '"; exit 0; }\nexit 0\n',
+            # the model's fetch is gguf-fetch.py's own subject: a stand-in that answers 0, off the network
+            "python3": "#!/bin/sh\n" + f'[ "$1" = -I ] && [ "$2" = "{REPO / "gguf-fetch.py"}" ] && exit 0\n'
+                       'exec /usr/bin/python3 "$@"\n',
+            "sudo": '#!/bin/sh\nexec "$@"\n',
+            "journalctl": "#!/bin/sh\nexit 0\n",
+            # the lane, active since `started` (seconds since the epoch), as systemd says it
+            "systemctl": "#!/bin/sh\n" + f'echo "$*" >> "{log}"\n'
+                         'case "$*" in\n'
+                         '  "is-active --quiet qwen38-embed.service") exit 0 ;;\n'
+                         '  "is-active qwen38-embed.service") echo active ;;\n'
+                         '  "show -p ActiveState --value qwen38-embed.service") echo active ;;\n'
+                         f'  "show -p ExecMainStartTimestamp --value --timestamp=unix qwen38-embed.service") echo "@{started}" ;;\n'
+                         '  "show -p NRestarts --value qwen38-embed.service") echo 0 ;;\n'
+                         "esac\nexit 0\n",
+            # TEI's /health and one vector of 1024 dimensions
+            "curl": "#!/bin/sh\nout=\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && { out=\"$2\"; shift; }; shift; done\n"
+                    '[ -n "$out" ] || exit 0\n'
+                    "/usr/bin/python3 -c 'import json, sys; json.dump({\"model\": \"pplx-embed-v1-0.6b\", "
+                    "\"data\": [{\"embedding\": [0.03125] * 1024}]}, open(sys.argv[1], \"w\"))' \"$out\"\n"
+                    "printf 200\n",
+        }
+        for name, text in fakes.items():
+            (bin / name).write_text(text)
+            (bin / name).chmod(0o755)
+        r = subprocess.run(["bash", str(INSTALLER)], capture_output=True, text=True,
+                           env={"PATH": f"{bin}:/usr/bin:/bin", "HOME": str(d / "home"),
+                                "LANES_UNIT_DIR": str(d / "units")}, timeout=120)
+        return r.returncode, r.stdout + r.stderr, log.read_text().splitlines() if log.exists() else []
+
+    def test_a_lane_that_ran_before_the_run_restarts_on_what_it_installed(self):
+        rc, out, asked = self.full_run(started=1000)          # long before the unit this run put in place
+        self.assertEqual(rc, 0, out)
+        self.assertIn("restart qwen38-embed.service", asked, out)
+        self.assertNotIn("stop qwen38-embed.service", asked, "the lane is left running, as it was found")
+
+    def test_a_lane_that_serves_what_is_installed_is_left_as_it_is(self):
+        import time
+        rc, out, asked = self.full_run(started=int(time.time()) + 100000)   # started after every file
+        self.assertEqual(rc, 0, out)
+        self.assertFalse([a for a in asked if a.split()[:1] in (["restart"], ["start"], ["stop"])], asked)
+
+
 class TheStoppedLaneOneStatus(unittest.TestCase):
     """What the proxy answers on /v1/embeddings with the lane stopped is the text engine's own
     400, measured in the lane's proof (preuve.log, 09:15:51 before the lane and 09:20:29 after
