@@ -42,9 +42,11 @@ as every lane, decision 1564).
   stopped the route goes to the text engine as before (its own 400), and the lane's engine not
   answering yet is a 503 the client can retry. `/v1/models` does not change.
 - **The cockpit.** A card in Lanes, Perplexity's mark and the lane's own hue, its Load (download
-  what it lacks, put a waiting update in place, enable at boot, start), its journal in Logs and in
-  the diagnostics bundle. The cockpit's sudoers gains the five `systemctl` lines of its unit; the
-  server allows `enable` for this unit alone.
+  what it lacks, put a waiting update in place, enable at boot, start, or restart a lane that runs
+  when an update waits for it), its boot both ways on its card, its state from TEI's own `/health`,
+  its journal in Logs and in the diagnostics bundle. It is never the lane that serves nor the boot
+  lane. The cockpit's sudoers gains the five `systemctl` lines of its unit and the one that puts
+  its waiting unit in place; the server allows `enable` and `disable` for this unit alone.
 - **The GPU path: not yet.** x42en, who asked for the lane and chose its model, also published how
   they serve it on the GPU of their own GB10: llama.cpp's server, the F16 GGUF of bowang0911's
   conversion they pinned (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and
@@ -57,6 +59,23 @@ as every lane, decision 1564).
   `kgrctxAllocMainCtxBuffer` in the kernel's log). So the lane serves TEI on the CPU, as the
   project's answer of 2026-11-23 provided for ("if it holds"); docs/embed-lane.md gives both
   findings and their figures.
+- **Found by the code review of the version**, each fixed with a test that fails on the code before
+  it: the page took the lane, running alone, for the lane that serves and, enabled at boot, for the
+  boot lane (a Load of the 27B stopped it first, the text actions read a text engine on a closed
+  :30000, the cards of the GPU lanes hid their Start), and it is now neither; its Load of an update
+  stopped at apply_pending's 400 "invalid unit", then started a lane that ran where a restart was
+  owed, and prepared a wait marked stale: apply_pending takes its unit (one more exact sudoers line,
+  its staging path), and the Load restarts a lane that runs when an update waits for it or left it
+  owed and leaves a stale wait; its preparation read the model whole off the safetensors alone, where
+  its unit's preflight stops at 78 without any of its twelve files: the cockpit and lanes.sh's
+  `unit_needs` read the preflight's own list; a Load step that enabled a unit or restarted one waited
+  90 s for that lane to stop: the wait follows a stop alone; nothing on the page took the lane out of
+  the boot its Load gives: its card does, both ways; its card said ready while TEI still loaded and
+  stopped when its unit failed: TEI's `/health` and systemd say it now; a POST of `/v1/embeddings`
+  with no body cut the connection with no answer: it is a 400 in JSON (proxy v6.63); the installer's
+  proof asked the container that ran before the run: a lane serving older files than the run
+  installed restarts first; and, found while fixing the first, its Load window warned that agent
+  clients on :30001 lose their engine, which its Load, stopping nothing, never does.
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and

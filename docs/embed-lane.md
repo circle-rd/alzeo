@@ -147,10 +147,15 @@ files), the way the speech lane pins its GGUF. `check-pins.sh` asks the Hub's LF
 ## What the cockpit shows
 
 The Lanes view carries its card, **pplx-embed v1 0.6B**, with Load like the other lanes on demand. Its
-state is TEI's own `/health`, which the cockpit does not even ask: the card says ready when the unit runs,
-stopped when it does not, with no boot to parse and no belt to feed. Its Load prepares what it lacks,
-puts an update that waited in place, then enables it at boot and starts it: no switch drives it, and the
-lane that serves serves throughout. Its journal is one button away, as any lane's.
+state is systemd's word and TEI's own `/health`, asked on the lane's port: starting from the unit's start
+until TEI answers (the proxy's 503 meanwhile), ready then, failed when the unit failed (its preflight's 78:
+a file of the model missing, which its Load fetches), with no boot to parse and no belt to feed. It is never
+the lane that serves nor the box's boot lane, which take the GPU in turn: it runs beside them. Its Load
+prepares what it lacks (every file its unit's preflight checks), puts an update that waited in place,
+enables it at boot when the boot does not start it, then starts it, or restarts it when it runs and an
+update waited for it or left it owed: no switch drives it, and the lane that serves serves throughout. Its
+card takes it out of the boot and back (**Do not start with the box**, **Start with the box**), and its
+journal is one button away, as any lane's.
 
 ## Limits
 
