@@ -5111,7 +5111,8 @@ except Exception as e:
     # One line per lane this run did not serve, with what happened to it and what to do.
     lane_line(){  # $1 label, $2 state, $3 its flag, $4 its switch target ("-" when the switch does not drive it), $5 its size, $6 its unit file
       local sw=" (or ./switch-model.sh $4)"
-      [ "$4" = "-" ] && sw=""
+      # a lane no switch drives (the embeddings lane, beside every lane): its Load enables and starts its unit
+      [ "$4" = "-" ] && sw=" (or sudo systemctl enable --now ${6##*/})"
       case "$2" in
         proved)    echo "  $1: installed and proved it serves; Load it from the cockpit's Lanes view$sw" ;;
         installed) echo "  $1: installed and up to date; Load it from the cockpit's Lanes view$sw" ;;
@@ -5120,7 +5121,7 @@ except Exception as e:
         units)     if [ "$COCKPIT" -eq 1 ]; then
                      echo "  $1: installed, ready to load: its first Load from the cockpit's Lanes view builds it and fetches its weights ($5)"
                    elif [ "$4" = "-" ]; then
-                     echo "  $1: installed, ready to load ($5 in all): its first Load from the cockpit's Lanes view builds it and fetches its weights"
+                     echo "  $1: installed, ready to load ($5 in all): ./prepare-lane.sh $3 fetches it, then sudo systemctl enable --now ${6##*/} starts it"
                    else
                      echo "  $1: installed, ready to load ($5 in all): ./prepare-lane.sh $3 builds it, then ./switch-model.sh $4 switches to it"
                    fi ;;
