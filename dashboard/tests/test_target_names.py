@@ -31,14 +31,13 @@ PINS = {"stock": ("install.sh", "STOCK_REPO"), "uncensored": ("install.sh", "UNC
 PUBLISHER = {"RadixArk": "RadixArk", "edp1096": "edp1096", "Qwen": "Qwen", "nvidia": "NVIDIA", "dealignai": "dealignai",
              "Aleph-Alpha": "Aleph Alpha", "Quantinine": "Quantinine", "ornith-ai": "Ornith AI", "MiniMaxAI": "MiniMax",
              "unsloth": "Unsloth", "atakans": "atakans", "mradermacher": "mradermacher", "LiquidAI": "Liquid AI",
-             "thinkingmachines": "Thinking Machines", "bowang0911": "bowang0911"}
+             "thinkingmachines": "Thinking Machines", "perplexity-ai": "Perplexity"}
 # a precision the repository's name does not say: Aleph Alpha's own release of Kolibri-1 is its FP8 build, and
 # Unsloth's GGUF repository holds every quantization of the model, the lane serving its UD-Q4_K_XL folder or its
 # UD-IQ3_XXS one, each read off the folder of the part its installer pins first (PRECISION below); mradermacher's GGUF
-# repository of NVIDIA's speech recognizer holds every quantization too, the lane serving its Q8_0 (v1.51); bowang0911's
-# GGUF repository of pplx-embed holds its F16 alone, the file the embeddings lane pins (v1.60)
+# repository of NVIDIA's speech recognizer holds every quantization too, the lane serving its Q8_0 (v1.51)
 UNSAID = {"kolibri": {"fp8"}, "flash-unsloth": {"ud", "q4", "k", "xl"}, "flash-unsloth-iq3": {"ud", "iq3", "xxs"},
-          "transcribe": {"q8", "0"}, "embeddings": {"f16"}}
+          "transcribe": {"q8", "0"}}
 PRECISION = {"flash-unsloth": "FLASH_UNSLOTH_PART1", "flash-unsloth-iq3": "FLASH_UNSLOTH_IQ3_PART1"}
 
 

@@ -106,7 +106,7 @@ const U27 = 'qwen38-sglang.service', UFLASH = 'qwen38-flash.service', IMAGE_UNIT
 // the order of the Now view's rack and the Lanes view's cards: Ornith before Kolibri and the Nemotron lanes (Hasan, 2026-10-22);
 // the flash model's builds side by side, Unsloth's GGUF after NVIDIA's FP4-Local (v1.48); the speech recognizer after the
 // video lane (v1.51); Liquid AI's LFM2.5 and LFM3 after the other text lanes, and Inkling 2 Mini after them (v1.59); the embeddings lane last, on
-// the GPU beside every one of them (v1.60)
+// the CPU beside every one of them (v1.60)
 const LANE_UNITS = [U27, UFLASH, FLASH_LOCAL_UNIT, FLASH_UNSLOTH_UNIT, ORNITH_UNIT, KOLIBRI_UNIT, NEMOTRON_UNIT, NEMOTRON_SUPER_UNIT, LFM25_UNIT, LFM3_UNIT, INKLING_UNIT, IMAGE_UNIT, IMAGE_H3_UNIT, VIDEO_UNIT, TRANSCRIBE_UNIT, EMBED_UNIT];
 // the image lanes, Qwen-Image 2.1 and MiniMax-H3-Image: one Image view addresses the one that serves (image.js, imgUnit)
 const isImageLane = u => u === IMAGE_UNIT || u === IMAGE_H3_UNIT;
@@ -150,7 +150,7 @@ const LANE_META = {
   // its own view since v1.54: the Transcription tab drives it through the cockpit's relay; programs still ask it on its port with the box's key
   [TRANSCRIBE_UNIT]: {title: 'NVIDIA Nemotron Transcribe', kind: 'Speech to text, on its own port', desc: 'NVIDIA’s speech recognizer, 30B with 4B active, in GGUF Q8_0, served by llama.cpp on port 30036 with the box’s key: /v1/audio/transcriptions and /v1/realtime. Measured on this box: French WER 2.76 %, English 0.40 %, about ten times faster than real time.', view: 'transcribe', lane: 'transcribe', maker: 'nvidia'},
 
-  [EMBED_UNIT]: {title: 'pplx-embed v1 0.6B', kind: 'Embeddings, beside every lane', desc: 'Perplexity’s embeddings model (MIT), 0.6B in an F16 GGUF with mean pooling, served by llama.cpp on the GPU on port 30028 with x42en’s recipe: /v1/embeddings, 1024 dimensions, through the proxy on :30001 with the box’s key or on its own port on the box. It takes a small share of the GPU, runs beside whichever lane serves and stops nothing.', view: 'lanes', lane: 'embeddings', maker: 'perplexity'}};
+  [EMBED_UNIT]: {title: 'pplx-embed v1 0.6B', kind: 'Embeddings, on the CPU beside every lane', desc: 'Perplexity’s embeddings model (MIT), 0.6B in float32 with mean pooling, served by Hugging Face’s TEI on the CPU on port 30028: /v1/embeddings, 1024 dimensions, through the proxy on :30001 with the box’s key or on its own port on the box. It runs beside whichever lane serves and stops nothing.', view: 'lanes', lane: 'embeddings', maker: 'perplexity'}};
 // a lane's maker's mark, as an image the stylesheet sizes (the marks belong to their owners, img/logos/NOTICE.md)
 function makerMark(unit, cls = 'mark'){
   const box = el('span', cls); box.setAttribute('aria-hidden', 'true');
@@ -191,7 +191,7 @@ const TARGET_NAME = {stock: 'Qwen3.8 27B NVFP4 · RadixArk', uncensored: 'Qwen3.
                      transcribe: 'NVIDIA Nemotron 3.5 Transcribe 30B-A4B Q8_0 GGUF · mradermacher',
                      lfm25: 'LFM2.5 24B-A2B FP8 · Liquid AI', lfm3: 'LFM3 1.7B NVFP4 · Liquid AI',
                      inkling: 'Inkling 2 Mini · Thinking Machines',
-                     embeddings: 'pplx-embed v1 0.6B F16 GGUF · bowang0911'};
+                     embeddings: 'pplx-embed v1 0.6B · Perplexity'};
 // A version's name on its button in Lanes, and the line that tells it apart once chosen. A
 // target is declared in the tables of this block: a page test fails when one lacks a name or a line.
 const TARGET_SHORT_NAME = {stock: 'NVFP4 · RadixArk', uncensored: 'Abliterated NVFP4 · edp1096', fp8: 'FP8 · Qwen',
@@ -200,7 +200,7 @@ const TARGET_SHORT_NAME = {stock: 'NVFP4 · RadixArk', uncensored: 'Abliterated 
   'kolibri-nvfp4': 'NVFP4 · Quantinine', nemotron: 'Bolt', 'nemotron-super': 'Super VL', 'flash-local': 'FP4-Local',
   'ornith-122b': '122B', 'flash-unsloth': 'UD-Q4_K_XL · Unsloth', 'flash-unsloth-iq3': 'UD-IQ3_XXS · Unsloth',
   'image-h3': 'H3-Image', transcribe: 'Q8_0', lfm25: 'FP8 · Liquid AI', lfm3: 'NVFP4 · Liquid AI',
-  inkling: 'NVFP4 and MXFP8 · Thinking Machines', embeddings: 'F16 · bowang0911'};
+  inkling: 'NVFP4 and MXFP8 · Thinking Machines', embeddings: 'pplx-embed'};
 const TARGET_LINE = {
   stock: 'The default: smallest and fastest', uncensored: 'Refusals removed, same size and speed',
   fp8: "Qwen's own weights: the most faithful, and heavier", 'uncensored-fp8': 'Refusals removed, and heavier',
@@ -220,7 +220,7 @@ const TARGET_LINE = {
   lfm25: 'The one version: its official FP8 and its DSpark draft',
   lfm3: 'The one version: its official NVFP4',
   inkling: 'The one version: its NVFP4 and MXFP8 experts and its DSpark draft head',
-  embeddings: 'The one version: its F16 GGUF, 1024 dimensions'};
+  embeddings: 'The one version: 0.6B in float32, 1024 dimensions'};
 const TARGET_NOTE = {
   stock: 'The NVFP4 quantization this repo pins by default: smallest and fastest of the 27B targets.',
   uncensored: 'The abliterated NVFP4 checkpoint: same size and speed as RadixArk’s NVFP4, refusals removed.',
@@ -949,7 +949,7 @@ const LANE_RUNTIME = {flash: 'its SGLang image (about 16 GB to download), its ch
   lfm25: 'the Qwen3.8 27B lane’s SGLang image (about 15 GB to download), pulled once for the two',
   lfm3: 'vLLM’s own nightly image, about 11.5 GB to download (28 GB on disk), pulled as published',
   inkling: 'SGLang’s own image for it, about 16.4 GB to download (38.6 GB on disk), pulled as its cookbook names it',
-  embeddings: 'the llama.cpp lanes’ server image, about 2.7 GB to download (4.5 GB on disk), pulled once for them all, and its GGUF (about 1.2 GB), into the Hugging Face cache'};
+  embeddings: 'Hugging Face’s TEI image (about 120 MB to download, compressed: its registry’s manifest) and Perplexity’s model (about 2.4 GB in float32), into the Hugging Face cache'};
 const SIDE_LANE = {[IMAGE_UNIT]: 'image', [VIDEO_UNIT]: 'video', [KOLIBRI_UNIT]: 'kolibri', [NEMOTRON_UNIT]: 'nemotron',
                    [NEMOTRON_SUPER_UNIT]: 'nemotron-super', [FLASH_LOCAL_UNIT]: 'flash-local', [ORNITH_UNIT]: 'ornith-122b',
                    [FLASH_UNSLOTH_UNIT]: 'flash-unsloth', [IMAGE_H3_UNIT]: 'image-h3', [TRANSCRIBE_UNIT]: 'transcribe',
@@ -969,10 +969,10 @@ const clientsStep = (unit, target) => ({name: 'switch', params: {target}, title:
 const clientsOnlyStep = (unit, target) => ({name: 'clients', params: {target}, title: `Set the clients for ${LANE_NAME[unit]}’s window`,
   desc: 'Sets the limits of opencode, pi and claude-local, and the lane’s name in opencode, for the window its unit starts with; the boot and '
     + 'opencode’s default model stay where they are, and the lane does not restart. ' + AGENT_RESTART});
-// The embeddings lane's Load: no switch target and no turn on the GPU. Its preparation pulls
-// llama.cpp's image and fetches the GGUF (install-embeddings.sh --prepare, no sudo), an update that
+// The embeddings lane's Load: no switch target and no GPU to take in turn. Its preparation pulls
+// TEI's image and fetches the model (install-embeddings.sh --prepare, no sudo), an update that
 // waited goes in place, then the unit is enabled at boot and started: the lane that serves serves
-// throughout, which is the point of a lane beside every lane.
+// throughout, which is the point of a lane on the CPU beside every lane.
 function embedJourneySteps(){
   const unit = EMBED_UNIT, steps = [];
   const pend = (F.pending || {})[unit];

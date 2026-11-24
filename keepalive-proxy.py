@@ -66,12 +66,12 @@ EMBED_PORT the installer took is followed and a lane installed after the proxy i
 EMBED_PORT=30128 the relay kept aiming at 30028, a 503 as long as the lane served (the blind
 review of 2026-11-20).
 
-v6.63: POST /v1/embeddings goes to the embeddings lane's engine (llama.cpp's server, on
-127.0.0.1:30028, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text engine as
-before otherwise: a box without the lane keeps the 400 it always had. The route keeps the identity
-wall and its key (the lane's engine asks none and never listens beyond loopback), and it alone
-is relayed there: the size guard and the served-name rewrite are the text engine's, the lane's
-engine has its own tokenizer and its own bounds, and the text engine may be absent. /v1/models
+v6.63: POST /v1/embeddings goes to the embeddings lane's engine (TEI, on 127.0.0.1:30028,
+EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text engine as before
+otherwise: a box without the lane keeps the 400 it always had. The route keeps the identity
+wall and its key (TEI has no authentication of its own and never listens beyond loopback), and
+it alone is relayed there: the size guard and the served-name rewrite are the text engine's,
+TEI has its own tokenizer and its own bounds, and the text engine may be absent. /v1/models
 does not change (decision of the review of the embeddings lane's conception, 2026-11-19).
 
 v6.62: the Inkling 2 Mini lane, on SGLang under the name inkling-2-mini, is a lane of the pair's routes, its template
@@ -594,7 +594,7 @@ _VIDEO_SEEN = {"ts": -1e9, "active": False}
 # and the NVIDIA Nemotron Transcribe lane (v6.59), a speech recognizer on a port of its own
 TRANSCRIBE_UNIT = "qwen38-transcribe.service"
 _TRANSCRIBE_SEEN = {"ts": -1e9, "active": False}
-# and the embeddings lane (v6.63), llama.cpp's server beside every lane, on a port of its own
+# and the embeddings lane (v6.63), TEI on the CPU beside every lane, on a port of its own
 EMBED_UNIT = "qwen38-embed.service"
 _EMBED_SEEN = {"ts": -1e9, "active": False}
 
@@ -844,7 +844,7 @@ def engine_gone_reason():
 # may legitimately point at this port.
 BIND          = os.environ.get("PROXY_BIND", "0.0.0.0").strip() or "0.0.0.0"
 UPSTREAM      = os.environ.get("UPSTREAM", "http://127.0.0.1:30000")
-# the embeddings lane's engine (llama.cpp's server), on the port of its own: /v1/embeddings is relayed there
+# the embeddings lane's engine (TEI), on the port of its own: /v1/embeddings is relayed there
 # while the lane is active (embed_lane_serving), and nowhere else goes to it. EMBED_UPSTREAM
 # names it outright (a proxy run by hand, a test); otherwise the port is read where the lane
 # poses it, the --port of its own unit (EMBED_UNIT_FILE, the installed unit by default), so an
@@ -7581,7 +7581,7 @@ class H(BaseHTTPRequestHandler):
             return
         # v6.63: the embeddings route goes to the embeddings lane's engine while it serves, and
         # only it: the guards below read the text engine's shapes (its tokenizer, its served
-        # name, its rid), none of which the lane's engine speaks, and the text engine may be absent altogether.
+        # name, its rid), none of which TEI speaks, and the text engine may be absent altogether.
         # The wall and the door have already checked this request's key, as on every client route.
         if self.command == "POST" and route == "/v1/embeddings" and embed_lane_serving():
             self._embed_relay(body)
@@ -8886,10 +8886,10 @@ class H(BaseHTTPRequestHandler):
         return body
 
     def _embed_relay(self, body):
-        """POST /v1/embeddings to the embeddings lane's engine, whole (v6.63): it answers one
+        """POST /v1/embeddings to the embeddings lane's engine, whole (v6.63): TEI answers one
         JSON body, no stream, so the answer is read whole and relayed as it came, status and all.
-        No Authorization is sent to it: the lane's engine asks no key (it listens on loopback
-        alone), and this request's key has already been checked at the wall. The
+        No Authorization is sent to it: TEI has no key (none may be passed to it, its journal
+        would print one), and this request's key has already been checked at the wall. The
         engine that did not answer is a 503 the client can retry, as the text engine's is."""
         host = urllib.parse.urlsplit(embed_upstream())
         conn = None

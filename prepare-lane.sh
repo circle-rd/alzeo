@@ -6,7 +6,7 @@
 # image for the Qwen3.8 Flash-Next Unsloth GGUF and NVIDIA Nemotron Transcribe lanes, the 27B lane's SGLang image for
 # the Liquid AI LFM2.5 24B-A2B lane, vLLM's own nightly image for the Liquid AI LFM3 lane, and SGLang's
 # inkling-2-mini image for the Inkling 2 Mini lane, and
-# llama.cpp's image for the pplx-embed v1 0.6B lane too, each by its own installer's --prepare; their
+# Hugging Face's TEI image for the pplx-embed v1 0.6B lane, each by its own installer's --prepare; their
 # checkpoint comes with the Load's switch, as for any Load. The
 # other text lane, beside the lane that serves: the image its launcher (flash) or unit (27B)
 # runs, the checkpoint of the target it serves (the switch's own fetch, ./switch-model.sh

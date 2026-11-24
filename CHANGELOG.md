@@ -1,58 +1,68 @@
 # Changelog
 
-## v1.60.0 (2026-11-24): an embeddings lane, pplx-embed v1 0.6B on llama.cpp beside every lane, behind the proxy's /v1/embeddings, with x42en's recipe
+## v1.60.0 (2026-11-24): an embeddings lane, pplx-embed v1 0.6B on the CPU beside every lane, behind the proxy's /v1/embeddings
 
 Embeddings arrive as a lane of their own, for indexing beside whichever lane serves: one more
 route, `/v1/embeddings`, on the proxy's port and with the box's key. x42en asked for it in
 [discussion #69](https://github.com/hasso5703/alzeo/discussions/69), with the model he indexes
-with, Perplexity's `pplx-embed-v1-0.6b`, and then published how to serve it: the lane runs his
-recipe, his GGUF and his override, and his measures are the ones this page cites (decisions 1494
-and 1536 of Hasan; installed by default as every lane, decision 1564).
+with, Perplexity's `pplx-embed-v1-0.6b` (decisions 1494 and 1536 of Hasan; installed by default
+as every lane, decision 1564).
 
-- **The lane.** bowang0911's F16 GGUF of `pplx-embed-v1-0.6b` (the model MIT, 1024 dimensions,
-  mean pooling), served by llama.cpp's own server on the GPU from the image the llama.cpp lanes
-  already pin (b12316), with x42en's flags: `--embedding --pooling mean --override-kv
-  qwen3.attention.causal=bool:false -c 8192 -b 8192 -ub 8192 -ngl 999 -fa on -t 4
-  --embd-normalize 2 --metrics --no-ui`. The override is what makes the vectors right: the GGUF
-  records causal attention and the model is bidirectional (x42en, on his own GB10: cosine 0.58
-  against TEI without it, 0.9994 with it); a test holds it in the unit. It listens on
-  127.0.0.1:30028 alone and asks no key, so the only door to it from the network is the proxy.
-  Its container is capped by its cgroup and its four threads run on the A725 cores. An input of
-  more than 8,192 tokens is refused, not truncated.
-- **One engine.** The branch first served the model with TEI on the CPU. On the GB10's unified
-  memory TEI takes no less memory than llama.cpp on the GPU (x42en: 2.5 GiB of host memory
-  against 2.6 GB at 8K), and it is about 50 times slower (382 tokens/s against about 20,000 in
-  his measures); its one advantage would be to leave the chat's decoding alone during an
-  indexing (x42en: one batch of 16 x 512 tokens took a Flash-Next chat from 36.7 to 29.7 tokens/s).
+- **The lane.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
+  normalized floats in the OpenAI shape. Served by Hugging Face's text-embeddings-inference 1.9.4
+  (the arm64 CPU image, by its digest), whose candle backend serves the pplx architecture
+  natively, on the CPU: on 127.0.0.1:30028 alone, with no key passed to the engine (TEI writes its
+  whole argument list to the journal, its `api_key` unredacted), so the only door to it from the
+  network is the proxy. Its container is capped by its cgroup (`--memory` and `--memory-swap`
+  equal, 7680m), so a runaway attention kills that container alone, never the box, and pinned to
+  the A725 cores (`--cpuset-cpus 0-4,10-14`), never the X925 a busy text engine runs on. One batch
+  holds 2048 tokens at most (`--max-batch-tokens`), and a longer input is truncated to it (TEI's
+  `--auto-truncate`), which an indexing chunk rarely is.
+- **Offline, from the pins.** The model is pinned at its revision, each file by its sha256 (the
+  safetensors) or its git oid (the small files, which `gguf-fetch.py` now checks by their content
+  too), and fetched into the Hugging Face cache by the lane's Load. TEI reads that snapshot by its
+  path in the cache the unit mounts read-only, and asks the Hub nothing: given the repository's
+  id instead, TEI fetches the model again at every start into its own container (its Rust client,
+  hf-hub 0.4.3, has no offline mode). The unit's preflight checks every file the engine reads.
 - **Installed by default, weights at the first Load.** A plain `./install.sh` puts its unit in,
-  on every box, and downloads nothing for it; its first Load from the cockpit pulls llama.cpp's
-  image (about 4.5 GB, 2.7 to download, there already on a box that loaded another llama.cpp lane)
-  and fetches the GGUF (1.2 GB, by its sha256), then enables it at boot and starts it, with no sudo.
-  It stops nothing and nothing stops for it: no `Conflicts=`, never the box's boot lane, and its
-  GPU memory never holds another lane's start back (`engine-preflight.sh` leaves its container
-  out of the engines' remnants). `--with-embeddings` installs it whole and proves it embeds;
+  on every box, and downloads nothing for it; its first Load from the cockpit pulls TEI's image
+  (about 120 MB to download, compressed, from its registry's manifest) and fetches the model
+  (about 2.4 GB), then enables it at boot and starts it, with no sudo. It stops nothing and
+  nothing stops for it: no `Conflicts=`, like the speech lane, and it is never the box's boot
+  lane, beside whichever lane boots. `--with-embeddings` installs it whole and proves it embeds;
   `--no-embeddings` leaves it out of the run that passes it; without a cockpit the summary gives
-  the two commands its Load runs. A 64 GB DGX Spark refuses it, as every lane never measured on
-  one: the run's summary names it among the lanes left out.
+  the two commands its Load runs. A 64 GB DGX Spark holds it.
 - **Through the proxy (v6.63, v6.64).** The keepalive proxy relays `POST /v1/embeddings`, and that
   route alone, to the lane while `qwen38-embed.service` is active, after the key check every
   client route has, and sends the engine no key; it reads the lane's port from its unit, so an
-  `EMBED_PORT` the installer took is followed. With the lane stopped the route goes to the text
-  engine as before (its own 400), and the lane's engine not answering yet is a 503 the client can
-  retry. `/v1/models` does not change.
+  `EMBED_PORT` the installer took is followed. With the lane
+  stopped the route goes to the text engine as before (its own 400), and the lane's engine not
+  answering yet is a 503 the client can retry. `/v1/models` does not change.
 - **The cockpit.** A card in Lanes, Perplexity's mark and the lane's own hue, its Load (download
   what it lacks, put a waiting update in place, enable at boot, start), its journal in Logs and in
   the diagnostics bundle. The cockpit's sudoers gains the five `systemctl` lines of its unit; the
   server allows `enable` for this unit alone.
+- **The GPU path, next.** x42en found how llama.cpp serves this model right: its GGUF conversions
+  record the causal Qwen3 attention, and `llama-server` embeds correct vectors with
+  `--override-kv qwen3.attention.causal=bool:false` (on the GPU of his own GB10: cosine 0.58
+  against TEI without it, 0.9994 with it, about 20,000 tokens/s in 2.6 GB at an 8K context). It
+  is not reproduced on the reference box yet; once it is, it is the candidate to serve this lane
+  on the GPU, TEI on the CPU staying for a box with no room. docs/embed-lane.md says so, with his
+  figures.
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
-unit it writes (the pins, x42en's flags and the override, no key and loopback only, the cgroup cap
-and the cpuset, the GGUF checked by the unit's main process, the room checked before a pull or a
-fetch, the pages); `tests/test_engine_preflight.py` that the lane's engine holds no other lane's
-start back; `tests/test_proxy_embeddings.py` the relay, its key and its 503;
-`dashboard/tests/test_embed_cockpit.py` the card, its Load and its enable;
-`tests/test_install_every_lane.py` that the lane is never the boot lane; `check-pins.sh` asks for
-its GGUF every day, and its image with the Unsloth GGUF lane's.
+unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
+the cpuset, the preflight, the room checked before a pull or a fetch, the facts the pages say);
+`tests/test_proxy_embeddings.py` the relay, its key and its 503; `dashboard/tests/test_embed_cockpit.py`
+the card, its Load and its enable; `tests/test_install_every_lane.py` that the lane is never the
+boot lane; `check-pins.sh` asks for the lane's pins every day. On the reference box (the lane's
+proof of 2026-11-20, before the review that moved TEI to the snapshot's path): the update left
+the 27B's unit untouched and serving, the Load ran while the 27B kept answering, ten texts came
+back through the proxy as 1024-dimension vectors of norm 1, and the lane stopped left the proxy
+answering as before it. That proof's TEI fetched the model's ONNX export at each start and served
+it with its ORT backend, so its throughput (384 tokens/s over 64 chunks of 512 tokens) and memory
+(a peak of 5304 MiB, from which `EMBED_MEMORY` is 7680m) are not this engine's, and are measured
+again before the release.
 
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window
 

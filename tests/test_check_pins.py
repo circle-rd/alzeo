@@ -43,11 +43,11 @@ KOKORO_FILES = (pin(SPEECH, "KOKORO_MODEL_FILE"), pin(SPEECH, "KOKORO_VOICES_FIL
 # started to, as these were, in 2025).
 KOLIBRI = (REPO / "install-kolibri.sh").read_text()
 NEMOTRON = (REPO / "install-nemotron.sh").read_text()
-# the embeddings lane's GGUF, pinned by its sha256: the pointer names it
+# the embeddings lane's model and its safetensors, pinned by its sha256: the pointer names it
 EMBED = (REPO / "install-embeddings.sh").read_text()
 EMBED_MODEL = pin(EMBED, "EMBED_MODEL")
 EMBED_REV = pin(EMBED, "EMBED_REV")
-EMBED_PATH, EMBED_SHA = pin(EMBED, "EMBED_FILE").split(":", 1)[0].split("=", 1)
+EMBED_SHA = pin(EMBED, "EMBED_FILE").split("=", 1)[1].split(":", 1)[0]
 # the Unsloth GGUF lane's four parts of each of its two targets and its draft, each pinned as PATH=SHA256:SIZE: the
 # pointer names that sha256
 UNSLOTH = dict((path.rsplit("/", 1)[-1], sha) for path, sha in re.findall(
@@ -61,7 +61,7 @@ H3 = (REPO / "install-image-h3.sh").read_text()
 # and PyPI publishes the very wheel files the Kolibri and Nemotron builds download, by URL and sha256
 UPSTREAM = {
     "lfs": {**dict(re.findall(r'(?:ASR|MMPROJ)_FILE="([^"]+)"; (?:ASR|MMPROJ)_SHA="([0-9a-f]{64})"', SPEECH)), **UNSLOTH,
-            **TRANSCRIBE, EMBED_PATH: EMBED_SHA},
+            **TRANSCRIBE, "model.safetensors": EMBED_SHA},
     "assets": {KOKORO_REPO: [{"name": f, "digest": None} for f in KOKORO_FILES],
                "flashinfer-ai/flashinfer": [{"name": pin(H3, f"FLASHINFER_{k}_FILE"), "digest": "sha256:" + pin(H3, f"FLASHINFER_{k}_SHA256")}
                                             for k in ("CUBIN", "JIT")]},
@@ -339,19 +339,15 @@ class ThePinsOutsideThePinBlock(PinsBase):
     def test_the_embeddings_lane_is_checked_too(self):
         """docs/embed-lane.md says check-pins.sh asks the Hub about its pins every day; the
         script knew neither its model nor its image (the review of 2026-11-19): a revision
-        removed upstream went unseen, the very defect the watch exists to close (24/09). Its GGUF
-        is bowang0911's F16 since v1.60.0's move to llama.cpp, and its image the Unsloth GGUF
-        lane's, one pin asked once (the transcribe lane's way)."""
+        removed upstream went unseen, the very defect the watch exists to close (24/09)."""
         rc, out = self.run_pins(None, None, "embed")
         self.assertEqual(rc, 0, out)
-        self.assertIn("ok", self.line(out, "embed"), out)
+        for label in ("embed", "embed-tei"):
+            self.assertIn("ok", self.line(out, label), out)
         urls = [c["url"] for c in self.calls()]
-        self.assertIn(f"https://huggingface.co/bowang0911/pplx-embed-v1-0.6b-gguf/raw/"
-                      f"ab95a3d1159624bed3ff10ae4821ff2ae2ada2ce/pplx-embed-v1-0.6b-f16.gguf", urls)
-        self.assertEqual(EMBED_SHA, "08ba3d20e89fe98cd8d129381424dfba1951d35de32a7ec7869fd77733c300eb")
-        self.assertFalse(any("text-embeddings-inference" in u for u in urls), urls)
-        self.assertEqual(pin(EMBED, "EMBED_IMAGE"),
-                         pin((REPO / "install-flash-unsloth.sh").read_text(), "FLASH_UNSLOTH_IMAGE"))
+        self.assertIn(f"https://huggingface.co/{EMBED_MODEL}/raw/{EMBED_REV}/model.safetensors", urls)
+        self.assertTrue(any(u.startswith("https://ghcr.io/v2/huggingface/text-embeddings-inference/manifests/sha256:798cd761")
+                            for u in urls), urls)
         # a revision removed upstream fails the watch, not the fresh installs alone
         rc, out = self.run_pins({f"{EMBED_MODEL}/": [404, "EntryNotFound"]}, None, "embed")
         self.assertEqual(rc, 1, out)
@@ -609,7 +605,7 @@ class TheEndpointsThatDoNotAnswer(PinsBase):
         for label in self.GITHUB:
             self.assertIn("HTTP 504 from the GitHub API, so not checked", self.line(out, label), out)
             self.assertNotIn("no such", self.line(out, label), out)
-        self.assertIn("10 of 72 pins could not be asked about", out)
+        self.assertIn("10 of 73 pins could not be asked about", out)
         self.assertIn("run it again before re-pinning anything", out)
         self.assertNotIn("A removed upstream revision", out)
 

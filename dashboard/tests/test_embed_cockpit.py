@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """The cockpit follows the embeddings lane on its own facts (v1.60).
 
-Perplexity's pplx-embed-v1-0.6b in an F16 GGUF served by llama.cpp's server on the GPU, on a port of its own (30028 by
-default, its unit's --port) and on 127.0.0.1 alone, with no key: a lane beside every lane, like the speech lane, that
-takes no turn on the GPU and stops nothing. Its card appears once its unit is installed, ready when it runs (its engine
-answers /health itself: no boot to parse, no belt to feed), its Load prepares it (llama.cpp's image, the GGUF) then
-enables and starts it without
+Perplexity's pplx-embed-v1-0.6b served by Hugging Face's TEI on the CPU, on a port of its own (30028 by default, its
+unit's --port) and on 127.0.0.1 alone, with no key: a lane beside every lane, like the speech lane, that never touches
+the GPU and stops nothing. Its card appears once its unit is installed, ready when it runs (TEI answers /health itself:
+no boot to parse, no belt to feed), its Load prepares it (TEI's image, the model) then enables and starts it without
 touching the lane that serves, and the page's Load journey says exactly that. The module is imported with its
 environment pointed at a throwaway box; the unit is the one its installer renders (--stage, no sudo).
 """
@@ -30,7 +29,6 @@ INSTALLER = (REPO / "install-embeddings.sh").read_text()
 IMAGE = re.search(r'^EMBED_IMAGE="([^"]+)"', INSTALLER, re.M).group(1)
 MODEL = re.search(r'^EMBED_MODEL="([^"]+)"', INSTALLER, re.M).group(1)
 REV = re.search(r'^EMBED_REV="([0-9a-f]{40})"', INSTALLER, re.M).group(1)
-GGUF, SHA = re.search(r'^EMBED_FILE="([^"=]+)=([0-9a-f]{64}):\d+"', INSTALLER, re.M).groups()
 SUDOERS = (DASH / "sudoers-cockpit.template").read_text()
 ENV_BEFORE = {}
 
@@ -81,16 +79,10 @@ class Base(unittest.TestCase):
         self.unit.write_text(self.unit_text)
 
     def whole_model(self):
-        """The model whole in the cache its unit mounts: the GGUF its engine reads, a link of the snapshot
-        to its blob, as gguf-fetch.py lays it out."""
-        repo = self.hf / "hub" / f"models--{MODEL.replace('/', '--')}"
-        snap, blobs = repo / "snapshots" / REV, repo / "blobs"
+        """The model whole in the cache its unit mounts: the safetensors TEI reads offline."""
+        snap = self.hf / "hub" / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REV
         snap.mkdir(parents=True, exist_ok=True)
-        blobs.mkdir(parents=True, exist_ok=True)
-        (blobs / SHA).write_bytes(b"weights")
-        link = snap / GGUF
-        if not link.is_symlink():
-            link.symlink_to(f"../../blobs/{SHA}")
+        (snap / "model.safetensors").write_bytes(b"weights")
 
     def show(self, active):
         """run() as collect_lifecycle sees it: systemd's answer for the embed unit alone."""
@@ -101,16 +93,19 @@ class Base(unittest.TestCase):
 class ItsUnit(Base):
     def test_the_unit_its_installer_renders_holds_the_lane_s_promise(self):
         t = self.unit_text
-        self.assertIn("--host 127.0.0.1", t)
-        self.assertNotIn("api-key", t)                      # no key: loopback alone, the proxy is the door
+        self.assertIn("--hostname 127.0.0.1", t)
+        self.assertNotIn("api-key", t)                      # TEI writes its argv to the journal: no key to it
         self.assertNotIn("\nConflicts=", t)              # beside every lane, like the speech lane
         self.assertIn("--memory 7680m --memory-swap 7680m", t)  # the cgroup cap, equal swap: no spill to the box
         self.assertIn("--cpuset-cpus 0-4,10-14", t)         # the A725 cores, never the X925
-        self.assertIn("--gpus all", t)
-        self.assertIn("--override-kv qwen3.attention.causal=bool:false", t)   # without it, wrong vectors
-        self.assertIn("--alias pplx-embed-v1-0.6b", t)
+        self.assertIn("--max-batch-tokens 2048", t)
+        self.assertIn("--served-model-name pplx-embed-v1-0.6b", t)
+        self.assertIn("-e HF_HUB_OFFLINE=1", t)              # it reads the cache, never the network
         self.assertIn(f"-v {self.hf}:/root/.cache/huggingface:ro", t)
-        self.assertIn(f"-m /root/.cache/huggingface/hub/models--{MODEL.replace('/', '--')}/snapshots/{REV}/{GGUF}", t)
+        # its snapshot by its path in the mounted cache, which TEI reads as a local model: a repository id
+        # was fetched from the Hub at every start, the mounted cache unread (the review of v1.60.0)
+        self.assertIn(f"--model-id /root/.cache/huggingface/hub/models--{MODEL.replace('/', '--')}/snapshots/{REV} "
+                      f"--revision {REV}", t)
         self.assertIn(f"{IMAGE}", t)
 
     def test_its_card_names_the_repository_its_unit_serves(self):
@@ -154,7 +149,7 @@ class ItsState(Base):
 
     def test_it_wears_none_of_the_text_belts_and_blocks_no_lane(self):
         ck = self.ck
-        self.assertNotIn(U, ck.lc.ENGINE_UNITS, "no SGLang belt: llama-server answers /health itself")
+        self.assertNotIn(U, ck.lc.ENGINE_UNITS, "no SGLang belt: TEI answers /health itself")
         self.assertNotIn(U, ck.lc.TEXT_UNITS)
         # beside every lane: its start is not held by a lane that serves, and it holds no start back
         self.assertFalse(ck.lc.blocked_reasons("unit", {"unit": U, "verb": "start"}, {"qwen38-sglang.service": "ready"}))
@@ -180,7 +175,7 @@ class ItsPreparation(Base):
         self.assertFalse(self.ck.lane_prepared("embeddings"), "the model is not in the cache yet")
         self.whole_model()
         self.ck.run = lambda argv, **kw: ""
-        self.assertFalse(self.ck.lane_prepared("embeddings"), "llama.cpp's image is not pulled yet")
+        self.assertFalse(self.ck.lane_prepared("embeddings"), "TEI's image is not pulled yet")
 
 
 HELPERS = r"""

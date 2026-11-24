@@ -124,8 +124,8 @@ class EveryLaneFetchesThroughIt(unittest.TestCase):
     def test_the_gguf_files_have_their_one_fetch_too(self):
         script, call = GGUF_CALL
         self.assertEqual(text(script).count(call), 1, f"{script} no longer runs it this way")
-        # the embed lane fetches its GGUF through it too, its own call of its own pin (it stands on
-        # none of llamacpp-lane.sh: a lane beside every lane, docs/embed-lane.md)
+        # the embed lane fetches its model through it too (TEI's image has no Python either), its
+        # own call of its own pins: the small files by their git oid, the safetensors by its sha256
         others = [s for s in (*SCRIPTS, *(p.name for p in REPO.glob("*.sh")))
                   if s != script and "gguf-fetch.py\" \"$" in text(s)]
         self.assertEqual(others, ["install-embeddings.sh"], "gguf-fetch.py has a caller beyond its two lanes")

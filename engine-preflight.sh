@@ -41,10 +41,7 @@ SMI_TIMEOUT_S="${QWEN38_PREFLIGHT_SMI_TIMEOUT_S:-10}"
 # where each llama.cpp lane's unit runs the files' check (llamacpp-files.sh, the marker the
 # uninstall reads too, llamacpp-lane.sh) and names its container (--name), so a lane added is
 # covered with no list to forget. QWEN38_PREFLIGHT_REGISTRY names lane_registry.py instead, for
-# the tests: each lane the registry calls llamacpp, its unit's name without ".service". The embeddings lane is none of
-# them: its llama-server runs on the GPU beside whichever lane serves (2.6 GB at its 8K context, over the line below),
-# its unit names no check of the files, and the registry's kind embed leaves it out (review of v1.60.0: counted, it
-# held a text lane's start back for as long as it served).
+# the tests: each lane the registry calls llamacpp, its unit's name without ".service".
 # QWEN38_PREFLIGHT_LLAMACPP_CONTAINER overrides both with one container, for a test.
 llamacpp_containers(){
   local reg u out
@@ -57,7 +54,7 @@ llamacpp_containers(){
   if [ -n "$reg" ] && [ -f "$reg" ] && command -v python3 >/dev/null 2>&1; then
     out="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1])
 import lane_registry as r
-print(" ".join(r.LANES[l]["unit"][:-len(".service")] for l in r.lanes(engine="llamacpp") if r.LANES[l]["kind"] != "embed"))' \
+print(" ".join(r.LANES[l]["unit"][:-len(".service")] for l in r.lanes(engine="llamacpp")))' \
       "${reg%/*}" 2>/dev/null)" && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
   fi
   for u in $(grep -lsF 'llamacpp-files.sh' "${QWEN38_PREFLIGHT_UNITS_DIR:-/etc/systemd/system}"/qwen38-*.service 2>/dev/null); do

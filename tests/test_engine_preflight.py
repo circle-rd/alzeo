@@ -231,33 +231,6 @@ class WhatBlocksAStart(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("109 llama-server 30000 MiB", out.split("NOT starting", 1)[1])
 
-    def test_the_embeddings_lanes_engine_beside_a_starting_lane_never_holds_it_back(self):
-        """The embeddings lane runs llama.cpp's server on the GPU beside whichever lane serves (2.6 GB at
-        its 8K context, x42en's measure, over the 2 GiB line): counted as what is left of an engine, it would
-        hold a text lane's start back for as long as it serves, a switch or a boot included (the review of
-        v1.60.0). Its container is none of the engine lanes' llama.cpp containers, by the registry (kind
-        embed) and by its unit, which names no check of the llama.cpp lanes' files."""
-        eid = "ef" * 32
-        self.box.in_container("110", eid)
-        self.box.docker_containers({"qwen38-embed": eid})
-        self.box.smi('echo "110, llama-server, 2600"')
-        rc, out, _ = self.box.run()
-        self.assertEqual(rc, 0, out)
-        self.assertIn("other programs hold GPU memory: 110 llama-server 2600 MiB", out)
-        # the copy the units run, which reads the units' directory: the unit its installer renders
-        units = self.box.t / "units"
-        units.mkdir()
-        home = self.box.t / "home"
-        (home / ".config" / "qwen38").mkdir(parents=True)
-        r = subprocess.run(["bash", str(REPO / "install-embeddings.sh"), "--stage", str(units / "qwen38-embed.service")],
-                           capture_output=True, text=True, timeout=60,
-                           env={"PATH": "/usr/bin:/bin", "HOME": str(home), "LANES_UNIT_DIR": str(units)})
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("--name qwen38-embed", (units / "qwen38-embed.service").read_text())
-        rc, out, _ = self.box.run(extra={"QWEN38_PREFLIGHT_REGISTRY": str(self.box.t / "no-registry.py"),
-                                         "QWEN38_PREFLIGHT_UNITS_DIR": str(units)})
-        self.assertEqual(rc, 0, out)
-
     def test_another_programs_gpu_memory_never_blocks_a_start(self):
         """Somebody's own GPU work is no remnant: the lane starts and the journal names it."""
         self.box.smi('echo "103, python3, 16578"')

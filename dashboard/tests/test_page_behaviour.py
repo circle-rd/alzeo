@@ -3062,7 +3062,7 @@ class EachLaneWearsItsMakersMark(unittest.TestCase):
                  "nvidia.svg", "perplexity.svg"]   # 27B, flash, Flash FP4-Local, Unsloth GGUF, Ornith, Kolibri, the Nemotron lanes, Liquid AI's
         # LFM2.5 and LFM3, Inkling 2 Mini, the two image lanes (Qwen-Image 2.1, MiniMax-H3-Image), video, NVIDIA's
         # speech recognizer (NVIDIA Nemotron Transcribe),
-        # and Perplexity's embeddings model (llama.cpp beside every lane)
+        # and Perplexity's embeddings model (TEI on the CPU)
         self.assertEqual(r["bays"], lanes)
         self.assertEqual(r["cards"], lanes)
         # the mark is decoration beside the lane's name: no alt text to read twice
