@@ -108,6 +108,11 @@ const U27 = 'qwen38-sglang.service', UFLASH = 'qwen38-flash.service', IMAGE_UNIT
 // video lane (v1.51); Liquid AI's LFM2.5 and LFM3 after the other text lanes, and Inkling 2 Mini after them (v1.59); the embeddings lane last, on
 // the CPU beside every one of them (v1.60)
 const LANE_UNITS = [U27, UFLASH, FLASH_LOCAL_UNIT, FLASH_UNSLOTH_UNIT, ORNITH_UNIT, KOLIBRI_UNIT, NEMOTRON_UNIT, NEMOTRON_SUPER_UNIT, LFM25_UNIT, LFM3_UNIT, INKLING_UNIT, IMAGE_UNIT, IMAGE_H3_UNIT, VIDEO_UNIT, TRANSCRIBE_UNIT, EMBED_UNIT];
+// Among them, the lanes beside every lane, on the CPU: a card and a bay like the others, never the lane that serves nor
+// the boot lane, which are the GPU's turn. Taken for them, the embeddings lane running alone was what "served" (a Load
+// of the 27B stopped it first, the text actions read a text engine ready on a closed :30000) and, enabled at boot,
+// the lane the box boots (code review of v1.60.0)
+const BESIDE_UNITS = new Set([EMBED_UNIT]);
 // the image lanes, Qwen-Image 2.1 and MiniMax-H3-Image: one Image view addresses the one that serves (image.js, imgUnit)
 const isImageLane = u => u === IMAGE_UNIT || u === IMAGE_H3_UNIT;
 // the two Nemotron lanes, Bolt and Super VL: one vLLM image, the same routes and the same limits
@@ -281,17 +286,17 @@ const F = {life: null, units: {}, config: {}, job: null, load: {}, pool: null, w
            maxRun: null, target: null, containers: {}, proxy: null, agent: null, update: null, memFloor: null, toolTargets: null, resent: null, machine: null,
            gpu: null, ocfit: null, transcribe: null, feedRows: null};
 const engines = () => (F.life && F.life.engines) || {};
-function servingEngine(){ return Object.entries(engines()).find(([, e]) => !UNIT_DOWN.has(e.state) || e.restarting) || null; }
+function servingEngine(){ return Object.entries(engines()).find(([n, e]) => !BESIDE_UNITS.has(n) && (!UNIT_DOWN.has(e.state) || e.restarting)) || null; }
 // The lane enabled at boot, or null when none is (or systemctl did not say). enabledUnit()
 // falls back on the 27B, a default to show logs of; said as a fact, it read "27B starts at
 // boot" on a box that boots nothing (found 2026-10-02).
 function bootUnit(){
-  const e = Object.entries(F.units || {}).find(([n, u]) => LANE_UNITS.includes(n) && u.enabled === 'enabled');
+  const e = Object.entries(F.units || {}).find(([n, u]) => LANE_UNITS.includes(n) && !BESIDE_UNITS.has(n) && u.enabled === 'enabled');
   return e ? e[0] : null;
 }
 function enabledUnit(){ return bootUnit() || U27; }
-// systemctl answered for every lane (a unit not installed answers too, with no file state)
-const bootKnown = () => LANE_UNITS.every(n => F.units && F.units[n] && F.units[n].enabled !== '?' && F.units[n].enabled !== undefined);
+// systemctl answered for every lane that can be the boot lane (a unit not installed answers too, with no file state)
+const bootKnown = () => LANE_UNITS.every(n => BESIDE_UNITS.has(n) || (F.units && F.units[n] && F.units[n].enabled !== '?' && F.units[n].enabled !== undefined));
 function servingReady(){ const s = servingEngine(); return !!(s && ['ready', 'degraded', 'wedged'].includes(s[1].state)); }
 // A TEXT engine is up: the pool, the context window, flush, abort and smoke all talk to
 // the text engine on :30000, and with a lane that serves none of it (the image and video
@@ -1339,7 +1344,8 @@ function renderBanners(state, errors){
   // selecting it by hand out of a sentence was the only way)
   // list: lines a banner shows one under the other, between its title and its sentence (the commits of the clone)
   const add = (kind, strong, text, cmd, list) => want.push([kind, strong, text, cmd, list]);
-  const otherUp = n => Object.entries(engines()).some(([m, x]) => m !== n && (!UNIT_DOWN.has(x.state) || x.restarting));
+  // another lane of the GPU up, whose Load is the way out a banner below names: a lane beside every lane is none
+  const otherUp = n => Object.entries(engines()).some(([m, x]) => m !== n && !BESIDE_UNITS.has(m) && (!UNIT_DOWN.has(x.state) || x.restarting));
   if (offline) add('err', 'Connection lost.', `No data from the cockpit for ${fmtDur((Date.now() - lastMsgAt) / 1000)}: what is on screen is frozen and actions wait.`);
   if (F.config && F.config.dry_run) add('info', 'Dry run.', 'Every action is confirmed, logged and audited as usual, but nothing is executed. This instance exists for tests.');
   Object.entries(engines()).forEach(([n, e]) => {

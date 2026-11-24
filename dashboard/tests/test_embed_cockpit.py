@@ -288,5 +288,64 @@ class ItsLoadStopsNothing(unittest.TestCase):
         self.assertIn("Start", r["steps"][3])
 
 
+class ItIsNeverTheLaneThatServes(unittest.TestCase):
+    """The lane runs beside whichever lane serves, on the CPU: it is no lane of the GPU's turn. Its card and its
+    state are in the lifecycle like any lane's, and the page took it for the lane that serves when no lane of the
+    GPU did, and for the boot lane when none of them was enabled: a Load of the 27B stopped it first, the text
+    actions read a text engine ready on a closed :30000, the cards of the GPU lanes hid their Start, and the spine
+    named it as what serves (code review of v1.60.0)."""
+
+    BOX = r"""
+    const units = JSON.parse(JSON.stringify(UNITS.units));
+    units['qwen38-sglang.service'] = {active: 'inactive', enabled: 'disabled'};
+    units['qwen38-embed.service'] = {active: 'active', enabled: 'enabled'};
+    """
+
+    def test_with_no_lane_of_the_gpu_serving_nothing_serves_and_nothing_boots(self):
+        r = pagejs.run(self, HELPERS + self.BOX + r"""
+        feed({config: CONFIG, units: {units}, lanes_ready: {embeddings: true},
+              lifecycle: life({'qwen38-sglang.service': eng('stopped'),
+                               'qwen38-embed.service': eng('ready', {target: 'embeddings', kind: 'embed'})})});
+        const start27 = LCARDS.get('qwen38-sglang.service').start;
+        const seen = {serving: servingEngine(), boot: bootUnit(), text: textReady(), why: noEngineWhy(),
+                      start27: start27.hidden ? null : start27.textContent, name: txt('serving-name')};
+        askJourney('stock');
+        report(Object.assign(seen, {steps: [...$('sh-journey').children].map(li => li.textContent)}));
+        """)
+        self.assertIsNone(r["serving"], r)
+        self.assertIsNone(r["boot"], r)
+        self.assertFalse(r["text"], r)
+        self.assertIn("No text engine is serving", r["why"])
+        self.assertEqual(r["start27"], "Start Qwen3.8 27B as installed")
+        self.assertEqual(r["name"], "Nothing is serving")
+        self.assertTrue(r["steps"], r)
+        for step in r["steps"]:
+            self.assertNotIn("pplx-embed", step, "the Load of the 27B stops nothing beside it")
+        self.assertIn("systemctl start qwen38-sglang.service", r["steps"][-1])
+
+    def test_its_own_start_is_offered_while_a_lane_of_the_gpu_serves(self):
+        r = pagejs.run(self, HELPERS + r"""
+        const units = JSON.parse(JSON.stringify(UNITS.units));
+        feed({config: CONFIG, units: {units}, lanes_ready: {embeddings: true},
+              lifecycle: life({'qwen38-sglang.service': eng('ready'),
+                               'qwen38-embed.service': eng('stopped', {target: 'embeddings', kind: 'embed'})})});
+        const c = LCARDS.get('qwen38-embed.service');
+        report({start: c.start.hidden ? null : c.start.textContent, serving: (servingEngine() || [])[0]});
+        """)
+        self.assertEqual(r["serving"], "qwen38-sglang.service")
+        self.assertEqual(r["start"], "Start pplx-embed v1 0.6B as installed")
+
+    def test_a_lane_that_cannot_start_is_said_while_it_alone_runs_beside(self):
+        # the banner of a lane of the GPU that cannot start is said while no other lane of the GPU is up,
+        # whose Load is the way out it names: the lane beside every lane is none of them
+        r = pagejs.run(self, HELPERS + self.BOX + r"""
+        feed({config: CONFIG, units: {units},
+              lifecycle: life({'qwen38-flash.service': eng('failed', {target: 'flash', cannot: 'its GPU is not in ATS mode'}),
+                               'qwen38-embed.service': eng('ready', {target: 'embeddings', kind: 'embed'})})});
+        report(txt('banners'));
+        """)
+        self.assertIn("Qwen3.8 Flash-Next cannot start on this box.", r)
+
+
 if __name__ == "__main__":
     unittest.main()

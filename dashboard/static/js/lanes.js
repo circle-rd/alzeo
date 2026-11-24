@@ -145,7 +145,8 @@ function renderLanes(){
     // checkpoint, its chat template): only its Load, which prepares and switches it, can start it
     const unbuilt = has && SIDE_LANE[unit] && (F.lanesReady || {})[SIDE_LANE[unit]] === false;
     const unstartable = has && SIDE_LANE[unit] && (F.lanesStartable || {})[SIDE_LANE[unit]] === false;
-    c.start.hidden = !has || on || !!(s && s[0] !== unit) || !!unbuilt || !!unstartable;
+    // another lane serving holds a lane of the GPU's turn back, never one beside every lane (code review of v1.60.0)
+    c.start.hidden = !has || on || !!(s && s[0] !== unit && !BESIDE_UNITS.has(unit)) || !!unbuilt || !!unstartable;
     setText(c.start, `Start ${LANE_NAME[unit]} as installed`);
     c.stop.hidden = !has || !on;
     setText(c.stop, st === 'stopping' ? 'Stopping…' : `Stop ${LANE_NAME[unit]}`);
