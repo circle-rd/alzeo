@@ -383,6 +383,24 @@ class TheLlamaCppPathIsSaidWhole(unittest.TestCase):
                 self.assertIn("not reproduced on the reference box yet", flat)
 
 
+class TheUnitsAreTheRepos(unittest.TestCase):
+    """The lane's pages said "Mio" and "cosinus", French for MiB and cosine, and "the 512 MB step"
+    for a rounding to 512 MiB (7680m is 15 times 512 MiB): units the rest of the repo's English
+    pages never use (the review of v1.60.0)."""
+
+    def test_mib_and_cosine(self):
+        places = {
+            "install-embeddings.sh": TEXT,
+            "docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
+            "docs/models/pplx-embed-v1-0.6b.md": (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text(),
+            "README.md": (REPO / "README.md").read_text(),
+            "CHANGELOG.md": (REPO / "CHANGELOG.md").read_text().split("\n## v1.58.0", 1)[0],
+        }
+        for name, text in places.items():
+            with self.subTest(name):
+                self.assertIsNone(re.search(r"\bMio\b|\bcosinus\b|512 MB step", text))
+
+
 class TheStoppedLaneOneStatus(unittest.TestCase):
     """What the proxy answers on /v1/embeddings with the lane stopped is the text engine's own
     400, measured in the lane's proof (preuve.log, 09:15:51 before the lane and 09:20:29 after
@@ -421,17 +439,17 @@ class ThePins(unittest.TestCase):
     def test_the_measured_values_say_what_the_measures_set(self):
         """EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the trial's result (essai-tei.sh,
         2026-11-19); EMBED_MEMORY is the lane's proof's (2026-11-20): the cgroup's peak
-        over the lane's whole life, Load included, was 5304 Mio, and the cap is that
+        over the lane's whole life, Load included, was 5304 MiB, and the cap is that
         peak plus 2 GiB of margin, said above them."""
         self.assertEqual(PINS["EMBED_MEMORY"], "7680m")
-        self.assertIn("5304 Mio", TEXT)
+        self.assertIn("5304 MiB", TEXT)
         self.assertIn("the lane's proof, 2026-11-20", TEXT)
         self.assertIn("essai-tei.sh, 2026-11-19", TEXT)
         self.assertNotIn("PROVISIONAL", TEXT)
 
     def test_the_cap_s_arithmetic_says_its_rounding(self):
-        """5304 Mio plus 2 GiB is 7352 Mio, not 7680: the cap is that sum rounded up to the
-        512 MB step (the blind review of 2026-11-20: a reader who redid the calculation
+        """5304 MiB plus 2 GiB is 7352 MiB, not 7680: the cap is that sum rounded up to the
+        512 MiB step (the blind review of 2026-11-20: a reader who redid the calculation
         concluded the figure was wrong). Every place that explains the cap says the rounding."""
         self.assertEqual((5304 + 2048 + 511) // 512 * 512, 7680)
         for name, text in {"install-embeddings.sh": TEXT,
@@ -459,7 +477,7 @@ class ThePins(unittest.TestCase):
         self.assertIn("read from lscpu", doc)
 
     def test_no_page_says_the_engine_returns_the_models_int8(self):
-        """TEI returns normalized floats (measured on the box: cosinus 1.0 with the ONNX
+        """TEI returns normalized floats (measured on the box: cosine 1.0 with the ONNX
         export's int8, min -0.097, max 0.115, norm 1): the model's int8 is its ONNX export's
         own output, and no page of the lane says the engine serves it."""
         pages = [TEXT, TEMPLATE,

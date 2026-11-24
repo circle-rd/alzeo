@@ -61,7 +61,7 @@ the 27B's unit untouched and serving, the Load ran while the 27B kept answering,
 back through the proxy as 1024-dimension vectors of norm 1, and the lane stopped left the proxy
 answering as before it. That proof's TEI fetched the model's ONNX export at each start and served
 it with its ORT backend, so its throughput (384 tokens/s over 64 chunks of 512 tokens) and memory
-(a peak of 5304 Mio, from which `EMBED_MEMORY` is 7680m) are not this engine's, and are measured
+(a peak of 5304 MiB, from which `EMBED_MEMORY` is 7680m) are not this engine's, and are measured
 again before the release.
 
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window

@@ -48,8 +48,8 @@
 # the speech lane pins its GGUF. The values the measure set (~/qa-tools/lanes-novembre/
 # essai-tei.sh, 2026-11-19) are EMBED_CPUS and EMBED_MAX_BATCH_TOKENS; EMBED_MEMORY is
 # the lane's proof's (2026-11-20): the cgroup's peak over the lane's whole life, Load
-# included, 5304 Mio, plus 2 GiB of margin, rounded up to the 512 MB step (7352 Mio
-# becomes 7680 Mio). The trial and the proof both ran TEI's ORT backend on the ONNX export
+# included, 5304 MiB, plus 2 GiB of margin, rounded up to the 512 MiB step (7352 MiB
+# becomes 7680 MiB). The trial and the proof both ran TEI's ORT backend on the ONNX export
 # (the trial's snapshot held it; the proof's TEI fetched it from the Hub at each start, the
 # unit naming the repository): the candle backend that serves the pinned safetensors since
 # the review of v1.60.0 is to be measured again, these three values with it.
@@ -111,8 +111,8 @@ EMBED_SMALL="$EMBED_SMALL 1_Pooling/config.json=3f060ee536308b48017dad1a834f306f
 # The values the measures set (essai-tei.sh, 2026-11-19, and the lane's proof, 2026-11-20):
 # EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the trial's result (399 tokens/s on the ten A725
 # cores, a death at 32768: never that), EMBED_MEMORY is the proof's: the cgroup's peak over the
-# lane's whole life (Load included) was 5304 Mio, and the cap is that peak plus 2 GiB of margin,
-# rounded up to the 512 MB step (7352 Mio becomes 7680 Mio).
+# lane's whole life (Load included) was 5304 MiB, and the cap is that peak plus 2 GiB of margin,
+# rounded up to the 512 MiB step (7352 MiB becomes 7680 MiB).
 # EMBED_MEMORY: the container's cgroup cap, --memory and --memory-swap equal, so the worst case
 #               (an attention of the order of n^2 on long inputs) kills this container alone.
 # EMBED_CPUS:   the A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), never the X925 the text engines' busy threads run on.

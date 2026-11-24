@@ -241,7 +241,7 @@ a 64 GB box it installs what fits it, nothing else, and ends its first install o
 | Nemotron 3.5 Bolt | the lane it serves, with a memory share of its own: 667,874 tokens of KV (2.55 times its 262,144-token window), 110.8 tok/s greedy median on `bench.sh` |
 | Qwen3.8-27B in NVFP4 | a Load away, its native window in a unit sized for 64 GB: two requests at a time, 59,625 tokens of KV, 67.2 tok/s greedy median |
 | Speech | as on any box, on the CPU |
-| Embeddings (pplx-embed v1 0.6B) | as on any box, on the CPU, capped by its cgroup (7680m, a peak of 5304 Mio plus 2 GiB of margin, measured on the engine it ran before v1.60.0's review and to be measured again) |
+| Embeddings (pplx-embed v1 0.6B) | as on any box, on the CPU, capped by its cgroup (7680m, a peak of 5304 MiB plus 2 GiB of margin, measured on the engine it ran before v1.60.0's review and to be measured again) |
 | the flash lane, `CONTEXT_MODE=1m`, the FP8 targets, images, video, Kolibri-1, Nemotron 3.5 Super VL, Qwen3.8 Flash-Next FP4-Local, Ornith 1.5 122B, the Qwen3.8 Flash-Next Unsloth GGUF lane, the NVIDIA Nemotron Transcribe lane, the two Liquid AI lanes, the Inkling 2 Mini lane | refused, as they need a 128 GB DGX Spark (no run of the Liquid AI lanes or of the Inkling 2 Mini lane was measured on a 64 GB one) |
 
 Each refusal comes before a byte is fetched or pulled: in `install.sh`, in each lane's installer, in
