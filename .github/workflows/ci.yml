@@ -497,7 +497,7 @@ jobs:
           # and the LFM2.5 and Inkling lanes from SGLang, under their own installers). Both sets are asserted, so a
           # target added to the switcher and forgotten in the cockpit's enum is
           # still caught.
-          # A third kind since the embeddings lane (v1.56): a target the lanes view can Load
+          # A third kind since the embeddings lane (v1.60): a target the lanes view can Load
           # but the Switch never poses, because the lane runs beside every lane rather than
           # taking the GPU in turn. `embeddings` sits in LANE_TARGETS (the Load button needs
           # it) and in the prepare action's enum, in neither switch list.

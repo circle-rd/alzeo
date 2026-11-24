@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The proxy and the embeddings lane (keepalive-proxy v6.63): POST /v1/embeddings goes to the
+"""The proxy and the embeddings lane (keepalive-proxy v6.64): POST /v1/embeddings goes to the
 lane's engine (TEI, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text
 engine as before otherwise.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.63). No content logging, and the only
+"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.64). No content logging, and the only
 rewriting is the tool-schema guard (role 4); two routes, POST /v1/systemone (role 5) and the
 operator's POST /proxy/stop (role 7), are answered here instead of relayed.
 
@@ -60,13 +60,13 @@ Ten roles, nothing else:
    shared: a conversation stays on the box that holds its prefix, a new one goes to the box with the
    fewest requests in flight (v6.52, docs/pair.md).
 
-v6.63: with EMBED_UPSTREAM unset the embeddings relay aims at the --port of the lane's own
+v6.64: with EMBED_UPSTREAM unset the embeddings relay aims at the --port of the lane's own
 unit (EMBED_UNIT_FILE, the installed unit by default), read again every few seconds, so an
 EMBED_PORT the installer took is followed and a lane installed after the proxy is too: with
 EMBED_PORT=30128 the relay kept aiming at 30028, a 503 as long as the lane served (the blind
 review of 2026-11-20).
 
-v6.62: POST /v1/embeddings goes to the embeddings lane's engine (TEI, on 127.0.0.1:30028,
+v6.63: POST /v1/embeddings goes to the embeddings lane's engine (TEI, on 127.0.0.1:30028,
 EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text engine as before
 otherwise: a box without the lane keeps the 400 it always had. The route keeps the identity
 wall and its key (TEI has no authentication of its own and never listens beyond loopback), and
@@ -594,7 +594,7 @@ _VIDEO_SEEN = {"ts": -1e9, "active": False}
 # and the NVIDIA Nemotron Transcribe lane (v6.59), a speech recognizer on a port of its own
 TRANSCRIBE_UNIT = "qwen38-transcribe.service"
 _TRANSCRIBE_SEEN = {"ts": -1e9, "active": False}
-# and the embeddings lane (v6.62), TEI on the CPU beside every lane, on a port of its own
+# and the embeddings lane (v6.63), TEI on the CPU beside every lane, on a port of its own
 EMBED_UNIT = "qwen38-embed.service"
 _EMBED_SEEN = {"ts": -1e9, "active": False}
 
@@ -626,7 +626,7 @@ def transcribe_lane_serving():
 
 def embed_lane_serving():
     """True while the embeddings lane's unit is active: its engine answers /v1/embeddings on
-    embed_upstream(), and the route is relayed to it (v6.62)."""
+    embed_upstream(), and the route is relayed to it (v6.63)."""
     return _lane_active(EMBED_UNIT, _EMBED_SEEN)
 
 
@@ -848,7 +848,7 @@ UPSTREAM      = os.environ.get("UPSTREAM", "http://127.0.0.1:30000")
 # while the lane is active (embed_lane_serving), and nowhere else goes to it. EMBED_UPSTREAM
 # names it outright (a proxy run by hand, a test); otherwise the port is read where the lane
 # poses it, the --port of its own unit (EMBED_UNIT_FILE, the installed unit by default), so an
-# EMBED_PORT the installer took is followed without anyone telling the proxy (v6.63: with
+# EMBED_PORT the installer took is followed without anyone telling the proxy (v6.64: with
 # EMBED_PORT=30128 the relay kept aiming at 30028, a 503 as long as the lane served; the blind
 # review of 2026-11-20). Read again every few seconds, so a lane installed after the proxy
 # is followed too; a unit not there yet leaves the default, the lane's own port.
@@ -7579,7 +7579,7 @@ class H(BaseHTTPRequestHandler):
         self._t_pair = time.monotonic()
         if self._pair_routed(body, route):     # role 10: another box, or a refusal of the pair
             return
-        # v6.62: the embeddings route goes to the embeddings lane's engine while it serves, and
+        # v6.63: the embeddings route goes to the embeddings lane's engine while it serves, and
         # only it: the guards below read the text engine's shapes (its tokenizer, its served
         # name, its rid), none of which TEI speaks, and the text engine may be absent altogether.
         # The wall and the door have already checked this request's key, as on every client route.
@@ -8886,7 +8886,7 @@ class H(BaseHTTPRequestHandler):
         return body
 
     def _embed_relay(self, body):
-        """POST /v1/embeddings to the embeddings lane's engine, whole (v6.62): TEI answers one
+        """POST /v1/embeddings to the embeddings lane's engine, whole (v6.63): TEI answers one
         JSON body, no stream, so the answer is read whole and relayed as it came, status and all.
         No Authorization is sent to it: TEI has no key (none may be passed to it, its journal
         would print one), and this request's key has already been checked at the wall. The
@@ -9516,7 +9516,7 @@ if __name__ == "__main__":
     holds = (f"holds requests up to {HOLD_MAX_S:.0f}s while {' or '.join(HOLD_UNITS)} comes back"
              if HOLD_UNITS and HOLD_MAX_S > 0 else "holds nothing")
     # one f-string: the cockpit's tests render this line from the source
-    log(f"v6.63 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
+    log(f"v6.64 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
     # v6.47: what the memory floor's refusal reads, read once here, so the journal shows it works where
     # the unit runs this proxy (its sandbox leaves /proc/meminfo readable)
     avail = mem_available_gib()

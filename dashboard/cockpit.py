@@ -1329,7 +1329,7 @@ TRANSCRIBE_UNIT_PATH = SYSTEMD_DIR / TRANSCRIBE_UNIT
 TRANSCRIBE_CONTAINER = "qwen38-transcribe"
 
 # ── The embeddings lane: TEI on the CPU, beside every lane ─────────────────────────────────────────────────────
-# Perplexity's pplx-embed-v1-0.6b (v1.53), served by Hugging Face's text-embeddings-inference on the CPU, on its
+# Perplexity's pplx-embed-v1-0.6b (v1.60), served by Hugging Face's text-embeddings-inference on the CPU, on its
 # own port (30028, its unit's --port) and on 127.0.0.1 alone, with no key (TEI writes its argument list to the
 # journal): the keepalive proxy relays /v1/embeddings to it while it serves, with the box's key as on every client
 # route. It holds no GPU and runs beside whichever lane serves, like the speech lane: nothing stops for it, and

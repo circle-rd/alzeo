@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The cockpit follows the embeddings lane on its own facts (v1.53).
+"""The cockpit follows the embeddings lane on its own facts (v1.60).
 
 Perplexity's pplx-embed-v1-0.6b served by Hugging Face's TEI on the CPU, on a port of its own (30028 by default, its
 unit's --port) and on 127.0.0.1 alone, with no key: a lane beside every lane, like the speech lane, that never touches

@@ -843,7 +843,7 @@ class FeedOutcomes(unittest.TestCase):
         "403 operator route": "fail",   # a listed client key on an engine operator route (2026-10-16)
         "503 monster held during warmup": "fail",
         "503 engine unreachable": "fail",
-        # v6.62, POST /v1/embeddings relayed to the lane's own engine: the vector came back, or
+        # v6.63, POST /v1/embeddings relayed to the lane's own engine: the vector came back, or
         # its status did; the engine that did not answer is a 503 the client can retry
         "ok embeddings": "ok",
         "502 embeddings": "fail",
