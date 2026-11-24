@@ -708,6 +708,9 @@ const EXPLAIN = {
       start: 'systemd starts the speech lane on the CPU, beside the lane that serves: it takes no GPU memory, holds host memory instead (2.5 GB with the 0.6B recognizer, 4.2 with the 1.7B), and answers within seconds.',
       restart: 'systemd restarts the speech lane: a transcription or a sentence being made right now is lost, and it answers again within seconds.'}[p.verb] || '';
     if (p.unit === PROXY_UNIT) return p.verb === 'stop' ? 'systemd stops the keepalive proxy. The engine keeps running, but agent clients on :30001 lose their door until it is back.' : 'systemd starts the keepalive proxy on :30001.';
+    // the boot of a lane beside every lane (its card's button; the server takes both for those lanes alone)
+    if (p.verb === 'enable') return `systemd enables ${lane}: from the next boot it starts with the box, beside whichever lane serves, and holds its host memory. It does not start it now.`;
+    if (p.verb === 'disable') return `systemd disables ${lane} at boot: it stays as it is now, and after the next boot it is started by hand, here or with systemctl, or by its Load, which enables it again.`;
     if (p.verb === 'stop') return `systemd stops ${lane}. Its memory comes back at once; no other lane starts by itself.`;
     if (p.verb === 'restart') return `systemd restarts ${lane}; it answers again in ${readyIn(p.unit)}.`;
     return `systemd starts ${lane}: it loads its weights and answers in ${readyIn(p.unit)}. Follow the boot in the dock and on the Now view.`;
@@ -904,7 +907,8 @@ function askAction(name, params, warns, opts = {}){
   setText('sh-cmd', argvFor(name, p).join(' '));
   setText('sh-status', ''); $('sh-status').className = 'status';
   const go = $('sh-go'); go.disabled = false; setText(go, VERB[name] ? VERB[name](p) : 'Run it');
-  go.className = 'btn ' + (opts.danger || (name === 'unit' && p.verb !== 'start') || name === 'abort_all' ? 'danger solid' : 'primary');
+  // the boot of a lane, enabled or not, stops nothing: no danger in it
+  go.className = 'btn ' + (opts.danger || (name === 'unit' && !['start', 'enable', 'disable'].includes(p.verb)) || name === 'abort_all' ? 'danger solid' : 'primary');
   SHEET = {mode: 'one', name, params: p, onClose: opts.onClose};
   openSheet();
 }

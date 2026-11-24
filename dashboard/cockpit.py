@@ -4485,10 +4485,12 @@ SERVING_UNITS = {"qwen38-sglang.service", "qwen38-flash.service",
                  "qwen38-flash-unsloth.service", "qwen38-image-h3.service", "qwen38-transcribe.service",
                  "qwen38-lfm25.service", "qwen38-lfm3.service", "qwen38-inkling.service", EMBED_UNIT, AGENT_UNIT}
 # enable: the embed lane's Load makes it the boot lane of its own (beside every lane), the one verb
-# the cockpit's Load of a lane with no switch target needs (the switch enables the others). It is
+# the cockpit's Load of a lane with no switch target needs (the switch enables the others); disable
+# takes that back, from its card, as the speech lane's card does (code review of v1.60.0: once loaded,
+# nothing on the page took it out of the boot, and Stop holds until the next boot only). Both are
 # offered for the lanes beside alone (ENABLE_UNITS): an engine lane takes the boot by its switch, and
 # an enable of one beside the boot lane would start two engines at boot (review, 2026-11-19).
-UNIT_VERBS = {"start", "stop", "restart", "enable"}
+UNIT_VERBS = {"start", "stop", "restart", "enable", "disable"}
 ENABLE_UNITS = {EMBED_UNIT}
 
 def _lane_unit_texts() -> list[str]:
@@ -7642,7 +7644,7 @@ def start_action(name: str, params: dict, origin: str = "ui") -> tuple[int, dict
         if val not in allowed:
             return 400, {"error": f"invalid {key}"}
         clean[key] = val
-    if name == "unit" and clean["verb"] == "enable" and clean["unit"] not in ENABLE_UNITS:
+    if name == "unit" and clean["verb"] in ("enable", "disable") and clean["unit"] not in ENABLE_UNITS:
         return 400, {"error": "invalid verb"}
     # lifecycle gates: the server refuses what the UI also disables
     if name in KOLIBRI_CANNOT and kolibri_serving():

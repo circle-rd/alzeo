@@ -42,14 +42,22 @@ function laneCard(unit){
   const stop = el('button', 'btn danger'); stop.type = 'button';
   const start = el('button', 'btn'); start.type = 'button';
   const logs = el('button', 'btn ghost', 'Journal'); logs.type = 'button';
-  actions.append(load, start, stop, logs);
+  // a lane beside every lane starts with the box once loaded (its Load enables it): this takes it out of the boot
+  // and back, as the speech card's button does; the lanes of the GPU's turn take the boot by their switch (code
+  // review of v1.60.0: nothing on the page took the embeddings lane out of the boot)
+  const atBoot = BESIDE_UNITS.has(unit) ? el('button', 'btn') : null;
+  if (atBoot){
+    atBoot.type = 'button';
+    atBoot.addEventListener('click', () => askAction('unit', {verb: (F.units[unit] || {}).enabled === 'enabled' ? 'disable' : 'enable', unit}, []));
+  }
+  actions.append(...[load, start, stop, atBoot, logs].filter(Boolean));
   if (LANE_TARGETS[unit].length > 1) left.append(desc, pickBox, boot, actions, why);
   else left.append(desc, boot, actions, why);
   const right = el('dl', 'facts');
   grid.append(left, right);
   const hist = el('div'); hist.style.marginTop = 'var(--s-4)';
   root.append(head, grid, hist);
-  c = {root, h, state, desc, boot, why, target: LANE_TARGETS[unit][0], pickBox, opts, pickLine, load, stop, start, logs, right, hist, touched: false};
+  c = {root, h, state, desc, boot, why, target: LANE_TARGETS[unit][0], pickBox, opts, pickLine, load, stop, start, atBoot, logs, right, hist, touched: false};
   // a choice holds the selector until the lane serves it; a journey not gone through
   // gives the selector back to the lane
   load.addEventListener('click', () => askJourney(c.target || LANE_TARGETS[unit][0],
@@ -152,6 +160,12 @@ function renderLanes(){
     setText(c.stop, st === 'stopping' ? 'Stopping…' : `Stop ${LANE_NAME[unit]}`);
     const blocked = on ? null : blockedFor(`unit:start:${unit}`);
     [c.load, c.start, c.stop].forEach(b => { b.disabled = !!why || st === 'stopping'; b.title = why; });
+    if (c.atBoot){
+      const en = (F.units[unit] || {}).enabled;
+      c.atBoot.hidden = !has || (en !== 'enabled' && en !== 'disabled');
+      setText(c.atBoot, en === 'enabled' ? 'Do not start with the box' : 'Start with the box');
+      c.atBoot.disabled = !!why; c.atBoot.title = why;
+    }
     c.start.disabled = c.start.disabled || !!blocked;
     c.why.hidden = !(blocked && !c.start.hidden) && !(st === 'failed' || st === 'orphan');
     // a lane its GPU cannot start (issue #54): no journal to read or start to try again

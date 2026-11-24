@@ -981,7 +981,7 @@ class ActionValidation(Base):
             {"verb": "restart", "unit": "../../etc/shadow"},
             {"verb": "restart", "unit": "qwen38-flash"},          # no .service suffix
             {"verb": "start", "unit": "docker.service"},          # not ours
-            {"verb": "disable", "unit": "qwen38-flash.service"},  # verb not offered
+            {"verb": "disable", "unit": "qwen38-flash.service"},  # disable is the lanes beside's alone too
             {"verb": "enable", "unit": "qwen38-flash.service"},   # enable is the lanes beside's alone
             {"verb": "enable", "unit": "qwen38-sglang.service"},  # (an engine lane takes the boot by its switch)
             {"verb": None, "unit": None},
