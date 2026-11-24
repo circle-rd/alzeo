@@ -401,6 +401,42 @@ class TheUnitsAreTheRepos(unittest.TestCase):
                 self.assertIsNone(re.search(r"\bMio\b|\bcosinus\b|512 MB step", text))
 
 
+class TheUpdateSeesALoadedLane(unittest.TestCase):
+    """install.sh tells a lane a first Load began (its image here, its model's folder in the cache its unit
+    mounts) from one never loaded, by side_begun: begun, a run updates it (--no-smoke) and its summary says it
+    is up to date; not begun, its units only and "its first Load ... fetches its weights". The embed lane's
+    probe, side_gguf_begun, looked for a snapshot path followed by a slash (a GGUF file's), and the embed
+    unit names its snapshot as a folder: a box whose lane was loaded and served read as never loaded at
+    every update (the review of v1.60.0)."""
+
+    def begun(self, with_repo):
+        t = pathlib.Path(tempfile.mkdtemp(prefix="embed-begun-"))
+        self.addCleanup(shutil.rmtree, t, True)
+        home, hf, bindir = t / "home", t / "hf", t / "bin"
+        (home / ".config" / "qwen38").mkdir(parents=True)
+        bindir.mkdir()
+        (bindir / "docker").write_text("#!/bin/bash\nexit 0\n")       # the image is here
+        (bindir / "docker").chmod(0o755)
+        unit = t / UNIT
+        r = subprocess.run(["bash", str(INSTALLER), "--stage", str(unit)], capture_output=True, text=True,
+                           env={"PATH": "/usr/bin:/bin", "HOME": str(home), "HF_CACHE": str(hf),
+                                "LANES_UNIT_DIR": str(t)}, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        if with_repo:
+            (hf / "hub" / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REV).mkdir(parents=True)
+        sh = (REPO / "install.sh").read_text()
+        start = sh.index("side_gguf_begun(){")
+        fn = sh[start:sh.index("\n}\n", start) + 3]
+        r = subprocess.run(["bash", "-c", f'. "{REPO}/lanes.sh"\n{fn}side_gguf_begun "{unit}"'],
+                           capture_output=True, text=True, timeout=60,
+                           env={"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(home)})
+        return r.returncode
+
+    def test_a_loaded_lane_is_begun_and_one_never_loaded_is_not(self):
+        self.assertEqual(self.begun(with_repo=True), 0)
+        self.assertNotEqual(self.begun(with_repo=False), 0)
+
+
 class TheStoppedLaneOneStatus(unittest.TestCase):
     """What the proxy answers on /v1/embeddings with the lane stopped is the text engine's own
     400, measured in the lane's proof (preuve.log, 09:15:51 before the lane and 09:20:29 after

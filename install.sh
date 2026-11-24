@@ -1916,7 +1916,9 @@ side_gguf_begun(){  # $1 the lane's unit
   local img dir hf
   img="$({ grep -m1 -oE '[^ ]+@sha256:[0-9a-f]{64}' "$1" 2>/dev/null || true; })"
   { [ -n "$img" ] && docker image inspect "$img" >/dev/null 2>&1; } || return 1
-  dir="$({ grep -m1 -oE 'hub/models--[^/ ]+/snapshots/[0-9a-f]{40}/' "$1" 2>/dev/null || true; } | head -n1 | cut -d/ -f2)"
+  # the snapshot's folder, followed by a GGUF file's name or not: the embeddings lane names it whole (--model-id),
+  # and a probe that wanted the slash read a loaded embeddings lane as never loaded (review of v1.60.0)
+  dir="$({ grep -m1 -oE 'hub/models--[^/ ]+/snapshots/[0-9a-f]{40}' "$1" 2>/dev/null || true; } | head -n1 | cut -d/ -f2)"
   hf="$(unit_hf_cache "$1")"
   [ -n "$dir" ] && [ -n "$hf" ] && [ -d "$hf/hub/$dir" ]
 }
