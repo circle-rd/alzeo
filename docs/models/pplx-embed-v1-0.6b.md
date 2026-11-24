@@ -21,6 +21,10 @@ out of the run that passes it. A 64 GB DGX Spark holds it.
 
 ## What the proof measured (2026-11-20)
 
+These figures are TEI's ORT backend on the model's ONNX export, which the proof's unit fetched from the Hub at
+each start; the lane now serves the pinned safetensors from the cache with TEI's candle backend, offline, and
+they are to be measured again on the box before the release ([the lane's page](../embed-lane.md) says why).
+
 Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosinus 1.0 with the trial's
 ONNX reference; an input of 2107 tokens was truncated at the 2048 bound. The throughput measure (64
 chunks of 512 tokens, 4 concurrent requests) ran at 384 tokens/s, the A725 cores at 64 °C. The cgroup

@@ -1338,6 +1338,14 @@ EMBED_UNIT = "qwen38-embed.service"
 EMBED_UNIT_PATH = SYSTEMD_DIR / EMBED_UNIT
 
 
+def embed_unit_model(text: str):
+    """The repository the embeddings lane serves, read from its unit: --model-id names its snapshot by its path
+    in the cache the unit mounts (/root/.cache/huggingface/hub/models--<owner>--<name>/snapshots/<rev>), which TEI
+    reads as a local model (a repository id, it fetched from the Hub at every start: the review of v1.60.0)."""
+    m = re.search(r"--model-id\s+/root/\.cache/huggingface/hub/models--([^/\s]+)/snapshots/[0-9a-f]{40}\b", text)
+    return m.group(1).replace("--", "/", 1) if m else None
+
+
 def transcribe_serving() -> bool:
     """True while the NVIDIA Nemotron Transcribe lane holds the GPU (from its boot to its stop): it
     serves no text, so the text port is closed and no text action has an engine to talk to."""
@@ -3086,14 +3094,13 @@ def unit_target(unit: str) -> dict:
         model = m.group(1).replace("--", "/") if m else None
         return {"model": model, "target": "transcribe" if model else None}
     if unit == EMBED_UNIT:
-        # one checkpoint, one target: the repository its engine's --model-id names, at the
-        # revision beside it (the unit is this lane's only record, like the speech lane's)
+        # one checkpoint, one target: the repository whose snapshot its engine's --model-id names
+        # (the unit is this lane's only record, like the speech lane's)
         try:
             text = EMBED_UNIT_PATH.read_text(errors="replace")
         except OSError:
             return {"model": None, "target": None}
-        m = re.search(r"--model-id\s+(\S+)", text)
-        model = m.group(1) if m else None
+        model = embed_unit_model(text)
         return {"model": model, "target": "embeddings" if model else None}
     if unit == "qwen38-video.service":
         # one checkpoint, one target, same rule as the image lane
@@ -3834,8 +3841,8 @@ def lane_prepared(lane: str):
         if not (m and run(["docker", "image", "inspect", "--format", "{{.Id}}", m.group(0)],
                           timeout=10).strip().startswith("sha256:")):
             return False
-        model = re.search(r"--model-id\s+(\S+)", text)
-        return bool(model) and served_snapshot(text, model.group(1))[0] == "complete"
+        model = embed_unit_model(text)
+        return bool(model) and served_snapshot(text, model)[0] == "complete"
     if lane in ("flash-local", "ornith-122b", "flash-unsloth", "transcribe", "lfm25", "lfm3", "inkling"):
         # its image is pulled as published, by digest: the one digest its unit names (FP4-Local's and Ornith's one,
         # llama.cpp's for the Unsloth GGUF and NVIDIA Nemotron Transcribe lanes, the 27B's for the LFM2.5 lane, whose

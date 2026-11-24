@@ -23,9 +23,16 @@ ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/s
 # by its digest (cpu-arm64-1.9.4, the arm64 build: its candle backend serves the pplx architecture
 # natively, backends/candle/src/models/pplx1.rs at v1.9.4). On the CPU, like the speech lane: the
 # need is an indexing service beside the text lane (discussion #69), not a second GPU engine.
-#   --model-id/--revision: Perplexity's pplx-embed-v1-0.6b at its pinned revision, in float32 (the
-#     card's requirement), read from the Hugging Face cache mounted read-only: the engine writes
-#     nothing, and HF_HUB_OFFLINE keeps it from fetching anything at start.
+#   --model-id: the folder of Perplexity's pplx-embed-v1-0.6b at its pinned revision in the Hugging
+#     Face cache mounted read-only, by its path, which TEI reads as a local model: given the
+#     repository's id instead, TEI fetched the model from the Hub at every start, into its image's
+#     own HUGGINGFACE_HUB_CACHE (/data, gone with the container), and never read the mounted cache
+#     (its Rust client, hf-hub 0.4.3, has no offline mode: HF_HUB_OFFLINE, kept for a later client
+#     that reads it, changed nothing; the box's journal of 2026-11-20 shows the download at each
+#     start). The folder holds what the lane pins and fetches, the safetensors and the small
+#     files, no ONNX: TEI's ORT backend finds no model.onnx there (it says so in the journal) and
+#     its candle backend serves, in float32 (the card's requirement). The revision flag beside it
+#     repeats the pin for the readers of this unit (TEI ignores it for a local model).
 #   --pooling mean: what TEI itself deduces for this model, written to prove it (the card's
 #     Pooling: Mean; TEI refuses any other for pplx1).
 #   --served-model-name: the name clients ask for, pplx-embed-v1-0.6b.
@@ -45,7 +52,7 @@ ExecStart=/usr/bin/docker run --rm --name qwen38-embed \
   -e HF_HUB_OFFLINE=1 \
   -v __HF_CACHE__:/root/.cache/huggingface:ro \
   __IMAGE__ \
-  --model-id __EMBED_MODEL__ --revision __EMBED_REV__ \
+  --model-id /root/.cache/huggingface/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__ --revision __EMBED_REV__ \
   --dtype float32 --pooling mean \
   --served-model-name pplx-embed-v1-0.6b \
   --max-batch-tokens __EMBED_MAX_BATCH_TOKENS__ \

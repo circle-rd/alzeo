@@ -49,7 +49,10 @@
 # essai-tei.sh, 2026-11-19) are EMBED_CPUS and EMBED_MAX_BATCH_TOKENS; EMBED_MEMORY is
 # the lane's proof's (2026-11-20): the cgroup's peak over the lane's whole life, Load
 # included, 5304 Mio, plus 2 GiB of margin, rounded up to the 512 MB step (7352 Mio
-# becomes 7680 Mio).
+# becomes 7680 Mio). The trial and the proof both ran TEI's ORT backend on the ONNX export
+# (the trial's snapshot held it; the proof's TEI fetched it from the Hub at each start, the
+# unit naming the repository): the candle backend that serves the pinned safetensors since
+# the review of v1.60.0 is to be measured again, these three values with it.
 set -euo pipefail
 # One spelling of the home, without a trailing slash, as install.sh says why: the cockpit's
 # exact-argv sudoers is rendered from it and has to match the cockpit's own calls (2026-10-22).

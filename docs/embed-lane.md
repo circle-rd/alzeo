@@ -70,7 +70,14 @@ a death at 32768) bounds one batch's tokens: an input longer than it is truncate
 ## Measured on the box (the lane's proof, 2026-11-20)
 
 Every figure below is the proof's own (`~/qa-tools/preuves/v1560/preuve.log`), the trial of
-2026-11-19 beside it where said.
+2026-11-19 beside it where said. Both ran TEI's ORT backend on the model's ONNX export, not the
+engine this lane runs now: the trial served a snapshot that held the ONNX files, and the proof's
+unit named the repository, which TEI fetched from the Hub at each start (its journal: the three
+ONNX files, then "batch size > 8", the ORT backend's bound), the mounted cache unread. Since the
+review of v1.60.0 the unit names the pinned snapshot by its path and TEI's candle backend serves
+the safetensors the Load fetched, offline: its throughput, its memory and its vectors against the
+ONNX reference are to be measured again on the box before this version is released, and
+`EMBED_MEMORY` with them.
 
 - **Vectors.** Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosinus
   1.0 with the trial's ONNX reference (min and median both 1.0). An input of 2107 tokens was

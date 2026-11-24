@@ -102,8 +102,16 @@ class ItsUnit(Base):
         self.assertIn("--served-model-name pplx-embed-v1-0.6b", t)
         self.assertIn("-e HF_HUB_OFFLINE=1", t)              # it reads the cache, never the network
         self.assertIn(f"-v {self.hf}:/root/.cache/huggingface:ro", t)
-        self.assertIn(f"--model-id {MODEL} --revision {REV}", t)
+        # its snapshot by its path in the mounted cache, which TEI reads as a local model: a repository id
+        # was fetched from the Hub at every start, the mounted cache unread (the review of v1.60.0)
+        self.assertIn(f"--model-id /root/.cache/huggingface/hub/models--{MODEL.replace('/', '--')}/snapshots/{REV} "
+                      f"--revision {REV}", t)
         self.assertIn(f"{IMAGE}", t)
+
+    def test_its_card_names_the_repository_its_unit_serves(self):
+        self.install_unit()
+        self.addCleanup(self.unit.unlink)
+        self.assertEqual(self.ck.unit_target(U), {"model": MODEL, "target": "embeddings"})
 
     def test_it_is_a_prepare_target_a_unit_the_page_may_drive_and_a_container_it_lists(self):
         ck = self.ck

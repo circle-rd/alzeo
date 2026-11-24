@@ -61,11 +61,29 @@ class TheStagedUnit(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         cmd = exec_command(self.out.read_text())
         self.assertIn(IMAGE, cmd)
-        self.assertIn(f"--model-id {MODEL}", cmd)
+        self.assertIn(f"--model-id /root/.cache/huggingface/hub/models--{MODEL.replace('/', '--')}/snapshots/{REV}", cmd)
         self.assertIn(f"--revision {REV}", cmd)
         self.assertIn("--dtype float32", cmd)
         self.assertIn("--pooling mean", cmd)
         self.assertIn("--served-model-name pplx-embed-v1-0.6b", cmd)
+
+    def test_the_engine_reads_the_pinned_snapshot_from_the_mounted_cache_by_its_path(self):
+        """TEI takes a --model-id that is not a folder in its container for a Hub repository, and
+        fetches it from the Hub into its image's own HUGGINGFACE_HUB_CACHE (/data, inside the
+        container, gone at its --rm) at every start: hf-hub 0.4.3, its Rust client, has no offline
+        mode, so HF_HUB_OFFLINE changed nothing, and the cache the unit mounts was never read. The
+        box's journal of 2026-11-20 shows it at each start of the lane (Downloading onnx/model.onnx,
+        onnx/model.onnx_data and onnx/model.onnx_data_1, 57 to 89 s, then the ORT backend, "batch
+        size > 8"), the safetensors the Load fetched left unread (the review of v1.60.0). Given
+        the snapshot's folder in the mounted cache, TEI reads it as a local model and asks the Hub
+        nothing (router/src/lib.rs at v1.9.4: a model_id that exists as a folder)."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        cmd = exec_command(self.out.read_text())
+        model_id = re.search(r"--model-id (\S+)", cmd).group(1)
+        self.assertEqual(model_id, f"/root/.cache/huggingface/hub/models--{MODEL.replace('/', '--')}/snapshots/{REV}")
+        self.assertIn(" -v ", cmd)
+        self.assertRegex(cmd, r"-v \S+:/root/\.cache/huggingface:ro ")
 
     def test_no_key_and_loopback_only(self):
         """TEI 1.9.4 logs its argument list unredacted, so no key is passed to it, and without one
