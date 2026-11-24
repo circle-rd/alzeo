@@ -365,7 +365,8 @@ class TheLlamaCppPathIsSaidWhole(unittest.TestCase):
     (cosine 0.58 against TEI without it, 0.9994 with it, on the GPU of his own GB10), and the
     project's answer of 2026-11-23 there takes that path as the lane's once reproduced on the
     reference box. Each page that explains the choice of TEI names the override, who found it,
-    and that it is not measured here yet (the review of v1.60.0)."""
+    and that the path is not yet the lane (the review of v1.60.0; tried on the reference box on
+    2026-11-24, it does not hold there yet: TheGpuPathIsNotYet)."""
 
     PLACES = {
         "install-embeddings.sh": TEXT,
@@ -380,7 +381,40 @@ class TheLlamaCppPathIsSaidWhole(unittest.TestCase):
                 self.assertIn("qwen3.attention.causal=bool:false", flat)
                 self.assertIn("x42en", flat)
                 self.assertIn("discussion 69", flat)
-                self.assertIn("not reproduced on the reference box yet", flat)
+                self.assertIn("not yet", flat)
+
+
+class TheGpuPathIsNotYet(unittest.TestCase):
+    """x42en's GPU path (llama.cpp, the override of the causal attention) was tried on the reference box
+    on 2026-11-24 and does not hold there yet: a request of several texts came back with every value
+    null, and a new CUDA context beside the 27B failed at its start on a fragmented memory. The lane
+    serves TEI on the CPU, and its pages say why, with those two findings, x42en credited for the
+    request, the model, the GGUF he pinned, the override and his measures; and that a 64 GB DGX Spark
+    refuses the lane, as every lane never run on one (eabf43ef)."""
+
+    PAGES = {
+        "install-embeddings.sh": TEXT,
+        "docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
+        "docs/models/pplx-embed-v1-0.6b.md": (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text(),
+        "CHANGELOG.md": (REPO / "CHANGELOG.md").read_text().split("\n## v1.58.0", 1)[0],
+    }
+
+    def test_each_page_says_why_the_gpu_path_is_not_the_lane_yet(self):
+        for name, text in self.PAGES.items():
+            flat = " ".join(text.replace("#", " ").split())
+            with self.subTest(name):
+                self.assertIn("not yet", flat)
+                self.assertIn("null", flat)                       # several texts in one request
+                self.assertIn("out of memory", flat)              # the CUDA context beside the 27B
+                self.assertIn("x42en", flat)
+                self.assertIn("bowang0911", flat)
+                self.assertIn("qwen3.attention.causal=bool:false", flat)
+                self.assertNotIn("A 64 GB DGX Spark holds it", flat)
+
+    def test_the_pages_say_a_64_gb_box_refuses_it(self):
+        for name in ("docs/embed-lane.md", "docs/models/pplx-embed-v1-0.6b.md", "CHANGELOG.md"):
+            with self.subTest(name):
+                self.assertIn("A 64 GB DGX Spark refuses it", " ".join(self.PAGES[name].split()))
 
 
 class TheUnitsAreTheRepos(unittest.TestCase):

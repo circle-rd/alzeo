@@ -31,7 +31,8 @@ as every lane, decision 1564).
   nothing stops for it: no `Conflicts=`, like the speech lane, and it is never the box's boot
   lane, beside whichever lane boots. `--with-embeddings` installs it whole and proves it embeds;
   `--no-embeddings` leaves it out of the run that passes it; without a cockpit the summary gives
-  the two commands its Load runs. A 64 GB DGX Spark holds it.
+  the two commands its Load runs. A 64 GB DGX Spark refuses it, as every lane never run on one:
+  the run's summary names it among the lanes left out.
 - **Through the proxy (v6.63, v6.64).** The keepalive proxy relays `POST /v1/embeddings`, and that
   route alone, to the lane while `qwen38-embed.service` is active, after the key check every
   client route has, and sends the engine no key; it reads the lane's port from its unit, so an
@@ -42,13 +43,18 @@ as every lane, decision 1564).
   what it lacks, put a waiting update in place, enable at boot, start), its journal in Logs and in
   the diagnostics bundle. The cockpit's sudoers gains the five `systemctl` lines of its unit; the
   server allows `enable` for this unit alone.
-- **The GPU path, next.** x42en found how llama.cpp serves this model right: its GGUF conversions
-  record the causal Qwen3 attention, and `llama-server` embeds correct vectors with
-  `--override-kv qwen3.attention.causal=bool:false` (on the GPU of his own GB10: cosine 0.58
-  against TEI without it, 0.9994 with it, about 20,000 tokens/s in 2.6 GB at an 8K context). It
-  is not reproduced on the reference box yet; once it is, it is the candidate to serve this lane
-  on the GPU, TEI on the CPU staying for a box with no room. docs/embed-lane.md says so, with his
-  figures.
+- **The GPU path: not yet.** x42en, who asked for the lane and chose its model, also published how
+  he serves it on the GPU of his own GB10: llama.cpp's server, the F16 GGUF of bowang0911's
+  conversion he pinned (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and
+  `--override-kv qwen3.attention.causal=bool:false`, his finding, without which the vectors are
+  wrong (his measures: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000 tokens/s
+  in 2.6 GB at an 8K context). On the reference box (2026-11-24) it does not hold yet: a request
+  of several texts came back with every value of every vector null (NaN), with his flags, with
+  `-fa off` and with `-np 1`; and a new CUDA context beside the 27B that serves failed at its
+  start with "CUDA error: out of memory" when the memory was fragmented (NV_ERR_NO_MEMORY from
+  `kgrctxAllocMainCtxBuffer` in the kernel's log). So the lane serves TEI on the CPU, as the
+  project's answer of 2026-11-23 provided for ("if it holds"); docs/embed-lane.md gives both
+  findings and his figures.
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
