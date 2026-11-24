@@ -976,11 +976,16 @@ const clientsOnlyStep = (unit, target) => ({name: 'clients', params: {target}, t
     + 'opencode’s default model stay where they are, and the lane does not restart. ' + AGENT_RESTART});
 // The embeddings lane's Load: no switch target and no GPU to take in turn. Its preparation pulls
 // TEI's image and fetches the model (install-embeddings.sh --prepare, no sudo), an update that
-// waited goes in place, then the unit is enabled at boot and started: the lane that serves serves
-// throughout, which is the point of a lane on the CPU beside every lane.
+// waited goes in place, then the unit is enabled at boot and started, or restarted when it runs and
+// an update waited for it or left it owed: the lane that serves serves throughout, which is the
+// point of a lane on the CPU beside every lane. A start of an active unit applies nothing, a wait
+// marked stale is neither prepared nor posed, as for every lane, and a lane running up to date and
+// enabled has nothing to load (code review of v1.60.0).
 function embedJourneySteps(){
-  const unit = EMBED_UNIT, steps = [];
-  const pend = (F.pending || {})[unit];
+  const unit = EMBED_UNIT, steps = [], e = engines()[unit];
+  const pendAll = (F.pending || {})[unit];
+  const stale = !!pendAll && pendAll.length > 0 && String(pendAll[0]).startsWith('stale:');
+  const pend = stale ? null : pendAll;
   if ((F.lanesReady || {}).embeddings === false || pend)
     steps.push({name: 'prepare', params: {target: 'embeddings'},
       title: pend ? `Download what the update of ${LANE_NAME[unit]} needs` : `Download ${LANE_NAME[unit]}`,
@@ -989,10 +994,16 @@ function embedJourneySteps(){
   if (pend)
     steps.push({name: 'apply_pending', params: {unit}, title: `Put in place the update ${LANE_NAME[unit]} waited for`,
       desc: `Its new unit replaces the one it served with${pend.length ? ', now that the box has what it lacked: ' + pend.join('; ') : ''}. Nothing restarts yet.`});
-  steps.push({name: 'unit', params: {verb: 'enable', unit}, title: `Enable ${LANE_NAME[unit]} at boot`,
-    desc: 'It runs beside every lane, so this changes nothing else: no unit stops, no boot lane moves.'});
-  steps.push({name: 'unit', params: {verb: 'start', unit}, title: `Start ${LANE_NAME[unit]}`,
-    desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings.`});
+  if ((F.units[unit] || {}).enabled !== 'enabled')
+    steps.push({name: 'unit', params: {verb: 'enable', unit}, title: `Enable ${LANE_NAME[unit]} at boot`,
+      desc: 'It runs beside every lane, so this changes nothing else: no unit stops, no boot lane moves.'});
+  const up = !!e && !UNIT_DOWN.has(e.state);
+  if (up && (pend || updateOwed(unit)))
+    steps.push({name: 'unit', params: {verb: 'restart', unit}, title: `Restart ${LANE_NAME[unit]} on what the update installed`,
+      desc: `It answers again in about ${READY_DEFAULT[unit]} s; an embedding it is computing then is cut, and the lane that serves is not touched.`});
+  else if (!up)
+    steps.push({name: 'unit', params: {verb: 'start', unit}, title: `Start ${LANE_NAME[unit]}`,
+      desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings.`});
   return steps;
 }
 

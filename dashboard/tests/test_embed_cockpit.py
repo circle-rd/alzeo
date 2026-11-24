@@ -9,6 +9,7 @@ touching the lane that serves, and the page's Load journey says exactly that. Th
 environment pointed at a throwaway box; the unit is the one its installer renders (--stage, no sudo).
 """
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -286,6 +287,54 @@ class ItsLoadStopsNothing(unittest.TestCase):
         self.assertIn("Put in place", r["steps"][1])
         self.assertIn("Enable", r["steps"][2])
         self.assertIn("Start", r["steps"][3])
+
+
+class ItsLoadAppliesWhatWaitsOnTheLaneThatRuns(unittest.TestCase):
+    """The lane's Load of an update while it runs: its preparation, apply_pending, then a start, which systemd
+    answers with success on an active unit and which applies nothing, so the lane went on serving the unit it
+    started with; a wait the cockpit marks stale (the unit in place changed since) was prepared and posed anyway,
+    where every other lane's Load leaves it; and a lane running up to date, enabled at boot, was enabled and
+    started again (code review of v1.60.0). The Load restarts a lane that runs when an update waits for it or one
+    left it owed, starts one that does not, enables one the boot does not start, and has nothing to do else."""
+
+    def journey(self, running, enabled, pending=None, owed=False):
+        return pagejs.run(self, HELPERS + r"""
+        const a = %s;
+        const units = JSON.parse(JSON.stringify(UNITS.units));
+        units['qwen38-embed.service'] = {active: a.running ? 'active' : 'inactive', enabled: a.enabled ? 'enabled' : 'disabled'};
+        const engines = {'qwen38-sglang.service': eng('ready'),
+                         'qwen38-embed.service': eng(a.running ? 'ready' : 'stopped', {target: 'embeddings', kind: 'embed'})};
+        feed({config: CONFIG, units: {units}, lifecycle: life(engines), lanes_ready: {embeddings: true},
+              pending: a.pending ? {'qwen38-embed.service': a.pending} : {},
+              update: a.owed ? {stale_engines: {'qwen38-embed.service': 'Its unit changed (what it runs and how)'}} : {}});
+        askJourney('embeddings');
+        report({steps: [...$('sh-journey').children].map(li => li.textContent), open: !$('scrim').hidden, toast: txt('toasts')});
+        """ % json.dumps({"running": running, "enabled": enabled, "pending": pending, "owed": owed}))
+
+    def kinds(self, r):
+        return [next((w for w in ("Download", "Put in place", "Enable", "Restart", "Start") if w in s), s) for s in r["steps"]]
+
+    def test_an_update_that_waits_for_the_lane_that_runs_restarts_it(self):
+        r = self.journey(running=True, enabled=True, pending=["image ghcr.io/huggingface/text-embeddings-inference@sha256:" + "c" * 64])
+        self.assertEqual(self.kinds(r), ["Download", "Put in place", "Restart"], r["steps"])
+        self.assertIn("systemctl restart qwen38-embed.service", r["steps"][-1])
+        r = self.journey(running=True, enabled=False, pending=["image x"])
+        self.assertEqual(self.kinds(r), ["Download", "Put in place", "Enable", "Restart"], r["steps"])
+
+    def test_an_update_an_install_left_owed_restarts_it(self):
+        r = self.journey(running=True, enabled=True, owed=True)
+        self.assertEqual(self.kinds(r), ["Restart"], r["steps"])
+
+    def test_a_lane_that_runs_up_to_date_has_nothing_to_load(self):
+        r = self.journey(running=True, enabled=True)
+        self.assertEqual(r["steps"], [])
+        self.assertFalse(r["open"], r)
+        self.assertIn("is already serving", r["toast"])
+
+    def test_a_stale_wait_is_neither_downloaded_nor_posed(self):
+        stale = ["stale: the unit in place changed since this update waited (a switch); it is dropped, ./install.sh writes it again"]
+        r = self.journey(running=False, enabled=False, pending=stale)
+        self.assertEqual(self.kinds(r), ["Enable", "Start"], r["steps"])
 
 
 class ItsLoadWaitsOnlyAfterAStop(unittest.TestCase):
