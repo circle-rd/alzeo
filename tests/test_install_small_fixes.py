@@ -192,7 +192,7 @@ class TheSummarySaysWhatBecameOfEachOtherLane(unittest.TestCase):
         unit.write_text("[Unit]\n")
         for state in ("units", "installed", "proved"):
             with self.subTest(state):
-                script = (f"set -euo pipefail\nCOCKPIT=0\n" + self.FUNC +
+                script = ("set -euo pipefail\nCOCKPIT=0\n" + self.FUNC +
                           f'\nlane_line "Embeddings " {state} embeddings - "3 GB" "{unit}"\n')
                 r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
                                    env={"PATH": "/usr/bin:/bin"})
