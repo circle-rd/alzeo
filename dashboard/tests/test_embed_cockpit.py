@@ -92,9 +92,9 @@ class Base(unittest.TestCase):
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(b"x")
 
-    def show(self, active):
+    def show(self, active, sub="running"):
         """run() as collect_lifecycle sees it: systemd's answer for the embed unit alone."""
-        return lambda argv, **kw: (f"ActiveState={active}\nSubState=running\n"
+        return lambda argv, **kw: (f"ActiveState={active}\nSubState={sub}\n"
                                   if argv[:3] == ["systemctl", "show", U] else "")
 
 
@@ -146,14 +146,44 @@ class ItsState(Base):
         d = d.get("data", d)
         self.assertNotIn(U, d["engines"], "a lane not installed wears no card")
 
-    def test_running_it_is_ready_and_stopped_it_is_stopped(self):
-        self.install_unit()
-        for active, state in (("active", "ready"), ("inactive", "stopped"), ("failed", "stopped")):
-            with self.subTest(active):
-                self.ck.run = self.show(active)
+    def test_ready_once_tei_answers_and_failed_when_systemd_says_so(self):
+        """The state read ready as soon as the unit was active, which it is from the docker run on, while TEI
+        loads the model and the proxy answers 503 (about 10 s on ORT, 30 on candle); and every other state read
+        stopped, its preflight's 78 included, which leaves the unit failed (code review of v1.60.0). It is
+        TEI's own /health that says ready, asked on the port the lane's unit names (here a stand-in, on a port
+        of its own: an EMBED_PORT the installer took), and systemd's word the rest, as for any lane."""
+        import http.server
+        import threading
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            ok = False
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(200 if self.path == "/health" and Health.ok else 503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        tei = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
+        threading.Thread(target=tei.serve_forever, daemon=True).start()
+        self.addCleanup(tei.server_close)
+        self.addCleanup(tei.shutdown)
+        self.unit.write_text(self.unit_text.replace("--port 30028", f"--port {tei.server_port}"))
+        self.addCleanup(self.unit.unlink, missing_ok=True)
+        cases = (("active", "running", True, "ready", False), ("active", "running", False, "starting", False),
+                 ("activating", "start-pre", False, "starting", False), ("failed", "failed", False, "failed", False),
+                 ("activating", "auto-restart", False, "failed", True), ("deactivating", "stop", False, "stopping", False),
+                 ("inactive", "dead", False, "stopped", False))
+        for active, sub, answers, state, restarting in cases:
+            with self.subTest(active=active, sub=sub, answers=answers):
+                Health.ok = answers
+                self.ck.run = self.show(active, sub)
                 d = self.ck.collect_lifecycle()
                 d = d.get("data", d)
                 self.assertEqual(d["engines"][U]["state"], state)
+                self.assertIs(d["engines"][U]["restarting"], restarting)
 
     def test_it_wears_none_of_the_text_belts_and_blocks_no_lane(self):
         ck = self.ck

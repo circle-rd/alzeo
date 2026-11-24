@@ -1354,6 +1354,25 @@ def embed_unit_files(text: str) -> list:
     return [Path(m.group(1)) / f for f in m.group(2).split()] if m else []
 
 
+def embed_port() -> int:
+    """The embeddings lane's port, as its unit says it (its engine's --port: install-embeddings.sh, EMBED_PORT)."""
+    try:
+        m = re.search(r"--port\s+(\d+)", EMBED_UNIT_PATH.read_text(errors="replace"))
+        return int(m.group(1)) if m else 30028
+    except (OSError, ValueError):
+        return 30028
+
+
+def embed_healthy() -> bool:
+    """TEI's own /health on the lane's port, on 127.0.0.1 where its unit binds it: it answers once the model is
+    loaded, and asks no key."""
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{embed_port()}/health", timeout=3).read()
+        return True
+    except Exception:  # noqa: BLE001 (no answer is the answer)
+        return False
+
+
 def transcribe_serving() -> bool:
     """True while the NVIDIA Nemotron Transcribe lane holds the GPU (from its boot to its stop): it
     serves no text, so the text port is closed and no text action has an engine to talk to."""
@@ -3320,16 +3339,29 @@ def collect_lifecycle():
             LAST_RUN[unit] = d["InvocationID"]
         active = d.get("ActiveState", "?")
         if unit == EMBED_UNIT:
-            # the embed lane, beside every lane: no card until its unit is installed, then ready
-            # when it runs, with no boot to parse and no belt to feed (TEI answers /health itself)
+            # the embed lane, beside every lane: no card until its unit is installed, then systemd's word
+            # and TEI's own /health, with no boot to parse and no belt to feed. Its unit is active from the
+            # docker run on, while TEI loads the model and the proxy answers 503: ready once /health
+            # answers, starting until then; and failed when systemd says so (its preflight's 78), which read
+            # "stopped" (code review of v1.60.0)
             if not EMBED_UNIT_PATH.exists():
                 continue
-            states[unit] = "ready" if active == "active" else "stopped"
+            st = lc.derive_state(unit_active=active, unit_sub=d.get("SubState", "?"),
+                                 container_running=active == "active",
+                                 healthy=active == "active" and embed_healthy(), boot={"stage": None})
+            states[unit] = st["state"]
+            elapsed = None
+            try:
+                mono_us = int(d.get("ActiveEnterTimestampMonotonic", "0"))
+                if mono_us > 0 and active == "active":
+                    elapsed = round(max(0.0, monotonic_now() - mono_us / 1e6), 1)
+            except ValueError:
+                pass
             engines[unit] = {"state": states[unit], **unit_target(unit), "served_target": None,
-                             "stage_done": [], "stages": [], "detail": "", "kind": "embed",
-                             "result": d.get("Result", ""), "restarting": False,
+                             "stage_done": [], "stages": ["init"], "detail": "", "kind": "embed",
+                             "result": d.get("Result", ""), "restarting": bool(st.get("restarting")),
                              "zombie": False, "zombie_in": None, "crashed_serving": False,
-                             "restarts": 0, "elapsed": None, "state_elapsed": None,
+                             "restarts": 0, "elapsed": elapsed, "state_elapsed": None,
                              "eta": None, "overdue": False, "boots": [], "pools": {}}
             continue
         if unit not in lc.ENGINE_UNITS:
