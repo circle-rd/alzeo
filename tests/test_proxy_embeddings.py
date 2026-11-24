@@ -215,6 +215,35 @@ class TheRelay(unittest.TestCase):
         self.assertIn("/v1/chat/completions", TextEngine.asked)
         self.assertIn("/v1/models", TextEngine.asked)
 
+    def raw(self, port, head):
+        """The proxy's answer to a request written by hand: its status line and its body, or what
+        the socket gave when the proxy closed it with no answer."""
+        import socket
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(head.encode())
+            got = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                got += chunk
+        status, _, rest = got.partition(b"\r\n")
+        return status.decode(errors="replace"), rest.partition(b"\r\n\r\n")[2]
+
+    def test_a_post_with_no_body_is_refused_in_json_not_cut(self):
+        """A POST of the route with the key and no body, by Content-Length 0 or chunked with no length (a
+        body the proxy does not read), reached the relay with body None: len(None) raised, and the client's
+        connection was cut with no answer at all (code review of v1.60.0). It is a 400 in JSON, and the
+        engine is asked nothing."""
+        port = self.spawn(embed_active=True)
+        for how in ("Content-Length: 0\r\n", "Transfer-Encoding: chunked\r\n"):
+            with self.subTest(how=how.strip()):
+                status, body = self.raw(port, f"POST /v1/embeddings HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {KEY}\r\n"
+                                              f"Content-Type: application/json\r\n{how}Connection: close\r\n\r\n")
+                self.assertEqual(status, "HTTP/1.1 400 Bad Request", (status, body))
+                self.assertEqual(json.loads(body)["error"]["type"], "invalid_request", body)
+        self.assertEqual(TEI.asked, [], "the engine is asked nothing")
+
 
 if __name__ == "__main__":
     unittest.main()

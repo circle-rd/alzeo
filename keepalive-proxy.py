@@ -72,7 +72,9 @@ otherwise: a box without the lane keeps the 400 it always had. The route keeps t
 wall and its key (TEI has no authentication of its own and never listens beyond loopback), and
 it alone is relayed there: the size guard and the served-name rewrite are the text engine's,
 TEI has its own tokenizer and its own bounds, and the text engine may be absent. /v1/models
-does not change (decision of the review of the embeddings lane's conception, 2026-11-19).
+does not change (decision of the review of the embeddings lane's conception, 2026-11-19). A
+POST there with no body read (a Content-Length of 0, or chunked with no length) is a 400 in
+JSON, where the relay raised and cut the connection with no answer (code review of v1.60.0).
 
 v6.62: the Inkling 2 Mini lane, on SGLang under the name inkling-2-mini, is a lane of the pair's routes, its template
 reads a reasoning effort itself, none included (its lowest, 0.0), so a request's "none" reaches it as it came instead of
@@ -8891,6 +8893,17 @@ class H(BaseHTTPRequestHandler):
         No Authorization is sent to it: TEI has no key (none may be passed to it, its journal
         would print one), and this request's key has already been checked at the wall. The
         engine that did not answer is a 503 the client can retry, as the text engine's is."""
+        if not body:
+            # no body read: a Content-Length of 0, or a chunked body with no length, which this proxy does not
+            # read. len(None) raised here, and the client's connection was cut with no answer (code review of
+            # v1.60.0): a 400 it can read instead, and the engine is asked nothing.
+            log(f"{self._peer} REFUSED /v1/embeddings without a body")
+            self._plain(400, {"Content-Type": "application/json"},
+                        json.dumps({"error": {"type": "invalid_request",
+                                              "message": "keepalive-proxy: POST /v1/embeddings takes a JSON body, "
+                                                         "sent with its Content-Length"}}).encode())
+            self._done("400 embeddings without a body")
+            return
         host = urllib.parse.urlsplit(embed_upstream())
         conn = None
         try:
