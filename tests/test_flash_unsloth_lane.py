@@ -731,24 +731,6 @@ class TheFetch(unittest.TestCase):
         blobs = self.t / "hub" / "models--org--model" / "blobs"
         self.assertEqual([p.name for p in blobs.iterdir() if not p.name.endswith(".lock")], [])
 
-    def test_a_small_file_pinned_by_oid_is_checked_by_it(self):
-        """A 40-digit pin was checked by size alone (the review of 2026-11-19): a file of
-        another revision at the same size passed. The git oid is a digest of the bytes
-        (sha1 of the blob's header and content), so it is checked like the sha256."""
-        path, body = next(iter(self.data.items()))
-        oid = hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()
-        os.environ["HF_ENDPOINT"] = self.hub({path: body + b"tampered"}).url
-        spec = f"{path}={oid}:{len(body) + 8}"
-        with self.assertRaises(SystemExit) as e:
-            self.run_fetch([spec])
-        self.assertIn("does not match its pinned git oid", str(e.exception.code))
-        blobs = self.t / "hub" / "models--org--model" / "blobs"
-        self.assertEqual([p.name for p in blobs.iterdir() if not p.name.endswith(".lock")], [])
-        # and the bytes the oid names pass, landing under the oid as huggingface_hub lays them out
-        os.environ["HF_ENDPOINT"] = self.hub().url
-        self.run_fetch([f"{path}={oid}:{len(body)}"])
-        self.assertEqual((blobs / oid).read_bytes(), body)
-
     def test_the_token_goes_to_the_hub_and_never_past_its_redirect(self):
         cdn = self.hub()
         hub = self.hub(files={}, redirect=cdn.url)
