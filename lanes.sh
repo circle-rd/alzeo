@@ -274,7 +274,7 @@ unit_path_needs(){  # $1 the path as the unit names it, $2 the cache the unit mo
 # <file>" (a unit this user cannot read), "unknown ..." (this cannot conclude: docker did not answer, the
 # cache cannot be read; unit_put keeps the unit in place on such a line, never the reverse). Nothing when it has it all.
 unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
-  local hf img repo rev f seen=" " hf_known=1
+  local hf img repo rev f pre snap files seen=" " hf_known=1
   # a unit this user cannot read (root's 0600, as the image lane's were before a fix) is not taken for whole: its
   # new unit goes in place as before v1.52.0 (Vibe's blind review of v1.52.0, Mistral Large 4)
   [ -r "$1" ] || { echo "unreadable $1"; return 0; }
@@ -349,6 +349,18 @@ unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
   done < <({ grep -oE '/[^ \"=]*/hub/models--[^ \"/]+/snapshots/[0-9a-f]{40}/[^ \"]+' "$1" || true; }
             { grep -oE '"[^"]*/hub/models--[^"]+/snapshots/[0-9a-f]{40}/[^"]+"' "$1" \
                 | sed -e 's/^"//' -e 's/"$//' || true; } | sort -u)
+  # a unit that checks its snapshot's files itself before its engine starts, each by its name (the embed lane's
+  # preflight: snap="..."; for f in ...; do [ -f "$snap/$f" ]): each of them by that same rule, as its start
+  # stops at 78 without any, where ckpt_cached read the snapshot whole off its safetensors alone (code review of
+  # v1.60.0). A snapshot not there at all is said once, above.
+  pre="$({ grep -m1 -oE 'snap="[^"]+"; for f in [^;]+; do \[ -f "\$snap/\$f" \]' "$1" || true; })"
+  if [ -n "$pre" ]; then
+    snap="${pre#snap=\"}"; snap="${snap%%\"*}"
+    files="${pre#*; for f in }"; files="${files%%; do *}"
+    if [ -d "$snap" ]; then
+      for f in $files; do [ -f "$snap/$f" ] || echo "path $snap/$f"; done
+    fi
+  fi
   fi
   # a file the unit bind-mounts by its own source (--mount type=bind,source=...): the vLLM lanes' chat template
   # and api key, mounted that way on purpose so that a missing source fails the start where -v made a

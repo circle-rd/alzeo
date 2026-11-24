@@ -531,6 +531,54 @@ class TheUpdateSeesALoadedLane(unittest.TestCase):
         self.assertNotEqual(self.begun(with_repo=False), 0)
 
 
+class AnUpdateSeesWhatThePreflightChecks(unittest.TestCase):
+    """lanes.sh's unit_needs says what a unit reads that the box lacks, and an update reads it to decide whether
+    the lane's new unit goes in place or waits for its Load (unit_put, decision 1408). For this unit it read the
+    snapshot whole off its safetensors alone (ckpt_cached), while the unit's own preflight stops the start at 78
+    without any of its twelve files: a new unit whose ONNX export the box lacked went in place over the unit
+    that served, as if the box had it all (code review of v1.60.0). It says each file the preflight checks and
+    the snapshot lacks, by that same rule."""
+
+    def needs(self, but=()):
+        t = pathlib.Path(tempfile.mkdtemp(prefix="embed-needs-"))
+        self.addCleanup(shutil.rmtree, t, True)
+        home, hf, bin = t / "home", t / "hf", t / "bin"
+        (home / ".config" / "qwen38").mkdir(parents=True)
+        bin.mkdir()
+        (bin / "docker").write_text("#!/bin/sh\nexit 0\n")          # the image is here, docker answers
+        (bin / "docker").chmod(0o755)
+        unit = t / UNIT
+        r = subprocess.run(["bash", str(INSTALLER), "--stage", str(unit)], capture_output=True, text=True,
+                           env={"PATH": "/usr/bin:/bin", "HOME": str(home), "HF_CACHE": str(hf),
+                                "LANES_UNIT_DIR": str(t)}, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        snap = hf / "hub" / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REV
+        files = re.search(r'snap="[^"]+"; for f in ([^;]+); do', unit.read_text()).group(1).split()
+        for f in files:
+            if f not in but:
+                (snap / f).parent.mkdir(parents=True, exist_ok=True)
+                (snap / f).write_bytes(b"x")
+        r = subprocess.run(["bash", "-c", f'set -euo pipefail; . "{REPO}/lanes.sh"; unit_needs "{unit}"'],
+                           capture_output=True, text=True, timeout=60,
+                           env={"PATH": f"{bin}:/usr/bin:/bin", "HOME": str(home)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines(), snap, files
+
+    def test_the_onnx_export_missing_is_said_file_by_file(self):
+        onnx = ("onnx/model.onnx", "onnx/model.onnx_data", "onnx/model.onnx_data_1")
+        lines, snap, files = self.needs(but=onnx)
+        self.assertEqual(len(files), 12, files)
+        self.assertEqual(lines, [f"path {snap}/{f}" for f in onnx])
+
+    def test_a_small_file_missing_is_said_too(self):
+        lines, snap, _files = self.needs(but=("tokenizer.json",))
+        self.assertEqual(lines, [f"path {snap}/tokenizer.json"])
+
+    def test_every_file_there_needs_nothing(self):
+        lines, _snap, _files = self.needs()
+        self.assertEqual(lines, [])
+
+
 class TheProofTestsWhatThisRunInstalled(unittest.TestCase):
     """The proof at the end of a full run asks the engine that runs. A lane that ran before the run was left
     running as it was: a unit this run put in place (an image, a port, a flag moved) or a model file it fetched
