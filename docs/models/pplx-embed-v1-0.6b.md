@@ -15,16 +15,22 @@ Its licence is MIT.
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: the
 cockpit's Load pulls TEI's image (about 120 MB to download, compressed: its registry's manifest) and
-fetches the model (about 2.4 GB in float32), then enables the lane at boot and starts it, while the
+fetches the model (about 4.8 GB: its safetensors and its ONNX export, 2.4 GB each), then
+enables the lane at boot and starts it, while the
 27B keeps answering. `--no-embeddings` leaves it
 out of the run that passes it. A 64 GB DGX Spark refuses it, as every lane never run on one.
 
-## What the proof measured (2026-11-20)
+## What the box measured
 
-These figures are TEI's ORT backend on the model's ONNX export, which the proof's unit fetched from the Hub at
-each start; the lane now serves the pinned safetensors from the cache with TEI's candle backend, offline, and
-they are to be measured again on the box before the release ([the lane's page](../embed-lane.md) says why).
+TEI serves the model's ONNX export with its ORT backend, from the pinned snapshot, offline; its candle backend
+serves the safetensors should ORT not start. On the reference box (2026-11-24, the pinned image with the unit's
+engine flags, the cache holding the pinned files alone): ORT was ready 10 s after its start, ran 381 tokens/s
+over 16 inputs of 512 tokens (median of 3) and 380 to 382 with two requests of 8 x 512 at once, cut an input
+of 8,000 tokens to 2,048 in 7.8 s, and its container peaked at 2.87 GiB; candle, on the safetensors alone,
+ran 113 tokens/s with a peak of 3.2 GiB. Both returned ten texts as 1024-dimension vectors of norm 1, none
+null, cosine 1.0 with the ONNX reference ([the lane's page](../embed-lane.md) has the table).
 
+The lane's proof (2026-11-20) ran ORT too, its unit then fetching the export from the Hub at each start.
 Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosine 1.0 with the trial's
 ONNX reference; an input of 2107 tokens was truncated at the 2048 bound. The throughput measure (64
 chunks of 512 tokens, 4 concurrent requests) ran at 384 tokens/s, the A725 cores at 64 °C. The cgroup
@@ -37,7 +43,8 @@ held 5298 MiB at rest and peaked at 5304 MiB over the lane's whole life, its Loa
 
 Embeddings for an indexing service beside the lane that serves (discussion #69): one embedding at the
 start of a task, the queries of an agent beside it, on the CPU, contending with no generation. The model's
-own card documents the engine, and TEI's candle backend serves the pplx architecture natively.
+own card documents the engine: TEI serves its ONNX export with its ORT backend, 3.4 times as fast as its
+candle backend on the safetensors, which the lane keeps should ORT not start.
 
 The GPU path is not yet the lane: x42en asked for the lane in discussion #69, with this model, and serves it with llama.cpp on the GPU of his own GB10, from the F16 GGUF
 of bowang0911's conversion and with `--override-kv qwen3.attention.causal=bool:false`, his finding (cosine
@@ -51,4 +58,4 @@ says more).
 - [docs/embed-lane.md](../embed-lane.md), the lane's page: its port, its cgroup cap and its cpuset, its
   pins, and why no key is passed to its engine
 - [install-embeddings.sh](../../install-embeddings.sh), its pins (the image by digest, the model at its
-  revision), its port and the flags its unit passes TEI
+  revision, its safetensors and its ONNX export by their sha256), its port and the flags its unit passes TEI

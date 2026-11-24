@@ -23,10 +23,13 @@
 # for which the CPU's throughput is enough, and a GPU engine would contend with generation.
 #
 # WHY TEI. The model's own card documents it ("Text Embeddings Inference v1.9.2+ is required"),
-# and TEI's candle backend serves the pplx architecture natively (backends/candle/src/models/
-# pplx1.rs at v1.9.4): bidirectional attention read from the config, mean pooling imposed,
-# the embeddings returned normalized (floats of norm 1, measured on the box: the model's int8
-# is its ONNX export's own output, not what TEI serves). vLLM does not know the architecture,
+# and TEI serves the model two ways: its ORT backend on the ONNX export the repository holds
+# (onnx/, which TEI tries first and which this lane serves, 3.4 times as fast as candle on the
+# reference box), and its candle backend on the safetensors, which knows the pplx architecture
+# natively (backends/candle/src/models/pplx1.rs at v1.9.4) and serves should ORT not start:
+# bidirectional attention, mean pooling, the embeddings returned normalized (floats of norm 1 on
+# either backend, measured on the box: the int8 vector is the ONNX export's own pooled output,
+# not what TEI returns). vLLM does not know the architecture,
 # and llama.cpp's converter refuses it (issue llama.cpp 20055, closed as not planned): the
 # community GGUF conversions record the causal Qwen3 attention, which embeds wrong vectors
 # unless llama-server is told otherwise with --override-kv qwen3.attention.causal=bool:false
@@ -45,15 +48,18 @@
 #
 # The pins are the model's card and the registry's own manifest, read on 2026-11-19: the image
 # by its digest (cpu-arm64-1.9.4, the arm64 build: cpu-1.9.4 is amd64 only), the model at its
-# revision, each file by its sha256 (the safetensors) or its git oid (the small files), the way
-# the speech lane pins its GGUF. The values the measure set (~/qa-tools/lanes-novembre/
+# revision, each file by its sha256 (the safetensors and the ONNX export) or its git oid (the
+# small files), the way the speech lane pins its GGUF. The values the measure set (~/qa-tools/lanes-novembre/
 # essai-tei.sh, 2026-11-19) are EMBED_CPUS and EMBED_MAX_BATCH_TOKENS; EMBED_MEMORY is
 # the lane's proof's (2026-11-20): the cgroup's peak over the lane's whole life, Load
 # included, 5304 MiB, plus 2 GiB of margin, rounded up to the 512 MiB step (7352 MiB
 # becomes 7680 MiB). The trial and the proof both ran TEI's ORT backend on the ONNX export
 # (the trial's snapshot held it; the proof's TEI fetched it from the Hub at each start, the
-# unit naming the repository): the candle backend that serves the pinned safetensors since
-# the review of v1.60.0 is to be measured again, these three values with it.
+# unit naming the repository). Since 2026-11-24 the lane pins that export and serves it from
+# the pinned snapshot, offline: measured that day on the reference box, ORT served 381 tokens/s
+# over 16 inputs of 512 tokens with 2.87 GiB at the container's peak, under the cap, and the
+# candle backend, on the safetensors alone, 113 tokens/s with 3.2 GiB (essai-ort.log and
+# essai.log in ~/qa-tools/etudes/embeddings-tei/).
 set -euo pipefail
 # One spelling of the home, without a trailing slash, as install.sh says why: the cockpit's
 # exact-argv sudoers is rendered from it and has to match the cockpit's own calls (2026-10-22).
@@ -98,12 +104,20 @@ docker_session bash "$HERE/${BASH_SOURCE[0]##*/}" "$@"
 # The pins, at column 0 like install.sh's. check-pins.sh and the cockpit read them here.
 # Perplexity's pplx-embed-v1-0.6b (MIT), a bidirectional Qwen3 0.6B: 1024-dimension vectors,
 # mean pooling, no query or document prefix, 32K tokens at most. Each file by its sha256 (the
-# safetensors, LFS) or its git oid (the small files), read from the cache's own blobs on the
-# reference box (2026-11-19): gguf-fetch.py lays both out as huggingface_hub does.
+# safetensors and the ONNX export, LFS) or its git oid (the small files), read from the cache's
+# own blobs on the reference box (2026-11-19), the ONNX export's from the Hub's API at the pinned
+# revision (2026-11-24): gguf-fetch.py lays both out as huggingface_hub does. TEI's ORT backend
+# serves the ONNX export (EMBED_ONNX), and its candle backend the safetensors (EMBED_FILE) when
+# ORT does not start: the reference box measured 381 tokens/s on ORT against 113 on candle, 16
+# inputs of 512 tokens each time, and 2.87 GiB at the container's peak against 3.2 (2026-11-24,
+# ~/qa-tools/etudes/embeddings-tei/essai-ort.log and essai.log).
 EMBED_MODEL="perplexity-ai/pplx-embed-v1-0.6b"
 EMBED_REV="2c4d510dd4a732063c31a0f70193e35067b51fd8"
 EMBED_IMAGE="ghcr.io/huggingface/text-embeddings-inference@sha256:798cd7615e060a72ccbdf19aa0ada52289c6a0147490195bafaece6ce04d70f1"
 EMBED_FILE="model.safetensors=2c8d2f64f8268ccd5383b7f9bea8e660349aa6a151bd68a5a47f4c129f2a4974:2384233112"
+EMBED_ONNX="onnx/model.onnx=06449e3c1566f9bb2e84eef6c7b533d8ee69f5d87a303d7105ead5b343e0608e:520292"
+EMBED_ONNX="$EMBED_ONNX onnx/model.onnx_data=8311b0b59f197527388c376017d4c41f484487e0b25e6507aa6f1c84c7a0b2b7:2094723072"
+EMBED_ONNX="$EMBED_ONNX onnx/model.onnx_data_1=ca448326b2c590934e0735faef433092801d7d45904e0ce67920218683b20cf2:306225152"
 EMBED_SMALL="config.json=f42092ff36446bce1bb49317a48c8973246fbcfb:1782"
 EMBED_SMALL="$EMBED_SMALL tokenizer.json=c6fb5c5bbba5fa5f8332edfb6d8aa67bd7fb3d75365b1765f108201698eaebf5:11422837"
 EMBED_SMALL="$EMBED_SMALL tokenizer_config.json=bed2bdd109f48c735c73788f9883b3830d8f0bef:5638"
@@ -116,7 +130,9 @@ EMBED_SMALL="$EMBED_SMALL 1_Pooling/config.json=3f060ee536308b48017dad1a834f306f
 # EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the trial's result (399 tokens/s on the ten A725
 # cores, a death at 32768: never that), EMBED_MEMORY is the proof's: the cgroup's peak over the
 # lane's whole life (Load included) was 5304 MiB, and the cap is that peak plus 2 GiB of margin,
-# rounded up to the 512 MiB step (7352 MiB becomes 7680 MiB).
+# rounded up to the 512 MiB step (7352 MiB becomes 7680 MiB). The cap stays the proof's: the
+# engine that serves from the pinned snapshot peaked at 2.87 GiB on 2026-11-24, well under it, and
+# a cap is the container's ceiling, not memory taken from the lane that serves.
 # EMBED_MEMORY: the container's cgroup cap, --memory and --memory-swap equal, so the worst case
 #               (an attention of the order of n^2 on long inputs) kills this container alone.
 # EMBED_CPUS:   the A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), never the X925 the text engines' busy threads run on.
@@ -125,8 +141,9 @@ EMBED_SMALL="$EMBED_SMALL 1_Pooling/config.json=3f060ee536308b48017dad1a834f306f
 EMBED_MEMORY=7680m
 EMBED_CPUS=0-4,10-14
 EMBED_MAX_BATCH_TOKENS=2048
-# The model whole, 2.38 GB of weights and 17 MB of small files, rounded up: the room its fetch asks.
-EMBED_GB=3
+# The model whole, 2.38 GB of safetensors, 2.40 GB of ONNX export and 17 MB of small files, rounded up:
+# the room its fetch asks.
+EMBED_GB=5
 # Its image's pull at the peak, in GiB rounded up, as df -BG counts the free space: the manifest
 # of the pinned digest (cpu-arm64-1.9.4) holds 116,562,311 bytes of layers compressed (read from
 # ghcr.io's registry API, 2026-11-19, nothing pulled), a few hundred MB on disk once unpacked.
@@ -148,7 +165,7 @@ case "$PORT" in ''|*[!0-9]*) die "EMBED_PORT takes a number, got: $PORT" ;; esac
 TEXT_UNITS="${TEXT_UNITS:-$LANES_UNIT_DIR/qwen38-sglang.service $CONFIG_DIR/launch-flash.sh}"
 HF_CACHE="${HF_CACHE:-$(unit_hf_cache "$INSTALLED" $TEXT_UNITS 2>/dev/null || true)}"; HF_CACHE="${HF_CACHE:-$HOME/.cache/huggingface}"
 
-model_files(){ printf '%s\n' "$EMBED_FILE" $EMBED_SMALL; }
+model_files(){ printf '%s\n' "$EMBED_FILE" $EMBED_ONNX $EMBED_SMALL; }
 missing_gb(){
   # fsize and miss, never size or need: lanes.sh's own size-of and need are arrays there, and a
   # scalar of the same name in this file is SC2178's whole story (the review of 2026-11-19).

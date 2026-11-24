@@ -10,8 +10,9 @@ as every lane, decision 1564).
 
 - **The lane.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
   normalized floats in the OpenAI shape. Served by Hugging Face's text-embeddings-inference 1.9.4
-  (the arm64 CPU image, by its digest), whose candle backend serves the pplx architecture
-  natively, on the CPU: on 127.0.0.1:30028 alone, with no key passed to the engine (TEI writes its
+  (the arm64 CPU image, by its digest), whose ORT backend serves the model's ONNX export (its
+  candle backend, which knows the pplx architecture natively, serves the safetensors should ORT
+  not start), on the CPU: on 127.0.0.1:30028 alone, with no key passed to the engine (TEI writes its
   whole argument list to the journal, its `api_key` unredacted), so the only door to it from the
   network is the proxy. Its container is capped by its cgroup (`--memory` and `--memory-swap`
   equal, 7680m), so a runaway attention kills that container alone, never the box, and pinned to
@@ -19,7 +20,7 @@ as every lane, decision 1564).
   holds 2048 tokens at most (`--max-batch-tokens`), and a longer input is truncated to it (TEI's
   `--auto-truncate`), which an indexing chunk rarely is.
 - **Offline, from the pins.** The model is pinned at its revision, each file by its sha256 (the
-  safetensors) or its git oid (the small files, which `gguf-fetch.py` now checks by their content
+  safetensors and the three files of the ONNX export) or its git oid (the small files, which `gguf-fetch.py` now checks by their content
   too), and fetched into the Hugging Face cache by the lane's Load. TEI reads that snapshot by its
   path in the cache the unit mounts read-only, and asks the Hub nothing: given the repository's
   id instead, TEI fetches the model again at every start into its own container (its Rust client,
@@ -27,7 +28,8 @@ as every lane, decision 1564).
 - **Installed by default, weights at the first Load.** A plain `./install.sh` puts its unit in,
   on every box, and downloads nothing for it; its first Load from the cockpit pulls TEI's image
   (about 120 MB to download, compressed, from its registry's manifest) and fetches the model
-  (about 2.4 GB), then enables it at boot and starts it, with no sudo. It stops nothing and
+  (about 4.8 GB: the safetensors and the ONNX export, 2.4 GB each), then enables it at boot and
+  starts it, with no sudo. It stops nothing and
   nothing stops for it: no `Conflicts=`, like the speech lane, and it is never the box's boot
   lane, beside whichever lane boots. `--with-embeddings` installs it whole and proves it embeds;
   `--no-embeddings` leaves it out of the run that passes it; without a cockpit the summary gives
@@ -65,10 +67,13 @@ boot lane; `check-pins.sh` asks for the lane's pins every day. On the reference 
 proof of 2026-11-20, before the review that moved TEI to the snapshot's path): the update left
 the 27B's unit untouched and serving, the Load ran while the 27B kept answering, ten texts came
 back through the proxy as 1024-dimension vectors of norm 1, and the lane stopped left the proxy
-answering as before it. That proof's TEI fetched the model's ONNX export at each start and served
-it with its ORT backend, so its throughput (384 tokens/s over 64 chunks of 512 tokens) and memory
-(a peak of 5304 MiB, from which `EMBED_MEMORY` is 7680m) are not this engine's, and are measured
-again before the release.
+answering as before it. That proof's TEI fetched the model's ONNX export from the Hub at each
+start and served it with its ORT backend (384 tokens/s over 64 chunks of 512 tokens, a peak of
+5304 MiB, from which `EMBED_MEMORY` is 7680m). The engine as the lane runs it, from the pinned
+snapshot and offline, was measured on 2026-11-24: ORT on the ONNX export, ready in 10 s, ran 381
+tokens/s over 16 inputs of 512 tokens with 2.87 GiB at the container's peak, cosine 1.0 with the
+ONNX reference on ten texts, none null; candle on the safetensors alone ran 113 tokens/s with
+3.2 GiB. So the lane fetches the export too, and the cap stays the proof's, well above either peak.
 
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window
 

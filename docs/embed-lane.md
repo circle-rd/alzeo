@@ -10,11 +10,14 @@ enough, and a GPU engine would contend with generation.
 
 ## Why this model, and why TEI
 
-The model's own card documents the engine ("Text Embeddings Inference v1.9.2+ is required"), and TEI's
-candle backend serves the pplx architecture natively (`backends/candle/src/models/pplx1.rs` at v1.9.4):
-bidirectional attention read from the config, mean pooling imposed, the embeddings returned
-normalized (floats of norm 1, measured on the box: the model's int8 is its ONNX export's own output,
-not what TEI serves). vLLM does not know the architecture, and llama.cpp's converter refuses it (issue
+The model's own card documents the engine ("Text Embeddings Inference v1.9.2+ is required"), and TEI
+serves the model two ways. Its ORT backend serves the ONNX export the repository holds (`onnx/`), which
+TEI tries first: that is what this lane serves, 3.4 times as fast as the other way on the reference box
+(below). Its candle backend serves the safetensors, and knows the pplx architecture natively
+(`backends/candle/src/models/pplx1.rs` at v1.9.4): the lane keeps them beside the export, so candle
+serves should ORT not start. Either way the attention is bidirectional, the pooling mean, and the
+embeddings come back normalized (floats of norm 1, measured on the box: the int8 vector is the ONNX
+export's own pooled output, not what TEI returns). vLLM does not know the architecture, and llama.cpp's converter refuses it (issue
 llama.cpp 20055, closed as not planned): the community GGUF conversions record the causal Qwen3
 attention, which embeds wrong vectors unless llama-server is told otherwise with
 `--override-kv qwen3.attention.causal=bool:false`.
@@ -60,7 +63,8 @@ box reach the engine directly on its port, with no key, as they do the speech la
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: a
 plain `./install.sh` puts its unit in (the lane's proof received 11 MB and added nothing to the
 Hugging Face cache, the 27B's unit untouched), and its first Load pulls TEI's image (about 120 MB to
-download, compressed: its registry's manifest) and fetches the model (about 2.4 GB in float32), then
+download, compressed: its registry's manifest) and fetches the model (about 4.8 GB: its
+safetensors, 2.4 GB, and its ONNX export, 2.4 GB), then
 enables it at boot and starts it, with no sudo and nothing stopped: the 27B answered all through that
 Load in the proof (whose box already held the image and the model, from the trial of 2026-11-19: the
 download itself has not been measured on the box yet). `./install.sh
@@ -84,17 +88,34 @@ a death at 32768) bounds one batch's tokens: an input longer than it is truncate
 `--auto-truncate`), which an indexing chunk rarely is. `EMBED_MEMORY`, `EMBED_CPUS` and
 `EMBED_MAX_BATCH_TOKENS` are the pins of `install-embeddings.sh`.
 
-## Measured on the box (the lane's proof, 2026-11-20)
+## Measured on the box: the engine that serves (2026-11-24)
+
+The pinned image, with the unit's engine flags (its port aside), the A725 cores, the 7680m cap and the
+cache mounted read-only and offline, on a cache that held the pinned files alone, once with the safetensors
+and the small files (nine files: candle serves) and once with the ONNX export beside them (twelve: ORT
+serves), on the reference box (`~/qa-tools/etudes/embeddings-tei/essai.log` and `essai-ort.log`):
+
+| | ORT, the ONNX export (what the lane serves) | candle, the safetensors |
+|---|---|---|
+| ready after its start | 10 s, 3.16 kB received by the container (nothing fetched) | 30 s |
+| 16 inputs of 512 tokens in one request | 381 tokens/s (21.5 s, median of 3) | 113 tokens/s |
+| two requests of 8 x 512 tokens at once | 380 to 382 tokens/s | 113 to 115 tokens/s |
+| one input of 8,000 tokens | truncated to 2,048 (`prompt_tokens` 2048), 7.8 s | truncated to 2,048, 29.7 s |
+| the container's memory at its peak (docker stats, every second) | 2.87 GiB | 3.2 GiB |
+
+On both, ten texts came back as 1024-dimension vectors of norm 1, none null, sent one by one and sent
+together, cosine 1.0 (min and median) with the ONNX reference. ORT batches 8 requests at most: its
+journal says "Backend does not support a batch size > 8" at start and forces `max_batch_requests` to 8.
+
+## Measured on the box: the lane's proof (2026-11-20)
 
 Every figure below is the proof's own (`~/qa-tools/preuves/v1560/preuve.log`), the trial of
-2026-11-19 beside it where said. Both ran TEI's ORT backend on the model's ONNX export, not the
-engine this lane runs now: the trial served a snapshot that held the ONNX files, and the proof's
-unit named the repository, which TEI fetched from the Hub at each start (its journal: the three
-ONNX files, then "batch size > 8", the ORT backend's bound), the mounted cache unread. Since the
-review of v1.60.0 the unit names the pinned snapshot by its path and TEI's candle backend serves
-the safetensors the Load fetched, offline: its throughput, its memory and its vectors against the
-ONNX reference are to be measured again on the box before this version is released, and
-`EMBED_MEMORY` with them.
+2026-11-19 beside it where said. Both ran TEI's ORT backend on the model's ONNX export, as the lane
+does since 2026-11-24, but not from the pinned snapshot: the trial served a snapshot that held the
+ONNX files, and the proof's unit named the repository, which TEI fetched from the Hub at each start
+(its journal: the three ONNX files, then "batch size > 8"), the mounted cache unread. The unit names
+the pinned snapshot by its path since the review of v1.60.0, and the lane fetches the export with
+the rest since 2026-11-24.
 
 - **Vectors.** Ten texts through the proxy came back as 1024-dimension vectors of norm 1, cosine
   1.0 with the trial's ONNX reference (min and median both 1.0). An input of 2107 tokens was
@@ -114,13 +135,14 @@ ONNX reference are to be measured again on the box before this version is releas
 ## The pins
 
 The image is pinned by its digest (the arm64 build: `cpu-1.9.4` is amd64 only), the model at its revision,
-each file by its sha256 (the safetensors) or its git oid (the small files), the way the speech lane pins
-its GGUF. `check-pins.sh` asks the Hub's LFS pointers every day.
+each file by its sha256 (the safetensors and the three files of the ONNX export) or its git oid (the small
+files), the way the speech lane pins its GGUF. `check-pins.sh` asks the Hub's LFS pointers every day.
 
 | what | pinned |
 |---|---|
 | the image | `ghcr.io/huggingface/text-embeddings-inference@sha256:798cd761...` (cpu-arm64-1.9.4) |
 | the model | `perplexity-ai/pplx-embed-v1-0.6b` at `2c4d510dd4a732063c31a0f70193e35067b51fd8`, float32, 1024 dimensions |
+| its ONNX export | `onnx/model.onnx` (520,292 bytes), `onnx/model.onnx_data` (2,094,723,072) and `onnx/model.onnx_data_1` (306,225,152), each by its sha256 |
 
 ## What the cockpit shows
 

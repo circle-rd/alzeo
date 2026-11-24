@@ -330,6 +330,66 @@ class ThePreparePosesTheModelToo(unittest.TestCase):
         self.assertFalse(fetch_log.exists(), "gguf-fetch.py ran although the disk was refused")
 
 
+class TheOnnxExportIsServed(unittest.TestCase):
+    """TEI tries its ORT backend first and serves the model's ONNX export when the snapshot holds it,
+    its candle backend on the safetensors otherwise. Measured on the reference box on 2026-11-24 with
+    the pinned image and a cache that held the pinned files alone: on candle (the nine files), 113
+    tokens/s over 16 inputs of 512 tokens and 3.2 GiB at the container's peak; with the ONNX export
+    beside them (twelve files), ORT served, 381 tokens/s on the same inputs and 2.87 GiB at the peak
+    (~/qa-tools/etudes/embeddings-tei/essai.log and essai-ort.log). The lane pins and fetches the
+    export's three files too (Hasan's decision of 2026-11-24), the safetensors kept for candle should
+    ORT not start; each pin read again from the Hub's API at the pinned revision."""
+
+    ONNX = {"onnx/model.onnx": ("06449e3c1566f9bb2e84eef6c7b533d8ee69f5d87a303d7105ead5b343e0608e", 520292),
+            "onnx/model.onnx_data": ("8311b0b59f197527388c376017d4c41f484487e0b25e6507aa6f1c84c7a0b2b7", 2094723072),
+            "onnx/model.onnx_data_1": ("ca448326b2c590934e0735faef433092801d7d45904e0ce67920218683b20cf2", 306225152)}
+
+    def pinned(self):
+        return {path: (sha, int(size)) for path, sha, size in re.findall(r"([\w./]+)=([0-9a-f]{40,64}):(\d+)", TEXT)}
+
+    def test_its_three_files_are_pinned_by_their_sha256_and_their_size(self):
+        pins = self.pinned()
+        for path, pin in self.ONNX.items():
+            self.assertEqual(pins.get(path), pin, path)
+
+    def test_the_room_its_fetch_asks_counts_every_pinned_file(self):
+        total = sum(size for _, size in self.pinned().values())
+        self.assertEqual(int(PINS["EMBED_GB"]), (total + 999_999_999) // 1_000_000_000)
+
+    def test_the_unit_names_ort_as_the_backend_that_serves(self):
+        flat = " ".join(TEMPLATE.split())
+        self.assertNotIn("no ONNX", flat)
+        self.assertIn("its ORT backend serves", flat)
+
+
+class TheFetchTakesTheOnnxExport(ThePreparePosesTheModelToo):
+    def test_prepare_fetches_the_export_beside_the_safetensors(self):
+        rc, out, _pull_log, fetch_log = self.prepare(free_gib=8)
+        self.assertEqual(rc, 0, out)
+        asked = fetch_log.read_text()
+        self.assertIn("model.safetensors=", asked)
+        for path, (sha, size) in TheOnnxExportIsServed.ONNX.items():
+            self.assertIn(f"{path}={sha}:{size}", asked)
+
+
+class TheMeasuresOfTheEngineThatServes(unittest.TestCase):
+    """The pages said the engine that serves was to be measured again: it was, on 2026-11-24."""
+
+    PAGES = {"docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
+             "docs/models/pplx-embed-v1-0.6b.md": (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text(),
+             "CHANGELOG.md": (REPO / "CHANGELOG.md").read_text().split("\n## v1.59.0", 1)[0]}
+
+    def test_each_page_says_the_two_backends_measured(self):
+        for name, text in self.PAGES.items():
+            flat = " ".join(text.split())
+            with self.subTest(name):
+                self.assertIn("381 tokens/s", flat)
+                self.assertIn("113 tokens/s", flat)
+                self.assertIn("2.87 GiB", flat)
+                self.assertNotIn("to be measured again", flat)
+                self.assertNotIn("are measured again", flat)
+
+
 class TheImageSize(unittest.TestCase):
     """Three spellings of the image's size lived on the branch (about 300 MB in the installer,
     about 1 GB in the docs and the cockpit), none measured; then a fourth, "4943 MB received" at

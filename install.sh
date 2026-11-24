@@ -710,7 +710,7 @@ experts and its draft, on SGLang, in the 27B lane's image: 26 beside it,
 else 74), the Liquid AI LFM3 lane (Liquid AI's LFM3 1.7B, on vLLM's
 own nightly image: 41) and the Inkling 2 Mini lane (Thinking Machines' looped
 mixture of experts, on SGLang's own image for it: 75) and the pplx-embed v1 0.6B lane (Perplexity's
-embeddings model, on TEI, on the CPU beside every lane: 3). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
+embeddings model, on TEI, on the CPU beside every lane: 5). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
 of disk, about 39 GB of
 downloads (about 6 to 7 minutes at 100 MB/s). A lane installed whole (--all-weights, --with-<lane>)
 that does not fit on the disk is left out and named at the end, with the
@@ -789,7 +789,7 @@ without a terminal.
   --no-inkling          leave the Inkling 2 Mini lane (SGLang, 75 GB) out of this run,
                         the same way (./install-inkling.sh --uninstall)
   --with-inkling        install it whole now and prove it
-  --no-embeddings       leave the pplx-embed v1 0.6B lane (TEI, 3 GB) out of
+  --no-embeddings       leave the pplx-embed v1 0.6B lane (TEI, 5 GB) out of
                         this run, the same way (./install-embeddings.sh --uninstall)
   --with-embeddings     install it whole now and prove it
   --no-speech           leave the speech lane out of this run (speech recognition
@@ -802,7 +802,7 @@ without a terminal.
                         MiniMax-H3-Image, the NVIDIA Nemotron Transcribe, the
                         Liquid AI LFM2.5 24B-A2B, the Liquid AI LFM3, the
                         Inkling 2 Mini and the pplx-embed v1 0.6B lanes),
-                        runtime and weights, about 1313 GB of disk (1346 with
+                        runtime and weights, about 1315 GB of disk (1348 with
                         the cache on another disk), and prove each new one
                         (without it, each is prepared at its first Load from
                         the cockpit; --with-<lane> does the same for that one
@@ -5166,7 +5166,7 @@ except Exception as e:
     lane_line "LFM2.5     " "$LFM25_STATE" lfm25 lfm25 "74 GB" "$LFM25_UNIT_PATH"
     lane_line "LFM3       " "$LFM3_STATE" lfm3 lfm3 "41 GB" "$LFM3_UNIT_PATH"
     lane_line "Inkling    " "$INKLING_STATE" inkling inkling "75 GB" "$INKLING_UNIT_PATH"
-    lane_line "Embeddings " "$EMBEDDINGS_STATE" embeddings - "3 GB" "$EMBEDDINGS_UNIT_PATH"
+    lane_line "Embeddings " "$EMBEDDINGS_STATE" embeddings - "5 GB" "$EMBEDDINGS_UNIT_PATH"
     speech_line
     [ "$LANE" = "27b" ] && echo "  Benchmark  : ./bench.sh"
     # A 64 GB DGX Spark serves Nemotron 3.5 Bolt (Hasan, 2026-10-24): there the 27B gets two requests

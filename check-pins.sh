@@ -94,10 +94,11 @@ eval "$l3line"
 # The Inkling 2 Mini lane's: Thinking Machines' checkpoint and SGLang's inkling-2-mini image, pulled as published.
 iline="$(grep -E '^INKLING_(REPO|REV|IMAGE)=' "$REPO_DIR/install-inkling.sh")"
 eval "$iline"
-# The embeddings lane's: Perplexity's model at its revision (its safetensors by the LFS pointer's
-# sha256, the way the Unsloth GGUF lane's parts are checked) and Hugging Face's TEI image on
-# ghcr.io, which nothing checked either (found in review, 2026-11-19).
-eline="$(grep -E '^EMBED_(MODEL|REV|IMAGE|FILE)=' "$REPO_DIR/install-embeddings.sh")"
+# The embeddings lane's: Perplexity's model at its revision (its safetensors and the three files
+# of its ONNX export by the LFS pointer's sha256, the way the Unsloth GGUF lane's parts are
+# checked) and Hugging Face's TEI image on ghcr.io, which nothing checked either (found in
+# review, 2026-11-19).
+eline="$(grep -E '^EMBED_(MODEL|REV|IMAGE|FILE|ONNX)=' "$REPO_DIR/install-embeddings.sh")"
 eval "$eline"
 # The speech lane's: llama.cpp's commit, each recognizer's two GGUF at its revision with the
 # sha256 the install checks, and Kokoro's two files, which nothing checked either (found in the
@@ -505,6 +506,10 @@ check_model  inkling        "$INKLING_REPO" "$INKLING_REV"
 echo "Embeddings lane"
 esha="${EMBED_FILE##*=}"; esha="${esha%%:*}"
 check_model  embed          "$EMBED_MODEL" "$EMBED_REV" "model.safetensors" "$esha"
+for epin in $EMBED_ONNX; do  # onnx/model.onnx -> embed-onnx, onnx/model.onnx_data_1 -> embed-onnx-data-1
+  epath="${epin%%=*}"; esha="${epin##*=}"; esha="${esha%%:*}"; elabel="${epath##*/model.}"
+  check_model "embed-${elabel//_/-}" "$EMBED_MODEL" "$EMBED_REV" "$epath" "$esha"
+done
 check_image  embed-tei      "$EMBED_IMAGE"
 echo "Speech lane"
 check_commit speech-llama-cpp ggml-org/llama.cpp "$LLAMA_CPP_PIN"

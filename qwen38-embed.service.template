@@ -18,28 +18,32 @@ ExecStartPre=-/usr/bin/docker rm -f qwen38-embed
 # for TEI as much: a snapshot whole to lanes.sh's ckpt_cached but short of them would die in a
 # restart loop, where 78 leaves the unit failed with this line in its journal, no loop, and the
 # lane's card says what to do: its Load fetches the model).
-ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__"; for f in model.safetensors config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.json merges.txt added_tokens.json 1_Pooling/config.json; do [ -f "$snap/$f" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap/$f (Load the lane from the cockpit, or ./install-embeddings.sh --fetch)" >&2; exit 78; }; done'
+ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__"; for f in model.safetensors onnx/model.onnx onnx/model.onnx_data onnx/model.onnx_data_1 config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.json merges.txt added_tokens.json 1_Pooling/config.json; do [ -f "$snap/$f" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap/$f (Load the lane from the cockpit, or ./install-embeddings.sh --fetch)" >&2; exit 78; }; done'
 # Hugging Face's text-embeddings-inference (TEI), the engine the model's own card documents, pinned
-# by its digest (cpu-arm64-1.9.4, the arm64 build: its candle backend serves the pplx architecture
-# natively, backends/candle/src/models/pplx1.rs at v1.9.4). On the CPU, like the speech lane: the
-# need is an indexing service beside the text lane (discussion #69), not a second GPU engine.
+# by its digest (cpu-arm64-1.9.4, the arm64 build: its ORT backend serves the model's ONNX export,
+# and its candle backend knows the pplx architecture natively, backends/candle/src/models/pplx1.rs
+# at v1.9.4). On the CPU, like the speech lane: the need is an indexing service beside the text
+# lane (discussion #69), not a second GPU engine.
 #   --model-id: the folder of Perplexity's pplx-embed-v1-0.6b at its pinned revision in the Hugging
 #     Face cache mounted read-only, by its path, which TEI reads as a local model: given the
 #     repository's id instead, TEI fetched the model from the Hub at every start, into its image's
 #     own HUGGINGFACE_HUB_CACHE (/data, gone with the container), and never read the mounted cache
 #     (its Rust client, hf-hub 0.4.3, has no offline mode: HF_HUB_OFFLINE, kept for a later client
 #     that reads it, changed nothing; the box's journal of 2026-11-20 shows the download at each
-#     start). The folder holds what the lane pins and fetches, the safetensors and the small
-#     files, no ONNX: TEI's ORT backend finds no model.onnx there (it says so in the journal) and
-#     its candle backend serves, in float32 (the card's requirement). The revision flag beside it
-#     repeats the pin for the readers of this unit (TEI ignores it for a local model).
+#     start). The folder holds what the lane pins and fetches, the safetensors, the ONNX export
+#     (onnx/) and the small files: TEI tries the export first, and its ORT backend serves (381
+#     tokens/s over 16 inputs of 512 tokens on the reference box, 2026-11-24, against 113 on
+#     candle); its candle backend serves the safetensors, in float32 (the card's requirement),
+#     should ORT not start. The revision flag beside it repeats the pin for the readers of this
+#     unit (TEI ignores it for a local model).
 #   --pooling mean: what TEI itself deduces for this model, written to prove it (the card's
 #     Pooling: Mean; TEI refuses any other for pplx1).
 #   --served-model-name: the name clients ask for, pplx-embed-v1-0.6b.
-#   --max-batch-tokens: the bound on one batch's tokens, from the measure (the attention of candle
-#     on CPU costs of the order of n^2: the cgroup cap below turns the worst case into the death
+#   --max-batch-tokens: the bound on one batch's tokens, from the measure (the attention on the
+#     CPU costs of the order of n^2: the cgroup cap below turns the worst case into the death
 #     of this container alone, never a box-wide livelock). An input longer than it is truncated
-#     (--auto-truncate), which an indexing chunk rarely is.
+#     (--auto-truncate), which an indexing chunk rarely is. ORT batches 8 requests at most (its
+#     journal at start: "Backend does not support a batch size > 8", max_batch_requests forced).
 #   --hostname 127.0.0.1: TEI has no authentication of its own, and no key is passed to it (TEI
 #     1.9.4 writes its whole argument list to the journal at start, api_key unredacted), so it
 #     never listens beyond this box: the only door to it is the proxy, with the box's key.
