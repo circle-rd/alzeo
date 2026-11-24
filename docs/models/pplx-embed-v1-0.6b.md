@@ -33,8 +33,12 @@ held 5298 Mio at rest and peaked at 5304 Mio over the lane's whole life, its Loa
 
 Embeddings for an indexing service beside the lane that serves (discussion #69): one embedding at the
 start of a task, the queries of an agent beside it, on the CPU, contending with no generation. The model's
-own card documents the engine, and TEI's candle backend serves the pplx architecture natively; the
-conversions that exist for other engines force the causal Qwen3 attention, which embeds wrong vectors.
+own card documents the engine, and TEI's candle backend serves the pplx architecture natively. Its
+community GGUF conversions record the causal Qwen3 attention, which embeds wrong vectors unless
+llama.cpp's server is told otherwise with `--override-kv qwen3.attention.causal=bool:false`: x42en's
+finding in discussion #69, measured on the GPU of his own GB10 (cosine 0.9994 against TEI with it,
+0.58 without) and not reproduced on the reference box yet ([the lane's page](../embed-lane.md) says
+what that path would change).
 
 ## In the repo
 

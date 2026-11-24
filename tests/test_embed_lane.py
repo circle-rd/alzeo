@@ -340,6 +340,31 @@ class TheImageSize(unittest.TestCase):
                 self.assertNotIn("about 300 MB", flat)
 
 
+class TheLlamaCppPathIsSaidWhole(unittest.TestCase):
+    """The lane's pages said the GGUF conversions of the model "force the causal Qwen3 attention,
+    which embeds wrong vectors", and stopped there. x42en showed in discussion #69 (2026-11-19)
+    that llama-server serves them right with --override-kv qwen3.attention.causal=bool:false
+    (cosine 0.58 against TEI without it, 0.9994 with it, on the GPU of his own GB10), and the
+    project's answer of 2026-11-23 there takes that path as the lane's once reproduced on the
+    reference box. Each page that explains the choice of TEI names the override, who found it,
+    and that it is not measured here yet (the review of v1.60.0)."""
+
+    PLACES = {
+        "install-embeddings.sh": TEXT,
+        "docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
+        "docs/models/pplx-embed-v1-0.6b.md": (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text(),
+    }
+
+    def test_each_page_names_the_override_and_its_finder(self):
+        for name, text in self.PLACES.items():
+            flat = " ".join(text.replace("#", " ").split())
+            with self.subTest(name):
+                self.assertIn("qwen3.attention.causal=bool:false", flat)
+                self.assertIn("x42en", flat)
+                self.assertIn("discussion 69", flat)
+                self.assertIn("not reproduced on the reference box yet", flat)
+
+
 class TheStoppedLaneOneStatus(unittest.TestCase):
     """What the proxy answers on /v1/embeddings with the lane stopped is the text engine's own
     400, measured in the lane's proof (preuve.log, 09:15:51 before the lane and 09:20:29 after

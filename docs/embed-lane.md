@@ -14,9 +14,16 @@ The model's own card documents the engine ("Text Embeddings Inference v1.9.2+ is
 candle backend serves the pplx architecture natively (`backends/candle/src/models/pplx1.rs` at v1.9.4):
 bidirectional attention read from the config, mean pooling imposed, the embeddings returned
 normalized (floats of norm 1, measured on the box: the model's int8 is its ONNX export's own output,
-not what TEI serves). vLLM does not know the architecture and llama.cpp has no supported GGUF
-conversion of it (issue
-llama.cpp 20055); the conversions that exist force the causal Qwen3 attention, which embeds wrong vectors.
+not what TEI serves). vLLM does not know the architecture, and llama.cpp's converter refuses it (issue
+llama.cpp 20055, closed as not planned): the community GGUF conversions record the causal Qwen3
+attention, which embeds wrong vectors unless llama-server is told otherwise with
+`--override-kv qwen3.attention.causal=bool:false`. That override is x42en's finding, in
+[discussion #69](https://github.com/hasso5703/alzeo/discussions/69) (2026-11-19), measured on the GPU
+of his own GB10: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000 tokens/s in 2.6 GB
+at an 8K context, and a chat decode slowed by 19 % beside one batch of embeddings (39 % beside four).
+It is not reproduced on the reference box yet. Once it is (its memory beside the 27B and Flash-Next,
+its vectors checked against TEI), it is the candidate to serve this lane on the GPU, TEI on the CPU
+staying for a box with no room, as the project answered there on 2026-11-23.
 
 ## Why no key, and why through the proxy
 

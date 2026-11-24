@@ -26,10 +26,15 @@
 # and TEI's candle backend serves the pplx architecture natively (backends/candle/src/models/
 # pplx1.rs at v1.9.4): bidirectional attention read from the config, mean pooling imposed,
 # the embeddings returned normalized (floats of norm 1, measured on the box: the model's int8
-# is its ONNX export's own output, not what TEI serves). vLLM does not know the architecture
-# and llama.cpp has
-# no supported GGUF conversion of it (issue llama.cpp 20055); the conversions that exist force
-# the causal Qwen3 attention, which embeds wrong vectors.
+# is its ONNX export's own output, not what TEI serves). vLLM does not know the architecture,
+# and llama.cpp's converter refuses it (issue llama.cpp 20055, closed as not planned): the
+# community GGUF conversions record the causal Qwen3 attention, which embeds wrong vectors
+# unless llama-server is told otherwise with --override-kv qwen3.attention.causal=bool:false
+# (x42en's finding in discussion #69, 2026-11-19, on the GPU of his own GB10: cosine 0.58
+# against TEI without it, 0.9994 with it, about 20,000 tokens/s in 2.6 GB at an 8K context).
+# That path is not reproduced on the reference box yet; once it is (memory beside the 27B and
+# Flash-Next, the vectors checked against TEI), it is the candidate to serve this lane on the
+# GPU, TEI on the CPU staying for a box with no room (the project's answer there, 2026-11-23).
 #
 # WHY NO KEY AND LOOPBACK ONLY. TEI 1.9.4 writes its whole argument list to the journal at
 # start (router/src/main.rs, api_key unredacted), so no key is passed to it; it listens on
