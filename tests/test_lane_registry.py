@@ -89,6 +89,10 @@ SWITCHED = [x for x in SIDE if LANES[x]["targets"]]
 # the lanes that run beside every lane, on the CPU: the cockpit follows and drives them, but they
 # take no GPU turn, no switch drives them and no belt feeds on them
 BESIDE = [x for x in LANES if LANES[x]["kind"] == "embed"]
+# the side lanes that can be the box's boot lane, in place of the text lane: those that take the GPU in turn. The
+# embed lane, enabled at boot by its Load beside whichever lane boots, is never one (install.sh has no
+# EMBEDDINGS_BOOT: counted as one, it named itself the serving lane beside the Kolibri lane, the review of v1.60.0)
+BOOT_SIDE = [x for x in SIDE if x in TURNS]
 INSTALL_SH = family(installer="install.sh")
 TEXT = family(kind="text")
 VLLM = family(engine="vllm")
@@ -1045,14 +1049,14 @@ class InstallShSaysTheSame(unittest.TestCase):
         for lanes in copies.values():
             p.same(f"{rel}:{lanes[0][1]}-{lanes[-1][1]} the side lanes' installs", [x for x, _ in lanes], SIDE)
         got, where = finds(rel, sh, r"^([A-Z0-9_]+)_BOOT=0$")
-        p.same(f"{where} its <LANE>_BOOT=0", [LANE_OF_VAR.get(v, v) for v in got], SIDE)
+        p.same(f"{where} its <LANE>_BOOT=0", [LANE_OF_VAR.get(v, v) for v in got], BOOT_SIDE)
         m, where = one(rel, sh, r"^SIDE_BOOT=\$\(\((.*)\)\)$")
-        p.same(f"{where} SIDE_BOOT", [LANE_OF_VAR.get(v, v) for v in re.findall(r"([A-Z0-9_]+)_BOOT", m.group(1))], SIDE)
+        p.same(f"{where} SIDE_BOOT", [LANE_OF_VAR.get(v, v) for v in re.findall(r"([A-Z0-9_]+)_BOOT", m.group(1))], BOOT_SIDE)
         m, where = one(rel, sh, r'^if \[ -z "\$ATS_CANNOT" \] (?:&& \[ "\$[A-Z0-9_]+_BOOT" -eq 0 \] ?)+; then$')
         p.same(f"{where} the text path's [ \"$<LANE>_BOOT\" -eq 0 ]",
-               [LANE_OF_VAR.get(v, v) for v in re.findall(r'"\$([A-Z0-9_]+)_BOOT"', m.group(0))], SIDE)
+               [LANE_OF_VAR.get(v, v) for v in re.findall(r'"\$([A-Z0-9_]+)_BOOT"', m.group(0))], BOOT_SIDE)
         got, where = finds(rel, sh, r'^\s*\[ "\$([A-Z0-9_]+)_BOOT" -eq 1 \] && SERVING_LANE="[^"]*"$')
-        p.same(f"{where} its SERVING_LANE of each side lane", [LANE_OF_VAR.get(v, v) for v in got], SIDE)
+        p.same(f"{where} its SERVING_LANE of each side lane", [LANE_OF_VAR.get(v, v) for v in got], BOOT_SIDE)
         # the text path's lines of the side lanes, one variable each: new, what its install did, to prove
         for name, pattern in (("<LANE>_FRESH=0", r"([A-Z0-9_]+)_FRESH=0"), ("<LANE>_STATE=off", r"([A-Z0-9_]+)_STATE=off"),
                               ("PROVE_<LANE>=0", r"PROVE_([A-Z0-9_]+)=0")):
@@ -1659,7 +1663,7 @@ class TheNamesAreTheOfficialOnes(unittest.TestCase):
                 if lane in LANES and not (m and self.said(lane, m.group(1))):
                     p.append(f"{rel}:{line + n - 1} lane_title {lane}: {m.group(1) if m else None!r}, the registry says {LANES[lane]['title']!r}")
         for m in floor(list(re.finditer(r'^\s*\[ "\$([A-Z0-9_]+)_BOOT" -eq 1 \] && SERVING_LANE="([^"]*)"$', sh, re.M)),
-                       f"{rel} SERVING_LANE", len(SIDE)):
+                       f"{rel} SERVING_LANE", len(BOOT_SIDE)):
             lane = LANE_OF_VAR.get(m.group(1))
             if lane and not self.said(lane, m.group(2)):
                 p.append(f"{rel}:{line_at(sh, m.start())} SERVING_LANE of {lane}: {m.group(2)!r}, the registry says {LANES[lane]['title']!r}")

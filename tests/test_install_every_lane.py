@@ -333,6 +333,46 @@ def vllm_lane_disabled(case, lane, secondary, lane_boot):
     return log.read_text().splitlines() if log.exists() else []
 
 
+class TheEmbeddingsLaneIsNoBootLane(unittest.TestCase):
+    """The embeddings lane runs on the CPU beside whichever lane serves, and its Load enables it at
+    boot beside that lane: it is never the box's boot lane, as the speech lane is not. It was
+    counted as one (EMBEDDINGS_BOOT, among the side lanes' *_BOOT): on a box booting the Kolibri
+    lane with the embeddings lane loaded, the run said the embeddings lane was the boot lane and
+    its summary named it the serving lane; on a box whose text lane was off at boot, the run kept
+    the text lane off, as for a GPU lane that had taken the boot (the review of v1.60.0)."""
+
+    def resolve(self, enabled):
+        units = {"qwen38-sglang.service": SGL_UNIT, "qwen38-kolibri.service": "[Service]\n",
+                 "qwen38-embed.service": "[Service]\n"}
+        unit_dir = tmp("lane-units-")
+        for name, text in units.items():
+            (unit_dir / name).write_text(text)
+        # converge's probe, with the count of the lanes that took the boot from the text lane
+        probe = 'echo "RESOLVED INSTALLED=$INSTALLED_CHOICE SIDE_BOOT=$SIDE_BOOT"; exit 97\n'
+        at = 'step "1/10 Preflight checks"\n'
+        copy = tmp("lane-walled-") / "install.sh"
+        copy.write_text(TEXT.replace(at, probe + at, 1).replace(wall.UNITS, f"{unit_dir}/"))
+        copy.chmod(0o755)
+        (copy.parent / "lanes.sh").write_text((REPO / "lanes.sh").read_text().replace("/etc/systemd/system", str(unit_dir)))
+        fenv, _record = wall.fenced_env(home=tmp("lane-home-"), enabled=enabled, **SHARED)
+        r = subprocess.run([str(copy)], capture_output=True, text=True, env=fenv, cwd=wall.cwd(), timeout=60)
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 97, out)
+        return out
+
+    def test_beside_a_lane_that_took_the_boot_that_lane_stays_the_boot_lane(self):
+        out = self.resolve(("qwen38-kolibri.service", "qwen38-embed.service"))
+        self.assertIn("The Kolibri-1 lane is this box's boot lane", out)
+        self.assertNotIn("pplx-embed v1 0.6B lane is this box's boot lane", out)
+        self.assertIn("SIDE_BOOT=1", out)
+
+    def test_alone_at_boot_it_takes_the_boot_from_no_text_lane(self):
+        out = self.resolve(("qwen38-embed.service",))
+        self.assertNotIn("pplx-embed v1 0.6B lane is this box's boot lane", out)
+        self.assertIn("SIDE_BOOT=0", out)
+        self.assertIn("INSTALLED=27b", out)
+
+
 class ABoxBootingNemotron(unittest.TestCase):
     """The Nemotron lane (vLLM, its own unit and installer) keeps the Kolibri lane's promise: when
     it is the one enabled at boot, a plain re-run brings the text lane it replaced up to date
