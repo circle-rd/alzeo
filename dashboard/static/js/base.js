@@ -1126,7 +1126,9 @@ function askJourney(target, opts = {}){
   setText('sh-title', `Load ${TARGET_NAME[target]}`);
   setText('sh-lede', (TARGET_NOTE[target] || '') + `\n\nThe page runs these steps one after the other, each as its own job, and stops at the first that fails. Hide puts this window away while they run; closing the page stops the chain after the step that is running.` + (F.config.dry_run ? '\n\nDry run: nothing will really be executed, the state on the box never moves, and a gate can refuse a later step of the walk-through because it still reads the box as it was.' : ''));
   const w = $('sh-warns'); clear(w);
-  const serving = servingEngine();
+  // the Load of a lane beside every lane stops nothing and takes no turn on the GPU: none of the warnings below,
+  // which are a Load's that takes that turn from the lane that serves, is true of it (code review of v1.60.0)
+  const serving = BESIDE_UNITS.has(unit) ? null : servingEngine();
   const warns = [];
   if (serving && serving[0] === UFLASH && TRANSITIONAL.has(serving[1].state)) warns.push('Flash is booting: stopping now throws that boot away, and the next start takes a whole boot again.');
   if (serving && serving[0] !== unit && (serving[0] === U27 || serving[0] === UFLASH || serving[0] === LFM25_UNIT || serving[0] === INKLING_UNIT || serving[0] === KOLIBRI_UNIT || isVllmTable(serving[0]) || isLlamacpp(serving[0]))) warns.push('Agent clients on :30001 lose their engine until a text lane answers again.');

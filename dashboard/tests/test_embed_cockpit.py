@@ -318,7 +318,7 @@ class ItsLoadStopsNothing(unittest.TestCase):
               lanes_ready: {embeddings: %s}%s});
         askJourney('embeddings');
         const steps = [...$('sh-journey').children].map(li => li.textContent);
-        report({steps, open: !$('scrim').hidden, serving: txt('serving-sub')});
+        report({steps, open: !$('scrim').hidden, serving: txt('serving-sub'), warns: $('sh-warns').hidden ? '' : txt('sh-warns')});
         """ % ("true" if ready else "false",
                ", pending: {'qwen38-embed.service': %s}" % (pending and repr(pending) or "undefined")))
 
@@ -333,6 +333,14 @@ class ItsLoadStopsNothing(unittest.TestCase):
             self.assertNotIn("Stop", step, step)
             self.assertNotIn("switch-model", step, step)
             self.assertNotIn("27B", step, step)
+
+    def test_its_load_window_warns_of_nothing_it_does_not_do(self):
+        # the Load window warned "Agent clients on :30001 lose their engine until a text lane answers again"
+        # over this Load, which stops nothing: its warnings are those of a Load that takes the GPU's turn
+        # from the lane that serves (code review of v1.60.0, the lane taken for one of the GPU's turn)
+        r = self.journey(False)
+        self.assertTrue(r["open"], r)
+        self.assertEqual(r["warns"], "", r)
 
     def test_prepared_its_load_enables_and_starts_only(self):
         r = self.journey(True)
