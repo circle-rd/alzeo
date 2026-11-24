@@ -14,9 +14,9 @@ Its licence is MIT.
 ```
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: the
-cockpit's Load pulls TEI's image and fetches the model (4943 MB received in the lane's proof of
-2026-11-20, the Hugging Face cache unchanged: the trial of 2026-11-19 had already fetched the model),
-then enables the lane at boot and starts it, while the 27B keeps answering. `--no-embeddings` leaves it
+cockpit's Load pulls TEI's image (about 120 MB to download, compressed: its registry's manifest) and
+fetches the model (about 2.4 GB in float32), then enables the lane at boot and starts it, while the
+27B keeps answering. `--no-embeddings` leaves it
 out of the run that passes it. A 64 GB DGX Spark holds it.
 
 ## What the proof measured (2026-11-20)

@@ -237,9 +237,9 @@ if [ "$MODE" = units ]; then
   echo "OK: $(uname -m); the image and the model come with the lane's first Load"
   install_service
   step "Done: the embeddings lane is installed; its first Load prepares it"
-  echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls its image and fetches"
-  echo "               its model (about $EMBED_GB GB, already in the cache on a box that holds it;"
-  echo "               the lane's proof measured that first Load at 4943 MB received), then starts it"
+  echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls its image (about 120 MB to download,"
+  echo "               compressed: its registry's manifest) and fetches its model (about $EMBED_GB GB, already"
+  echo "               in the cache on a box that holds it), then enables it at boot and starts it"
   echo "  a terminal : ./install-embeddings.sh --prepare   (the image and the model, no sudo)"
   exit 0
 fi

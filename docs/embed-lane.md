@@ -35,10 +35,11 @@ box reach the engine directly on its port, with no key, as they do the speech la
 
 It is installed by default and prepared at its first Load, as the image lane and the video lane are: a
 plain `./install.sh` puts its unit in (the lane's proof received 11 MB and added nothing to the
-Hugging Face cache, the 27B's unit untouched), and its first Load pulls TEI's image and fetches the
-model (4943 MB received in that proof, the Hugging Face cache unchanged: the trial of 2026-11-19
-had already fetched the model, about 2.4 GB in float32), then enables it at boot and starts it, with
-no sudo and nothing stopped: the 27B answered all through that Load. `./install.sh
+Hugging Face cache, the 27B's unit untouched), and its first Load pulls TEI's image (about 120 MB to
+download, compressed: its registry's manifest) and fetches the model (about 2.4 GB in float32), then
+enables it at boot and starts it, with no sudo and nothing stopped: the 27B answered all through that
+Load in the proof (whose box already held the image and the model, from the trial of 2026-11-19: the
+download itself has not been measured on the box yet). `./install.sh
 --with-embeddings` installs it whole now and proves it, and `--no-embeddings` leaves it out of the
 run that passes it. A 64 GB DGX Spark holds it: its container is capped by its cgroup, not by the
 pool the engine lanes share.

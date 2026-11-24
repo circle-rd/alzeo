@@ -314,25 +314,30 @@ class ThePreparePosesTheModelToo(unittest.TestCase):
 
 class TheImageSize(unittest.TestCase):
     """Three spellings of the image's size lived on the branch (about 300 MB in the installer,
-    about 1 GB in the docs and the cockpit), none measured. The lane's proof (2026-11-20)
-    measured the first Load: 4943 MB received, the Hugging Face cache unchanged (the trial of
-    2026-11-19 had already fetched the model). That is the one figure every page carries; the
-    manifest's own count (116,562,311 bytes of layers compressed, read from ghcr.io's registry
-    API on 2026-11-19) stays in the installer's comment above IMAGE_GB."""
+    about 1 GB in the docs and the cockpit), none measured; then a fourth, "4943 MB received" at
+    the first Load, which the lane's proof (2026-11-20) never measured: its preuve.log says the
+    image was "already here" and the Hugging Face cache grew by 0 MB (the trial of 2026-11-19 had
+    put both there), so the 4943 MB its network counter saw over that minute were not the Load's
+    (the review of v1.60.0). The one figure is the manifest's: the pinned digest's arm64 manifest
+    holds 116,562,311 bytes of layers compressed (ghcr.io's registry API, read again on
+    2026-11-24, nothing pulled), about 120 MB to download, beside the model's 2.4 GB."""
 
     PLACES = {
         "install-embeddings.sh": TEXT,
         "docs/embed-lane.md": (REPO / "docs" / "embed-lane.md").read_text(),
         "docs/models/pplx-embed-v1-0.6b.md": (REPO / "docs" / "models" / "pplx-embed-v1-0.6b.md").read_text(),
         "dashboard/static/js/base.js": (REPO / "dashboard" / "static" / "js" / "base.js").read_text(),
+        "CHANGELOG.md": (REPO / "CHANGELOG.md").read_text().split("\n## v1.58.0", 1)[0],
     }
 
     def test_one_measured_figure_everywhere(self):
         for name, text in self.PLACES.items():
-            flat = " ".join(text.split())
-            self.assertIn("4943 MB", flat, name)
-            self.assertNotIn("about 1 GB", flat, name)
-            self.assertNotIn("about 300 MB", flat, name)
+            flat = " ".join(text.replace("\u2019", "'").split())
+            with self.subTest(name):
+                self.assertIn("about 120 MB to download", flat)
+                self.assertNotIn("4943", flat)
+                self.assertNotIn("about 1 GB", flat)
+                self.assertNotIn("about 300 MB", flat)
 
 
 class TheStoppedLaneOneStatus(unittest.TestCase):

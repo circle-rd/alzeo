@@ -42,9 +42,10 @@ indexing service beside whichever lane serves, on the CPU, contending with no ge
   7680m) are asserted by tests that fail on the code before them.
 - **Proven on the box** (the lane's proof, 2026-11-20, `~/qa-tools/preuves/v1560/preuve.log`).
   The update installed it with 11 MB received and nothing added to the Hugging Face cache, the
-  27B's unit untouched and still serving. Its first Load pulled TEI's image (4943 MB received,
-  nothing added to the Hugging Face cache: the trial of 2026-11-19 had already fetched the
-  model) while the 27B kept answering. Through the proxy, ten texts came back as 1024-dimension
+  27B's unit untouched and still serving. Its first Load (the image and the model already on
+  that box, from the trial of 2026-11-19) started it while the 27B kept answering; on a box
+  without them it pulls TEI's image, about 120 MB to download (compressed: its registry's
+  manifest), and fetches the model, about 2.4 GB. Through the proxy, ten texts came back as 1024-dimension
   vectors of norm 1, cosinus 1.0 with the trial's ONNX reference (min and median both 1.0); an
   input of 2107 tokens was truncated at the 2048 bound and still returned 1024 dimensions. The
   throughput measure (64 chunks of 512 tokens, 4 concurrent requests) ran at 384 tokens/s with
