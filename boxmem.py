@@ -34,8 +34,9 @@ MIN_64_GIB = 48
 # available at its lowest on a 128 GB box (2026-11-14), nor the Liquid AI LFM3 lane, whose share of 0.75 of the memory
 # the engine sees is about 91 GiB on a 128 GB box: no 64 GB share was measured; nor the Inkling 2 Mini lane, which held
 # 84.4 GiB of GPU memory once ready on a 128 GB box at its share of 0.76 (2026-11-24): no 64 GB run was made, so no
-# 64 GB share is claimed. The embed lane fits: its container is capped by its cgroup (install-embeddings.sh,
-# EMBED_MEMORY), 2.22 GB of fp32 weights and a runtime of a few GB inside it, on the CPU beside any lane.
+# 64 GB share is claimed. The embed lane is let in: beside any lane, 2.6 GB of GPU memory at its 8K context (x42en's
+# measure on his own 128 GB GB10, discussion #69), its container capped by its cgroup (install-embeddings.sh,
+# EMBED_MEMORY); no 64 GB run of it was measured either.
 FITS_64 = ("27b", "nemotron", "speech", "embeddings")
 LANES = ("27b", "flash", "image", "video", "kolibri", "nemotron", "nemotron-super", "flash-local",
          "ornith-122b", "flash-unsloth", "image-h3", "transcribe", "lfm25", "lfm3", "inkling", "embeddings", "speech")

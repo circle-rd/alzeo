@@ -1328,22 +1328,16 @@ TRANSCRIBE_UNIT = "qwen38-transcribe.service"
 TRANSCRIBE_UNIT_PATH = SYSTEMD_DIR / TRANSCRIBE_UNIT
 TRANSCRIBE_CONTAINER = "qwen38-transcribe"
 
-# ── The embeddings lane: TEI on the CPU, beside every lane ─────────────────────────────────────────────────────
-# Perplexity's pplx-embed-v1-0.6b (v1.60), served by Hugging Face's text-embeddings-inference on the CPU, on its
-# own port (30028, its unit's --port) and on 127.0.0.1 alone, with no key (TEI writes its argument list to the
-# journal): the keepalive proxy relays /v1/embeddings to it while it serves, with the box's key as on every client
-# route. It holds no GPU and runs beside whichever lane serves, like the speech lane: nothing stops for it, and
+# ── The embeddings lane: llama.cpp on the GPU, beside every lane ───────────────────────────────────────────────
+# Perplexity's pplx-embed-v1-0.6b in an F16 GGUF (v1.60), served by llama.cpp's own server on the GPU with x42en's
+# recipe (discussion #69), on its own port (30028, its unit's --port) and on 127.0.0.1 alone, with no key: the
+# keepalive proxy relays /v1/embeddings to it while it serves, with the box's key as on every client route. It holds
+# a small share of the GPU and runs beside whichever lane serves, like the speech lane: nothing stops for it, and
 # its Load (prepare, then enable and start) stops nothing either.
 EMBED_UNIT = "qwen38-embed.service"
 EMBED_UNIT_PATH = SYSTEMD_DIR / EMBED_UNIT
-
-
-def embed_unit_model(text: str):
-    """The repository the embeddings lane serves, read from its unit: --model-id names its snapshot by its path
-    in the cache the unit mounts (/root/.cache/huggingface/hub/models--<owner>--<name>/snapshots/<rev>), which TEI
-    reads as a local model (a repository id, it fetched from the Hub at every start: the review of v1.60.0)."""
-    m = re.search(r"--model-id\s+/root/\.cache/huggingface/hub/models--([^/\s]+)/snapshots/[0-9a-f]{40}\b", text)
-    return m.group(1).replace("--", "/", 1) if m else None
+# the GGUF its engine's -m names, in the snapshot of the cache the unit mounts
+EMBED_GGUF_RE = re.compile(r"\s-m\s+/root/\.cache/huggingface/(hub/models--([^/\s]+)/snapshots/[0-9a-f]{40}/\S+\.gguf)")
 
 
 def transcribe_serving() -> bool:
@@ -3094,13 +3088,14 @@ def unit_target(unit: str) -> dict:
         model = m.group(1).replace("--", "/") if m else None
         return {"model": model, "target": "transcribe" if model else None}
     if unit == EMBED_UNIT:
-        # one checkpoint, one target: the repository whose snapshot its engine's --model-id names
+        # one checkpoint, one target: the repository of the GGUF its engine's -m names in the cache's snapshot
         # (the unit is this lane's only record, like the speech lane's)
         try:
             text = EMBED_UNIT_PATH.read_text(errors="replace")
         except OSError:
             return {"model": None, "target": None}
-        model = embed_unit_model(text)
+        m = EMBED_GGUF_RE.search(text)
+        model = m.group(2).replace("--", "/", 1) if m else None
         return {"model": model, "target": "embeddings" if model else None}
     if unit == "qwen38-video.service":
         # one checkpoint, one target, same rule as the image lane
@@ -3313,7 +3308,7 @@ def collect_lifecycle():
         active = d.get("ActiveState", "?")
         if unit == EMBED_UNIT:
             # the embed lane, beside every lane: no card until its unit is installed, then ready
-            # when it runs, with no boot to parse and no belt to feed (TEI answers /health itself)
+            # when it runs, with no boot to parse and no belt to feed (llama-server answers /health itself)
             if not EMBED_UNIT_PATH.exists():
                 continue
             states[unit] = "ready" if active == "active" else "stopped"
@@ -3835,14 +3830,23 @@ def lane_prepared(lane: str):
         except OSError:
             return False
     if lane == "embeddings":
-        # TEI's image by its digest, and the model whole in the cache its unit mounts: its Load fetches
-        # both (install-embeddings.sh --prepare), no switch ever does
+        # llama.cpp's image by its digest, and its GGUF whole in the cache its unit mounts (a link of the
+        # snapshot to its blob, empty or dangling when not): its Load fetches both (install-embeddings.sh
+        # --prepare), no switch ever does
         m = re.search(r"\S+@sha256:[0-9a-f]{64}", text)
         if not (m and run(["docker", "image", "inspect", "--format", "{{.Id}}", m.group(0)],
                           timeout=10).strip().startswith("sha256:")):
             return False
-        model = embed_unit_model(text)
-        return bool(model) and served_snapshot(text, model)[0] == "complete"
+        g = EMBED_GGUF_RE.search(text)
+        if not g:
+            return False
+        for d in rg.cache_dirs([text]):
+            try:
+                if (Path(d) / g.group(1)).stat().st_size > 0:
+                    return True
+            except OSError:
+                pass
+        return False
     if lane in ("flash-local", "ornith-122b", "flash-unsloth", "transcribe", "lfm25", "lfm3", "inkling"):
         # its image is pulled as published, by digest: the one digest its unit names (FP4-Local's and Ornith's one,
         # llama.cpp's for the Unsloth GGUF and NVIDIA Nemotron Transcribe lanes, the 27B's for the LFM2.5 lane, whose

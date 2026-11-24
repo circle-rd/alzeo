@@ -163,7 +163,7 @@ class TheDiskNeedsAreThePreflights(unittest.TestCase):
                            r"|NVIDIA\s+Nemotron\s+Transcribe|Liquid\s+AI\s+LFM2\.5\s+24B-A2B|Liquid\s+AI\s+LFM3|Inkling\s+2\s+Mini"
                            r"|pplx-embed\s+v1\s+0\.6B) lane \(([^)]*)\)", overview)}
         flags = dict(re.findall(r"--no-(image-h3|image|video|kolibri|nemotron-super|nemotron|flash-local|ornith-122b|flash-unsloth|transcribe"
-                                r"|lfm25|lfm3|inkling|embeddings)\s+leave the .*?\((?:vLLM, |llama\.cpp, |SGLang, |TEI, )?(\d+) GB\)", sh))
+                                r"|lfm25|lfm3|inkling|embeddings)\s+leave the .*?\((?:vLLM, |llama\.cpp, |SGLang, )?(\d+) GB\)", sh))
         self.assertEqual(set(said), {"image", "video", "kolibri", "nemotron", "nemotron-super", "flash-local", "ornith-122b",
                                      "flash-unsloth", "image-h3", "transcribe", "lfm25", "lfm3", "inkling", "embeddings"}, overview)
         self.assertEqual(said, flags)
@@ -231,7 +231,7 @@ class AWeightIsOneFigureInItsUnit(unittest.TestCase):
 
     def test_the_whole_box_total_counts_every_lane(self):
         """The Quickstart's whole-box total is the sum of the lanes it lists right after it:
-        the embeddings lane's 3 GB arrived and the total stayed 1216, the sum of the lanes
+        the embeddings lane arrived and the total stayed 1216, the sum of the lanes
         without it (the blind review of 2026-11-20)."""
         readme = (REPO / "README.md").read_text()
         seg = readme[readme.index("Free disk for the whole box"):readme.index("Each lane checks its own room")]

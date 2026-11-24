@@ -710,7 +710,8 @@ experts and its draft, on SGLang, in the 27B lane's image: 26 beside it,
 else 74), the Liquid AI LFM3 lane (Liquid AI's LFM3 1.7B, on vLLM's
 own nightly image: 41) and the Inkling 2 Mini lane (Thinking Machines' looped
 mixture of experts, on SGLang's own image for it: 75) and the pplx-embed v1 0.6B lane (Perplexity's
-embeddings model, on TEI, on the CPU beside every lane: 3). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
+embeddings model, on llama.cpp on the GPU beside every lane, in the Unsloth
+GGUF lane's image: 2 beside it, else 10). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
 of disk, about 39 GB of
 downloads (about 6 to 7 minutes at 100 MB/s). A lane installed whole (--all-weights, --with-<lane>)
 that does not fit on the disk is left out and named at the end, with the
@@ -789,7 +790,7 @@ without a terminal.
   --no-inkling          leave the Inkling 2 Mini lane (SGLang, 75 GB) out of this run,
                         the same way (./install-inkling.sh --uninstall)
   --with-inkling        install it whole now and prove it
-  --no-embeddings       leave the pplx-embed v1 0.6B lane (TEI, 3 GB) out of
+  --no-embeddings       leave the pplx-embed v1 0.6B lane (llama.cpp, 10 GB) out of
                         this run, the same way (./install-embeddings.sh --uninstall)
   --with-embeddings     install it whole now and prove it
   --no-speech           leave the speech lane out of this run (speech recognition
@@ -802,7 +803,7 @@ without a terminal.
                         MiniMax-H3-Image, the NVIDIA Nemotron Transcribe, the
                         Liquid AI LFM2.5 24B-A2B, the Liquid AI LFM3, the
                         Inkling 2 Mini and the pplx-embed v1 0.6B lanes),
-                        runtime and weights, about 1313 GB of disk (1346 with
+                        runtime and weights, about 1312 GB of disk (1345 with
                         the cache on another disk), and prove each new one
                         (without it, each is prepared at its first Load from
                         the cockpit; --with-<lane> does the same for that one
@@ -1916,9 +1917,7 @@ side_gguf_begun(){  # $1 the lane's unit
   local img dir hf
   img="$({ grep -m1 -oE '[^ ]+@sha256:[0-9a-f]{64}' "$1" 2>/dev/null || true; })"
   { [ -n "$img" ] && docker image inspect "$img" >/dev/null 2>&1; } || return 1
-  # the snapshot's folder, followed by a GGUF file's name or not: the embeddings lane names it whole (--model-id),
-  # and a probe that wanted the slash read a loaded embeddings lane as never loaded (review of v1.60.0)
-  dir="$({ grep -m1 -oE 'hub/models--[^/ ]+/snapshots/[0-9a-f]{40}' "$1" 2>/dev/null || true; } | head -n1 | cut -d/ -f2)"
+  dir="$({ grep -m1 -oE 'hub/models--[^/ ]+/snapshots/[0-9a-f]{40}/' "$1" 2>/dev/null || true; } | head -n1 | cut -d/ -f2)"
   hf="$(unit_hf_cache "$1")"
   [ -n "$dir" ] && [ -n "$hf" ] && [ -d "$hf/hub/$dir" ]
 }
@@ -4946,7 +4945,7 @@ except Exception as e:
       fi
     fi
     if [ "$WANT_EMBEDDINGS" -eq 1 ]; then
-      step "pplx-embed v1 0.6B lane (embeddings on the CPU, on TEI, beside every lane)"
+      step "pplx-embed v1 0.6B lane (embeddings on the GPU, on llama.cpp, beside every lane)"
       EMBEDDINGS_MODE="$(side_mode embeddings "$WITH_EMBEDDINGS")"
       if side_install embeddings "$EMBEDDINGS_MODE" "$WITH_EMBEDDINGS"; then EMBEDDINGS_STATE=installed; { [ "$EMBEDDINGS_MODE" = --units-only ] || side_waited embeddings; } && EMBEDDINGS_STATE=units; else
         EMBEDDINGS_STATE=failed
@@ -4975,7 +4974,7 @@ except Exception as e:
     { [ "$LFM3_STATE" = installed ] && { [ "$LFM3_FRESH" -eq 1 ] || [ "$WITH_LFM3" -eq 1 ]; }; } && PROVE_LFM3=1
     { [ "$INKLING_STATE" = installed ] && { [ "$INKLING_FRESH" -eq 1 ] || [ "$WITH_INKLING" -eq 1 ]; }; } && PROVE_INKLING=1
     { [ "$EMBEDDINGS_STATE" = installed ] && { [ "$EMBEDDINGS_FRESH" -eq 1 ] || [ "$WITH_EMBEDDINGS" -eq 1 ]; }; } && PROVE_EMBEDDINGS=1
-    # The embed lane runs beside the lane that serves, on the CPU: its proof stops nothing and
+    # The embed lane runs beside the lane that serves, with no turn on the GPU: its proof stops nothing and
     # waits for none, so it runs on its own, before the proofs that take the GPU in turn.
     if [ "$PROVE_EMBEDDINGS" -eq 1 ]; then
       if "$REPO_DIR/install-embeddings.sh"; then EMBEDDINGS_STATE=proved; else EMBEDDINGS_STATE=unproved; fi
@@ -5166,7 +5165,7 @@ except Exception as e:
     lane_line "LFM2.5     " "$LFM25_STATE" lfm25 lfm25 "74 GB" "$LFM25_UNIT_PATH"
     lane_line "LFM3       " "$LFM3_STATE" lfm3 lfm3 "41 GB" "$LFM3_UNIT_PATH"
     lane_line "Inkling    " "$INKLING_STATE" inkling inkling "75 GB" "$INKLING_UNIT_PATH"
-    lane_line "Embeddings " "$EMBEDDINGS_STATE" embeddings - "3 GB" "$EMBEDDINGS_UNIT_PATH"
+    lane_line "Embeddings " "$EMBEDDINGS_STATE" embeddings - "10 GB" "$EMBEDDINGS_UNIT_PATH"
     speech_line
     [ "$LANE" = "27b" ] && echo "  Benchmark  : ./bench.sh"
     # A 64 GB DGX Spark serves Nemotron 3.5 Bolt (Hasan, 2026-10-24): there the 27B gets two requests

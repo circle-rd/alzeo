@@ -1,58 +1,44 @@
 #!/usr/bin/env bash
-# Install the embeddings lane: Perplexity's pplx-embed-v1-0.6b served by Hugging Face's
-# text-embeddings-inference (TEI) on the CPU, on a port of its own (30028), answering
-# /v1/embeddings in the OpenAI shape, which the keepalive proxy relays to it when this lane
-# serves (decisions 1323 and 1494 of Hasan, 2026-11; the promise of discussion #69).
+# Install the embeddings lane: Perplexity's pplx-embed-v1-0.6b, in the F16 GGUF of bowang0911's conversion,
+# served by llama.cpp's own server on the GPU, beside whichever lane serves, on a port of its own (30028),
+# answering /v1/embeddings in the OpenAI shape, which the keepalive proxy relays to it while this lane
+# serves (decisions 1323, 1494 and 1564 of Hasan; discussion #69, where x42en published the recipe it runs).
 #
 #   ./install-embeddings.sh                 first install, or update in place
 #   ./install-embeddings.sh --no-smoke      skip the proof at the end
-#   ./install-embeddings.sh --uninstall     remove the unit (the model and the image kept, said)
-#   ./install-embeddings.sh --units-only    the unit alone: no image, no model (install.sh, on demand)
-#   ./install-embeddings.sh --prepare       its image and its model, with no sudo: the cockpit's
+#   ./install-embeddings.sh --uninstall     remove the unit (the GGUF and the image kept, said)
+#   ./install-embeddings.sh --units-only    the unit alone: no image, no GGUF (install.sh, on demand)
+#   ./install-embeddings.sh --prepare       its image and its GGUF, with no sudo: the cockpit's
 #                                           first Load runs it (./prepare-lane.sh embeddings),
 #                                           idempotent (what the cache holds is not fetched again)
-#   ./install-embeddings.sh --fetch         its model alone, into the Hugging Face cache, with no sudo
-#   ./install-embeddings.sh --stage FILE    the unit for the model in the cache, written to FILE
+#   ./install-embeddings.sh --fetch         its GGUF alone, into the Hugging Face cache, with no sudo
+#   ./install-embeddings.sh --stage FILE    the unit for the GGUF in the cache, written to FILE
 #                                           with no sudo: the tests read what a Load will start
 #
-# WHY IT IS A LANE BESIDE EVERY LANE. Its engine never touches the GPU and holds 2.22 GB of
-# fp32 weights in host memory (about 3 to 4 GB of runtime, inside the cap its cgroup sets),
-# so it runs beside whichever lane serves, like the speech lane: no Conflicts= in its unit,
-# and its Load from the cockpit stops nothing. The need it serves is an indexing service
-# (discussion #69: one embedding at the start of a task, the queries of an agent beside it),
-# for which the CPU's throughput is enough, and a GPU engine would contend with generation.
+# WHY llama.cpp ON THE GPU. x42en's recipe (discussion #69, 2026-11-19), measured on his own GB10 (a Dell Pro
+# Max): llama-server with the flags of the unit's template, about 20,000 tokens/s in 2.6 GB at an 8K context,
+# where TEI on the CPU did 382 tokens/s in 2.5 GiB of host memory. On the GB10's unified memory the CPU path
+# saves no memory and is about 50 times slower; its one advantage would be to leave the chat's decoding alone
+# during an indexing (x42en: one batch of 16 x 512 tokens took a Flash-Next chat from 36.7 to 29.7 tokens/s,
+# four concurrent batches of 8 x 512 to 22.5). One engine, then: this one.
 #
-# WHY TEI. The model's own card documents it ("Text Embeddings Inference v1.9.2+ is required"),
-# and TEI's candle backend serves the pplx architecture natively (backends/candle/src/models/
-# pplx1.rs at v1.9.4): bidirectional attention read from the config, mean pooling imposed,
-# the embeddings returned normalized (floats of norm 1, measured on the box: the model's int8
-# is its ONNX export's own output, not what TEI serves). vLLM does not know the architecture,
-# and llama.cpp's converter refuses it (issue llama.cpp 20055, closed as not planned): the
-# community GGUF conversions record the causal Qwen3 attention, which embeds wrong vectors
-# unless llama-server is told otherwise with --override-kv qwen3.attention.causal=bool:false
-# (x42en's finding in discussion #69, 2026-11-19, on the GPU of his own GB10: cosine 0.58
-# against TEI without it, 0.9994 with it, about 20,000 tokens/s in 2.6 GB at an 8K context).
-# That path is not reproduced on the reference box yet; once it is (memory beside the 27B and
-# Flash-Next, the vectors checked against TEI), it is the candidate to serve this lane on the
-# GPU, TEI on the CPU staying for a box with no room (the project's answer there, 2026-11-23).
+# WHY THE OVERRIDE. The GGUF records causal attention (causal attn = 1, no pooling type), and the model is
+# bidirectional: served as published, its vectors are wrong (x42en: cosine 0.58 against TEI), and with
+# --override-kv qwen3.attention.causal=bool:false they are right (0.9994). The unit always passes it.
 #
-# WHY NO KEY AND LOOPBACK ONLY. TEI 1.9.4 writes its whole argument list to the journal at
-# start (router/src/main.rs, api_key unredacted), so no key is passed to it; it listens on
-# 127.0.0.1 alone, and the only door to it from the network is the proxy, which checks the
-# box's key on /v1/embeddings as on every client route. Programs on the box reach it directly
-# on its port, with no key, as they do the speech lane's routes.
+# WHY BESIDE EVERY LANE. 2.6 GB of GPU memory at 8K (x42en's measure): no Conflicts= in its unit, its Load
+# stops nothing, and nothing stops for it. Its unit runs neither the memory guard of the engine lanes nor
+# the check of their files (the template says why: that guard would hold a text lane's start back while
+# this lane serves).
 #
-# The pins are the model's card and the registry's own manifest, read on 2026-11-19: the image
-# by its digest (cpu-arm64-1.9.4, the arm64 build: cpu-1.9.4 is amd64 only), the model at its
-# revision, each file by its sha256 (the safetensors) or its git oid (the small files), the way
-# the speech lane pins its GGUF. The values the measure set (~/qa-tools/lanes-novembre/
-# essai-tei.sh, 2026-11-19) are EMBED_CPUS and EMBED_MAX_BATCH_TOKENS; EMBED_MEMORY is
-# the lane's proof's (2026-11-20): the cgroup's peak over the lane's whole life, Load
-# included, 5304 MiB, plus 2 GiB of margin, rounded up to the 512 MiB step (7352 MiB
-# becomes 7680 MiB). The trial and the proof both ran TEI's ORT backend on the ONNX export
-# (the trial's snapshot held it; the proof's TEI fetched it from the Hub at each start, the
-# unit naming the repository): the candle backend that serves the pinned safetensors since
-# the review of v1.60.0 is to be measured again, these three values with it.
+# WHY NO KEY AND LOOPBACK ONLY. It listens on 127.0.0.1 alone, and the only door to it from the network is
+# the proxy, which checks the box's key on /v1/embeddings as on every client route. Programs on the box
+# reach it directly on its port, with no key, as they do the speech lane's routes.
+#
+# The pins: the image is the llama.cpp lanes' one (b12316, install-flash-unsloth.sh's FLASH_UNSLOTH_IMAGE,
+# which check-pins.sh asks for them all), and the GGUF is pinned at its revision by its sha256 and its size,
+# read from the Hub's API at that revision (2026-11-24), the way the other llama.cpp lanes pin theirs.
+# EMBED_MEMORY, EMBED_CPUS and the batch of 8,192 tokens are to be measured on the reference box.
 set -euo pipefail
 # One spelling of the home, without a trailing slash, as install.sh says why: the cockpit's
 # exact-argv sudoers is rendered from it and has to match the cockpit's own calls (2026-10-22).
@@ -75,7 +61,7 @@ for a in "$@"; do case "$a" in
   --no-smoke) SMOKE=0 ;;
   --uninstall) ACTION=uninstall ;;
   # The two halves of a lane installed on demand, as for the other lanes (install-speech.sh's
-  # shape): the unit first, the image and the model at the lane's first Load.
+  # shape): the unit first, the image and the GGUF at the lane's first Load.
   --units-only) [ "$MODE" = full ] || die "one mode at a time"; MODE=units ;;
   --prepare) [ "$MODE" = full ] || die "one mode at a time"; MODE=prepare ;;
   --fetch) [ "$MODE" = full ] || die "one mode at a time"; MODE=fetch ;;
@@ -92,41 +78,24 @@ CONFIG_DIR="$HOME/.config/qwen38"
 docker_session bash "$HERE/${BASH_SOURCE[0]##*/}" "$@"
 
 # The pins, at column 0 like install.sh's. check-pins.sh and the cockpit read them here.
-# Perplexity's pplx-embed-v1-0.6b (MIT), a bidirectional Qwen3 0.6B: 1024-dimension vectors,
-# mean pooling, no query or document prefix, 32K tokens at most. Each file by its sha256 (the
-# safetensors, LFS) or its git oid (the small files), read from the cache's own blobs on the
-# reference box (2026-11-19): gguf-fetch.py lays both out as huggingface_hub does.
-EMBED_MODEL="perplexity-ai/pplx-embed-v1-0.6b"
-EMBED_REV="2c4d510dd4a732063c31a0f70193e35067b51fd8"
-EMBED_IMAGE="ghcr.io/huggingface/text-embeddings-inference@sha256:798cd7615e060a72ccbdf19aa0ada52289c6a0147490195bafaece6ce04d70f1"
-EMBED_FILE="model.safetensors=2c8d2f64f8268ccd5383b7f9bea8e660349aa6a151bd68a5a47f4c129f2a4974:2384233112"
-EMBED_SMALL="config.json=f42092ff36446bce1bb49317a48c8973246fbcfb:1782"
-EMBED_SMALL="$EMBED_SMALL tokenizer.json=c6fb5c5bbba5fa5f8332edfb6d8aa67bd7fb3d75365b1765f108201698eaebf5:11422837"
-EMBED_SMALL="$EMBED_SMALL tokenizer_config.json=bed2bdd109f48c735c73788f9883b3830d8f0bef:5638"
-EMBED_SMALL="$EMBED_SMALL special_tokens_map.json=72432f2daf80aed68c17f35edb473c149de6e658:902"
-EMBED_SMALL="$EMBED_SMALL vocab.json=4783fe10ac3adce15ac8f358ef5462739852c569:2776833"
-EMBED_SMALL="$EMBED_SMALL merges.txt=31349551d90c7606f325fe0f11bbb8bd5fa0d7c7:1671853"
-EMBED_SMALL="$EMBED_SMALL added_tokens.json=b54f9135e44c1e81047e8d05cb027af8bc039eed:707"
-EMBED_SMALL="$EMBED_SMALL 1_Pooling/config.json=3f060ee536308b48017dad1a834f306f115695a3:313"
-# The values the measures set (essai-tei.sh, 2026-11-19, and the lane's proof, 2026-11-20):
-# EMBED_CPUS and EMBED_MAX_BATCH_TOKENS are the trial's result (399 tokens/s on the ten A725
-# cores, a death at 32768: never that), EMBED_MEMORY is the proof's: the cgroup's peak over the
-# lane's whole life (Load included) was 5304 MiB, and the cap is that peak plus 2 GiB of margin,
-# rounded up to the 512 MiB step (7352 MiB becomes 7680 MiB).
-# EMBED_MEMORY: the container's cgroup cap, --memory and --memory-swap equal, so the worst case
-#               (an attention of the order of n^2 on long inputs) kills this container alone.
-# EMBED_CPUS:   the A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), never the X925 the text engines' busy threads run on.
-# EMBED_MAX_BATCH_TOKENS: one batch's bound; TEI's --auto-truncate cuts an input longer than it
-#               (an indexing chunk is rarely longer, said in the doc).
+# bowang0911's F16 GGUF of Perplexity's pplx-embed-v1-0.6b (MIT; the conversion's card says apache-2.0): a
+# bidirectional Qwen3 0.6B, 1024-dimension vectors, mean pooling, no query or document prefix. The file by its
+# sha256 and its size, as the Hub's API gives them at this revision (2026-11-24): 1,198,177,888 bytes, the room its
+# fetch asks (missing_gb, in GB of 10^9 bytes rounded up: 2).
+EMBED_MODEL="bowang0911/pplx-embed-v1-0.6b-gguf"
+EMBED_REV="ab95a3d1159624bed3ff10ae4821ff2ae2ada2ce"
+EMBED_FILE="pplx-embed-v1-0.6b-f16.gguf=08ba3d20e89fe98cd8d129381424dfba1951d35de32a7ec7869fd77733c300eb:1198177888"
+# llama.cpp's server image, the digest the Qwen3.8 Flash-Next Unsloth GGUF lane pins (b12316), the one x42en's
+# measures ran on: one image for the llama.cpp lanes.
+EMBED_IMAGE="ghcr.io/ggml-org/llama.cpp@sha256:a5600a59c704208491adbb96505454a8d3d4cd3a9db48b03cf2760b660b7fd16"
+# EMBED_MEMORY: the container's cgroup cap, --memory and --memory-swap equal, the value this lane had on TEI (its
+#               proof of 2026-11-20), kept until the reference box measures this engine.
+# EMBED_CPUS:   the A725 cores (lscpu: 0-4 and 10-14), never the X925 a busy text engine runs on: x42en's set too.
 EMBED_MEMORY=7680m
 EMBED_CPUS=0-4,10-14
-EMBED_MAX_BATCH_TOKENS=2048
-# The model whole, 2.38 GB of weights and 17 MB of small files, rounded up: the room its fetch asks.
-EMBED_GB=3
-# Its image's pull at the peak, in GiB rounded up, as df -BG counts the free space: the manifest
-# of the pinned digest (cpu-arm64-1.9.4) holds 116,562,311 bytes of layers compressed (read from
-# ghcr.io's registry API, 2026-11-19, nothing pulled), a few hundred MB on disk once unpacked.
-IMAGE_GB=1
+# Its image's pull at its peak, in GiB as df -BG counts the free space: install-flash-unsloth.sh's count of the
+# same image (4.50 GB unpacked, 2.70 to download, the containerd store's copy beside it).
+IMAGE_GB=8
 
 # The lane's port, read back as install-transcribe.sh reads its (the unit is this lane's only
 # record; the cockpit's Load re-renders, it does not invent). The proxy reads it there too,
@@ -140,31 +109,23 @@ PORT="${EMBED_PORT:-$(installed_flag --port)}"; PORT="${PORT:-30028}"
 case "$PORT" in ''|*[!0-9]*) die "EMBED_PORT takes a number, got: $PORT" ;; esac
 # The Hugging Face cache the unit mounts, read the way the lanes beside it read theirs
 # (vllm-lane.sh's vlane_text_cache): this lane's own unit first, then the text lanes', so a box
-# whose cache lives on another disk (docs/external-disk.md, HF_CACHE=...) keeps the model there.
+# whose cache lives on another disk (docs/external-disk.md, HF_CACHE=...) keeps the GGUF there.
 TEXT_UNITS="${TEXT_UNITS:-$LANES_UNIT_DIR/qwen38-sglang.service $CONFIG_DIR/launch-flash.sh}"
 HF_CACHE="${HF_CACHE:-$(unit_hf_cache "$INSTALLED" $TEXT_UNITS 2>/dev/null || true)}"; HF_CACHE="${HF_CACHE:-$HOME/.cache/huggingface}"
 
-model_files(){ printf '%s\n' "$EMBED_FILE" $EMBED_SMALL; }
+# The GGUF where the cache keeps it: its link in the snapshot, on the host and as the container sees it.
+gguf_rel(){ printf 'hub/models--%s/snapshots/%s/%s\n' "${EMBED_MODEL//\//--}" "$EMBED_REV" "${EMBED_FILE%=*}"; }
 missing_gb(){
-  # fsize and miss, never size or need: lanes.sh's own size-of and need are arrays there, and a
-  # scalar of the same name in this file is SC2178's whole story (the review of 2026-11-19).
-  local f blob fsize miss=0 repo="$HF_CACHE/hub/models--${EMBED_MODEL//\//--}"
-  while read -r f; do
-    blob="$repo/blobs/${f##*=}"; blob="${blob%:*}"; fsize="${f##*:}"
-    if [ ! -f "$blob" ] || [ "$(stat -c %s "$blob" 2>/dev/null || echo 0)" != "$fsize" ]; then
-      miss=$(( miss + fsize ))
-    fi
-  done < <(model_files)
-  echo $(( (miss + 999999999) / 1000000000 ))
+  local blob fsize="${EMBED_FILE##*:}" sha="${EMBED_FILE##*=}"
+  blob="$HF_CACHE/hub/models--${EMBED_MODEL//\//--}/blobs/${sha%%:*}"
+  if [ -f "$blob" ] && [ "$(stat -c %s "$blob" 2>/dev/null || echo 0)" = "$fsize" ]; then echo 0; return; fi
+  echo $(( (fsize + 999999999) / 1000000000 ))
 }
 fetch_model(){
   mkdir -p "$HF_CACHE"
   [ -z "${HF_TOKEN:-}" ] || export HF_TOKEN
-  local files=()
-  mapfile -t files < <(model_files)
-  HF_HUB_DOWNLOAD_TIMEOUT=30 python3 -I "$HERE/gguf-fetch.py" "$HF_CACHE" "$EMBED_MODEL" "$EMBED_REV" \
-      "${files[@]}" \
-    || die "the model of $EMBED_MODEL could not be fetched (the line above says why). Causes: no internet, Hugging Face throttling an unauthenticated download (set HF_TOKEN=<your token>), a pinned revision removed upstream, or a permission error in $HF_CACHE. Re-running resumes."
+  HF_HUB_DOWNLOAD_TIMEOUT=30 python3 -I "$HERE/gguf-fetch.py" "$HF_CACHE" "$EMBED_MODEL" "$EMBED_REV" "$EMBED_FILE" \
+    || die "the GGUF of $EMBED_MODEL could not be fetched (the line above says why). Causes: no internet, Hugging Face throttling an unauthenticated download (set HF_TOKEN=<your token>), a pinned revision removed upstream, or a permission error in $HF_CACHE. Re-running resumes."
 }
 
 if [ "$ACTION" = uninstall ]; then
@@ -178,7 +139,7 @@ if [ "$ACTION" = uninstall ]; then
   fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   pin_untag embeddings
-  echo "the image stays until a docker image prune (docker rmi it yourself if nothing else uses it)"
+  echo "the image stays until a docker image prune (the other llama.cpp lanes run it too; docker rmi it yourself if none does)"
   d="$HF_CACHE/hub/models--${EMBED_MODEL//\//--}"
   [ -d "$d" ] && echo "the model is kept in $d ($(du -sh "$d" 2>/dev/null | cut -f1)); delete it yourself if you want the space"
   exit 0
@@ -188,10 +149,9 @@ fi
 render_unit(){
   sed -e "s|__USER__|$(id -un)|g" -e "s|__GROUP__|$(id -gn "$(id -un)")|g" -e "s|__HOME__|$HOME|g" \
       -e "s|__IMAGE__|$EMBED_IMAGE|g" -e "s|__HF_CACHE__|$HF_CACHE|g" \
-      -e "s|__EMBED_MODEL__|$EMBED_MODEL|g" -e "s|__EMBED_MODEL_DASH__|${EMBED_MODEL//\//--}|g" \
-      -e "s|__EMBED_REV__|$EMBED_REV|g" -e "s|__EMBED_PORT__|$PORT|g" \
+      -e "s|__GGUF_HOST__|$HF_CACHE/$(gguf_rel)|g" -e "s|__GGUF__|/root/.cache/huggingface/$(gguf_rel)|g" \
+      -e "s|__EMBED_PORT__|$PORT|g" \
       -e "s|__EMBED_MEMORY__|$EMBED_MEMORY|g" -e "s|__EMBED_CPUS__|$EMBED_CPUS|g" \
-      -e "s|__EMBED_MAX_BATCH_TOKENS__|$EMBED_MAX_BATCH_TOKENS|g" \
       "$HERE/$UNIT.template" > "$1"
   if grep -q '__[A-Z][A-Z0-9_]*__' "$1"; then die "the unit template still holds an unsubstituted placeholder: $(grep -o '__[A-Z][A-Z0-9_]*__' "$1" | sort -u | tr '\n' ' ')"; fi
 }
@@ -213,27 +173,27 @@ install_service(){
   esac
 }
 
-# --stage: the unit for the model in the cache, with no sudo.
+# --stage: the unit for the GGUF in the cache, with no sudo.
 if [ "$MODE" = stage ]; then
   render_unit "$STAGE_OUT"
   exit 0
 fi
 
-# The room the model needs, checked before its first byte, and the fetch itself: what the
+# The room the GGUF needs, checked before its first byte, and the fetch itself: what the
 # --fetch mode runs, and what --prepare runs after the image, so the cockpit's first Load
-# poses the model the unit's preflight will ask for (the blind review of 2026-11-20: a Load
+# poses the GGUF the unit's start checks for (the blind review of 2026-11-20: a Load
 # that posed the image alone left the start to die at 78 on a box without the model).
 fetch_model_with_room(){
   need_gb="$(missing_gb)"
   if [ "$need_gb" -gt 0 ]; then
     need_gib=$(( (need_gb * 1000000000 + 1073741823) / 1073741824 )); free_gib="$(free_gb_at "$HF_CACHE")"
     [ "${free_gib:-0}" -ge "$need_gib" ] \
-      || die "${free_gib:-?} GiB free under HF_CACHE=$HF_CACHE, the model needs about $need_gib GiB more. Free some space first: nothing was downloaded."
+      || die "${free_gib:-?} GiB free under HF_CACHE=$HF_CACHE, the GGUF needs about $need_gib GiB more. Free some space first: nothing was downloaded."
   fi
   fetch_model
 }
 
-# --fetch: the model, for a terminal, with no sudo, the room checked first.
+# --fetch: the GGUF, for a terminal, with no sudo, the room checked first.
 if [ "$MODE" = fetch ]; then
   fetch_model_with_room
   exit 0
@@ -242,13 +202,13 @@ fi
 step "1/4 Preflight (pplx-embed-v1-0.6b: $EMBED_MODEL @ ${EMBED_REV:0:12})"
 case "$(uname -m)" in aarch64|arm64) : ;; *) die "this lane is verified on the DGX Spark's ARM64 GB10 only (this box is $(uname -m))." ;; esac
 if [ "$MODE" = units ]; then
-  echo "OK: $(uname -m); the image and the model come with the lane's first Load"
+  echo "OK: $(uname -m); the image and the GGUF come with the lane's first Load"
   install_service
   step "Done: the embeddings lane is installed; its first Load prepares it"
-  echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls its image (about 120 MB to download,"
-  echo "               compressed: its registry's manifest) and fetches its model (about $EMBED_GB GB, already"
-  echo "               in the cache on a box that holds it), then enables it at boot and starts it"
-  echo "  a terminal : ./install-embeddings.sh --prepare   (the image and the model, no sudo)"
+  echo "  the cockpit: Load on pplx-embed v1 0.6B in the Lanes view pulls llama.cpp's image (about 4.5 GB, 2.7 to"
+  echo "               download, already there on a box that loaded another llama.cpp lane) and fetches its GGUF"
+  echo "               (about 1.2 GB), then enables it at boot and starts it"
+  echo "  a terminal : ./install-embeddings.sh --prepare   (the image and the GGUF, no sudo)"
   exit 0
 fi
 
@@ -256,9 +216,8 @@ step "2/4 Image (${EMBED_IMAGE:0:40}...)"
 if docker image inspect "$EMBED_IMAGE" >/dev/null 2>&1; then
   echo "already here"
 else
-  # The room the pull needs, checked before its first byte, the way the model's own fetch checks
-  # its own (vllm-lane.sh's vlane_room): Docker's disk, not the cache's, and an image already
-  # here needs none (the review of 2026-11-19: this check was missing).
+  # The room the pull needs, checked before its first byte, the way the GGUF's own fetch checks
+  # its own: Docker's disk, not the cache's, and an image already here needs none.
   DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
   free_gib="$(free_gb_at "$DOCKER_ROOT")"
   [ "${free_gib:-0}" -ge "$IMAGE_GB" ] \
@@ -270,13 +229,13 @@ pin_tag embeddings "$EMBED_IMAGE"
 unpin_stale embeddings "$EMBED_IMAGE" || true
 
 if [ "$MODE" = prepare ]; then
-  step "3/4 Model ($EMBED_MODEL @ ${EMBED_REV:0:12}, resumable)"
+  step "3/4 GGUF ($EMBED_MODEL @ ${EMBED_REV:0:12}, resumable)"
   fetch_model_with_room
-  step "Done: the embeddings lane's image and model are ready; its Load starts it"
+  step "Done: the embeddings lane's image and GGUF are ready; its Load starts it"
   exit 0
 fi
 
-step "3/4 Model ($EMBED_MODEL @ ${EMBED_REV:0:12}, resumable)"
+step "3/4 GGUF ($EMBED_MODEL @ ${EMBED_REV:0:12}, resumable)"
 fetch_model_with_room
 
 install_service
@@ -285,7 +244,7 @@ if [ "$SMOKE" -eq 0 ]; then step "Done (proof skipped)"; exit 0; fi
 
 step "4/4 Proving it embeds (one vector, 1024 dimensions, then the lane as it was)"
 # This lane runs beside whichever lane serves: nothing is stopped for the proof, and the lane
-# is left as it was found. TEI has no key, and the proof asks it on 127.0.0.1 alone.
+# is left as it was found. The engine asks no key, and the proof asks it on 127.0.0.1 alone.
 WAS_ACTIVE=0; systemctl is-active --quiet "$UNIT" 2>/dev/null && WAS_ACTIVE=1
 KEEP=$WAS_ACTIVE
 SMOKE_DIR="$(mktemp -d)"
@@ -310,13 +269,14 @@ echo "up after ~$(( (i - 1) * 4 )) s"
 code="$(curl -sS -o "$SMOKE_DIR/vec.json" -w '%{http_code}' -m 120 "http://127.0.0.1:$PORT/v1/embeddings" \
   -H 'Content-Type: application/json' -d '{"model":"pplx-embed-v1-0.6b","input":["Bonjour, ceci est un essai."]}' || true)"
 [ "$code" = 200 ] || { head -c 300 "$SMOKE_DIR/vec.json" 2>/dev/null; echo; { sudo journalctl -u "$UNIT" --since "$SINCE" --no-pager || true; } | tail -20; die "the engine did not answer /v1/embeddings (HTTP ${code:-000})."; }
-python3 - "$SMOKE_DIR/vec.json" <<'PY' || die "what came back is not a 1024-dimension vector of the model served: the route answered, not the model."
-import json, sys
+python3 - "$SMOKE_DIR/vec.json" <<'PY' || die "what came back is not a 1024-dimension vector of norm 1 of the model served: the route answered, not the model."
+import json, math, sys
 d = json.load(open(sys.argv[1]))
 vec = (d.get("data") or [{}])[0].get("embedding") or []
-print(f"   model: {d.get('model')!r}, {len(vec)} dimensions")
-if d.get("model") != "pplx-embed-v1-0.6b" or len(vec) != 1024:
-    raise SystemExit("not the vector pplx-embed-v1-0.6b serves")
+norm = math.sqrt(sum(x * x for x in vec)) if vec else 0.0
+print(f"   model: {d.get('model')!r}, {len(vec)} dimensions, norm {norm:.4f}")
+if d.get("model") != "pplx-embed-v1-0.6b" or len(vec) != 1024 or abs(norm - 1.0) > 1e-3:
+    raise SystemExit("not the normalized vector pplx-embed-v1-0.6b serves")
 PY
 
 step "Done: the embeddings lane is installed and proved it embeds, on 127.0.0.1:$PORT"

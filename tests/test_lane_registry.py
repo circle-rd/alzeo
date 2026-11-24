@@ -70,8 +70,8 @@ def among(lanes, keep):
 
 
 # The lanes that take the GPU in turn, each unit in Conflicts= with the others: all but the speech lane
-# and the embed lane, which run on the CPU beside any of them (install-speech.sh, "WHY THE CPU";
-# install-embeddings.sh), and which the switch does not drive. The cockpit starts and stops the speech
+# and the embed lane, which run beside any of them (install-speech.sh, "WHY THE CPU", on the CPU;
+# install-embeddings.sh, "WHY BESIDE EVERY LANE", a small share of the GPU), and which the switch does not drive. The cockpit starts and stops the speech
 # lane's unit since v1.58.0 (its Speech card), with sudoers lines of its own: SPEECH below.
 TURNS = [x for x in LANES if LANES[x]["kind"] not in ("speech", "embed")]
 # the lanes install.sh's --with-<lane> and --no-<lane> name
@@ -86,7 +86,7 @@ SIDE = [x for x in FLAGGED if LANES[x]["installer"] != "install.sh"]
 # among them the side lanes the switch drives, each by a target of its own: the embed lane has no
 # target and switch-model.sh names none of its variables (a lane beside every lane, not switched to)
 SWITCHED = [x for x in SIDE if LANES[x]["targets"]]
-# the lanes that run beside every lane, on the CPU: the cockpit follows and drives them, but they
+# the lanes that run beside every lane: the cockpit follows and drives them, but they
 # take no GPU turn, no switch drives them and no belt feeds on them
 BESIDE = [x for x in LANES if LANES[x]["kind"] == "embed"]
 # the side lanes that can be the box's boot lane, in place of the text lane: those that take the GPU in turn. The
@@ -98,7 +98,9 @@ TEXT = family(kind="text")
 VLLM = family(engine="vllm")
 # the llama.cpp lanes (v1.48): no SGLang route either, an installer that stands on llamacpp-lane.sh, its own opencode
 # provider script, the key on every route but /health
-LLAMACPP = family(engine="llamacpp")
+# (the embed lane, llama.cpp's server beside every lane, stands on none of that: no installer of that library,
+# no opencode provider, no key)
+LLAMACPP = [x for x in family(engine="llamacpp") if x not in [y for y in LANES if LANES[y]["kind"] == "embed"]]
 SGLANG = family(engine="sglang")
 B12X = family(b12x=True)
 NOT_64 = family(fits_64=False)
@@ -883,7 +885,7 @@ class TheRegistryIsWellFormed(unittest.TestCase):
             with self.subTest(lane):
                 self.assertEqual(set(f), fields)
                 self.assertIn(f["kind"], ("text", "image", "video", "speech", "transcribe", "embed"))
-                self.assertIn(f["engine"], ("sglang", "vllm", "llamacpp", "diffusion", "own", "tei"))
+                self.assertIn(f["engine"], ("sglang", "vllm", "llamacpp", "diffusion", "own"))
                 self.assertTrue(set(f["heavy_64"]) <= set(f["targets"]))
                 self.assertTrue(f["fits_64"] or not f["heavy_64"], "a lane that does not fit has no heavy target")
                 self.assertTrue(f["engine"] == "vllm" or not f["b12x"], "b12x is vLLM's")
@@ -962,7 +964,7 @@ class ThePartialSourcesSayTheSame(unittest.TestCase):
         where = f"{py_line(rel, 'ENGINES')} ENGINES"
         # every engine the cockpit names, the speech lane's (its own server) not among them
         p.same(where, engines.ENGINES, [UNIT[x] for x in LANES if LANES[x]["engine"] != "own"])
-        label = {"sglang": "SGLang", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusion": "SGLang Diffusion", "tei": "TEI"}
+        label = {"sglang": "SGLang", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusion": "SGLang Diffusion"}
         for unit, e in engines.ENGINES.items():
             f = LANES.get(LANE_OF_UNIT.get(unit))
             if f and e["engine"] != label.get(f["engine"]):
@@ -1229,10 +1231,10 @@ class TheOtherScriptsSayTheSame(unittest.TestCase):
             served, at = finds(t.name, body, r"--(?:served-model-name|alias) (\S+)")
             ports, at_port = finds(t.name, body, r"--port ([^\s'\"]+)")
             if f["kind"] == "embed":
-                # TEI names its one model itself (--served-model-name, the name clients ask for on /v1/embeddings),
-                # on the port of its own the unit gives it
+                # llama-server names its one model with --alias (the name an answer carries when a request names
+                # none), on the port of its own the unit gives it
                 if served != ["pplx-embed-v1-0.6b"]:
-                    p.append(f"{at} --served-model-name {served}, the embed lane serves pplx-embed-v1-0.6b, once")
+                    p.append(f"{at} --alias {served}, the embed lane serves pplx-embed-v1-0.6b, once")
             elif f["kind"] != "text":
                 if served or "__PORT__" in ports:
                     p.append(f"{t.name}: {lane} serves no text, and says {served} {ports}")
@@ -1499,7 +1501,7 @@ class TheCockpitSaysTheSame(unittest.TestCase):
         # the sources of the Logs view: the containers of the lanes that run in one (SGLang's, vLLM's and llama.cpp's,
         # not the venvs of the diffusion lanes), and the journals of every lane's unit, each by its name
         html = "dashboard/static/index.html"
-        in_one = ("sglang", "vllm", "llamacpp", "tei")   # TEI's container too: the embed lane runs in one
+        in_one = ("sglang", "vllm", "llamacpp")
         for group, what, lanes in (("Serving containers", "container", [x for x in TURNS + BESIDE if LANES[x]["engine"] in in_one]),
                                    ("Unit journals", "journal", TURNS + BESIDE)):
             m, where = one(html, text_of(html), rf'<optgroup label="{group}">(.*?)</optgroup>')

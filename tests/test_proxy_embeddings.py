@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """The proxy and the embeddings lane (keepalive-proxy v6.64): POST /v1/embeddings goes to the
-lane's engine (TEI, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text
+lane's engine (llama.cpp's server, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text
 engine as before otherwise.
 
-The route keeps the door's key check (TEI has none of its own, and no key may be passed to it:
-TEI 1.9.4 logs its argument list unredacted), no Authorization is sent to it, and no other route
+The route keeps the door's key check (the lane's engine asks none: it listens on loopback alone),
+no Authorization is sent to it, and no other route
 goes there: /v1/models does not change. The size guard never tokenizes an embeddings body with
 the text engine: today, on a box without the lane, the route passes the /v1/ prefix of
 CLIENT_ROUTE_PREFIXES and _is_prompt_route, so the guard counts its body with the text engine's
-tokenizer against the text lane's pool; relayed to TEI, that count would be the wrong engine's,
+tokenizer against the text lane's pool; relayed to the lane, that count would be the wrong engine's,
 and the text engine may be absent altogether, so the relayed route skips the text engine's
-guards whole. The fake TEI answers one vector and writes down every request it is asked; the
+guards whole. The fake embeddings engine answers one vector and writes down every request it is asked; the
 fake text engine answers 400 as SGLang does on a route it does not serve (the answer the lane's
 proof measured). systemd is asked
 through PATH, so a fake systemctl stands in for it, in both directions (test_proxy_guard.py's
@@ -44,7 +44,7 @@ def key_home():
     return home
 
 
-class TEI(http.server.BaseHTTPRequestHandler):
+class EmbedEngine(http.server.BaseHTTPRequestHandler):
     """The embeddings lane's engine as the proxy meets it: one JSON answer, no key asked."""
     protocol_version = "HTTP/1.1"
     asked, auths, bodies = [], [], []
@@ -53,10 +53,10 @@ class TEI(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        TEI.asked.append(self.path)
-        TEI.auths.append(self.headers.get("Authorization"))
+        EmbedEngine.asked.append(self.path)
+        EmbedEngine.auths.append(self.headers.get("Authorization"))
         n = int(self.headers.get("Content-Length") or 0)
-        TEI.bodies.append(self.rfile.read(n))
+        EmbedEngine.bodies.append(self.rfile.read(n))
         if self.path != "/v1/embeddings":
             self.send_response(404)
             out = b"{}"
@@ -102,13 +102,13 @@ class TheRelay(unittest.TestCase):
     def setUp(self):
         self.homes = [key_home()]
         self.addCleanup(lambda: [shutil.rmtree(h, True) for h in self.homes])
-        self.tei = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TEI)
+        self.embed_engine = http.server.ThreadingHTTPServer(("127.0.0.1", 0), EmbedEngine)
         self.text = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TextEngine)
-        for s in (self.tei, self.text):
+        for s in (self.embed_engine, self.text):
             threading.Thread(target=s.serve_forever, daemon=True).start()
             self.addCleanup(s.shutdown)
             self.addCleanup(s.server_close)
-        TEI.asked[:], TEI.auths[:], TEI.bodies[:], TextEngine.asked[:] = [], [], [], []
+        EmbedEngine.asked[:], EmbedEngine.auths[:], EmbedEngine.bodies[:], TextEngine.asked[:] = [], [], [], []
 
     def spawn(self, embed_active, embed_upstream=True, unit_file=None):
         """embed_upstream: False leaves EMBED_UPSTREAM unset, so the proxy reads the lane's port
@@ -125,7 +125,7 @@ class TheRelay(unittest.TestCase):
                    UPSTREAM=f"http://127.0.0.1:{self.text.server_port}",
                    PATH=f"{fake}:{os.environ.get('PATH', '')}", HOME=str(self.homes[0]))
         if embed_upstream:
-            env["EMBED_UPSTREAM"] = f"http://127.0.0.1:{self.tei.server_port}"
+            env["EMBED_UPSTREAM"] = f"http://127.0.0.1:{self.embed_engine.server_port}"
         if unit_file is not None:
             env["EMBED_UNIT_FILE"] = str(unit_file)
         proc, port = localports.spawn(lambda port: subprocess.Popen(
@@ -157,27 +157,27 @@ class TheRelay(unittest.TestCase):
         doc = json.loads(raw)
         self.assertEqual(doc["model"], "pplx-embed-v1-0.6b")
         self.assertEqual(len(doc["data"][0]["embedding"]), 1024)
-        self.assertEqual(TEI.asked, ["/v1/embeddings"])
-        self.assertEqual(json.loads(TEI.bodies[0]), self.embeddings())
+        self.assertEqual(EmbedEngine.asked, ["/v1/embeddings"])
+        self.assertEqual(json.loads(EmbedEngine.bodies[0]), self.embeddings())
         self.assertEqual(TextEngine.asked, [], "the text engine was asked nothing")
 
     def test_no_key_of_any_kind_is_sent_to_it(self):
-        """The client's key is checked at the door and never relayed: TEI has no authentication,
-        and a key passed to it would land in its journal (TEI 1.9.4 prints its arguments)."""
+        """The client's key is checked at the door and never relayed: the lane's engine asks no key,
+        and listens on loopback alone."""
         port = self.spawn(embed_active=True)
         self.ask(port, "/v1/embeddings", self.embeddings())
-        self.assertEqual(TEI.auths, [None])
+        self.assertEqual(EmbedEngine.auths, [None])
 
     def test_without_the_key_the_door_refuses_it_before_anything(self):
         port = self.spawn(embed_active=True)
         status, raw = self.ask(port, "/v1/embeddings", self.embeddings(), key=None)
         self.assertEqual(status, 401)
-        self.assertEqual(TEI.asked, [])
+        self.assertEqual(EmbedEngine.asked, [])
         self.assertEqual(TextEngine.asked, [])
 
     def test_its_engine_silent_is_a_503_to_try_again(self):
-        self.tei.shutdown()
-        self.tei.server_close()
+        self.embed_engine.shutdown()
+        self.embed_engine.server_close()
         port = self.spawn(embed_active=True)
         status, raw = self.ask(port, "/v1/embeddings", self.embeddings())
         self.assertEqual(status, 503)
@@ -187,7 +187,7 @@ class TheRelay(unittest.TestCase):
         port = self.spawn(embed_active=False)
         status, raw = self.ask(port, "/v1/embeddings", self.embeddings())
         self.assertEqual(status, 400, "the text engine's own answer, as on a box without the lane")
-        self.assertEqual(TEI.asked, [])
+        self.assertEqual(EmbedEngine.asked, [])
         self.assertIn("/v1/embeddings", TextEngine.asked)
 
     def test_the_port_is_read_where_the_lane_poses_it(self):
@@ -201,17 +201,17 @@ class TheRelay(unittest.TestCase):
         unit = d / "qwen38-embed.service"
         unit.write_text("[Service]\n"
                         "ExecStart=/usr/bin/docker run --rm --name qwen38-embed "
-                        f"--hostname 127.0.0.1 --port {self.tei.server_port}\n")
+                        f"--host 127.0.0.1 --port {self.embed_engine.server_port}\n")
         port = self.spawn(embed_active=True, embed_upstream=False, unit_file=unit)
         status, raw = self.ask(port, "/v1/embeddings", self.embeddings())
         self.assertEqual(status, 200, raw[:200])
-        self.assertEqual(TEI.asked, ["/v1/embeddings"])
+        self.assertEqual(EmbedEngine.asked, ["/v1/embeddings"])
 
     def test_no_other_route_goes_to_its_engine(self):
         port = self.spawn(embed_active=True)
         self.ask(port, "/v1/chat/completions", {"model": "qwen3.8-27b", "messages": []})
         self.ask(port, "/v1/models")
-        self.assertEqual(TEI.asked, [], "the embeddings engine is asked nothing but its route")
+        self.assertEqual(EmbedEngine.asked, [], "the embeddings engine is asked nothing but its route")
         self.assertIn("/v1/chat/completions", TextEngine.asked)
         self.assertIn("/v1/models", TextEngine.asked)
 
