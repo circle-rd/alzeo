@@ -7504,9 +7504,13 @@ def job_delete_runtime(job: Job):
 # and the flash lane's launcher (the user's file). Their switch rewrites only the target; a lane beside them takes its
 # new unit from its switch, which renders it and fetches its checkpoint (code review of v1.52.0)
 PENDING_UNITS = ("qwen38-sglang.service", "qwen38-flash.service")
+# and the embeddings lane's, which no switch drives (a lane beside every lane): its Load prepares what its new unit
+# reads, then this puts that unit in place the same way, from its own fixed staging path by its exact sudoers line.
+# TEI reads its snapshot as it is, so it is none of PENDING_UNITS, whose checkpoint the pose patches (code review of
+# v1.60.0: the action refused it, 400 "invalid unit", and its Load stopped there)
 ACTIONS["apply_pending"] = {
     "danger": "medium",
-    "params": {"unit": list(PENDING_UNITS)},
+    "params": {"unit": list(PENDING_UNITS) + [EMBED_UNIT]},
     "argv": None,
     "timeout": 180,
 }
