@@ -33,10 +33,10 @@
 # and llama.cpp's converter refuses it (issue llama.cpp 20055, closed as not planned): the
 # community GGUF conversions record the causal Qwen3 attention, which embeds wrong vectors
 # unless llama-server is told otherwise with --override-kv qwen3.attention.causal=bool:false
-# (x42en's finding in discussion #69, 2026-11-19, on the GPU of his own GB10, with the F16 GGUF
+# (x42en's finding in discussion #69, 2026-11-19, on the GPU of their own GB10, with the F16 GGUF
 # of bowang0911's conversion: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000
 # tokens/s in 2.6 GB at an 8K context). That GPU path is not yet the lane: on the reference box,
-# 2026-11-24, a request of several texts came back with every value null (NaN), with his flags,
+# 2026-11-24, a request of several texts came back with every value null (NaN), with their flags,
 # with -fa off and with -np 1, and a new CUDA context beside the 27B failed at its start with
 # "CUDA error: out of memory" on a fragmented memory (docs/embed-lane.md).
 #

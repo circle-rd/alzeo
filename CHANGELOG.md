@@ -4,7 +4,7 @@
 
 Embeddings arrive as a lane of their own, for indexing beside whichever lane serves: one more
 route, `/v1/embeddings`, on the proxy's port and with the box's key. x42en asked for it in
-[discussion #69](https://github.com/hasso5703/alzeo/discussions/69), with the model he indexes
+[discussion #69](https://github.com/hasso5703/alzeo/discussions/69), with the model they index
 with, Perplexity's `pplx-embed-v1-0.6b` (decisions 1494 and 1536 of Hasan; installed by default
 as every lane, decision 1564).
 
@@ -46,17 +46,17 @@ as every lane, decision 1564).
   the diagnostics bundle. The cockpit's sudoers gains the five `systemctl` lines of its unit; the
   server allows `enable` for this unit alone.
 - **The GPU path: not yet.** x42en, who asked for the lane and chose its model, also published how
-  he serves it on the GPU of his own GB10: llama.cpp's server, the F16 GGUF of bowang0911's
-  conversion he pinned (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and
-  `--override-kv qwen3.attention.causal=bool:false`, his finding, without which the vectors are
+  they serve it on the GPU of their own GB10: llama.cpp's server, the F16 GGUF of bowang0911's
+  conversion they pinned (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and
+  `--override-kv qwen3.attention.causal=bool:false`, their finding, without which the vectors are
   wrong (his measures: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000 tokens/s
   in 2.6 GB at an 8K context). On the reference box (2026-11-24) it does not hold yet: a request
-  of several texts came back with every value of every vector null (NaN), with his flags, with
+  of several texts came back with every value of every vector null (NaN), with their flags, with
   `-fa off` and with `-np 1`; and a new CUDA context beside the 27B that serves failed at its
   start with "CUDA error: out of memory" when the memory was fragmented (NV_ERR_NO_MEMORY from
   `kgrctxAllocMainCtxBuffer` in the kernel's log). So the lane serves TEI on the CPU, as the
   project's answer of 2026-11-23 provided for ("if it holds"); docs/embed-lane.md gives both
-  findings and his figures.
+  findings and their figures.
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and

@@ -25,10 +25,10 @@ attention, which embeds wrong vectors unless llama-server is told otherwise with
 ## The GPU path: not yet
 
 x42en asked for this lane in [discussion #69](https://github.com/hasso5703/alzeo/discussions/69), with the
-model he indexes with, and then published how he serves it on the GPU of his own GB10 (2026-11-19):
+model they index with, and then published how they serve it on the GPU of their own GB10 (2026-11-19):
 llama.cpp's server, on the image the repo pins for its llama.cpp lanes (b12316), the F16 GGUF of
 bowang0911's conversion (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and the override above,
-which is his finding. His measures, on his box: cosine 0.58 against TEI without the override, 0.9994
+which is their finding. Their measures, on their box: cosine 0.58 against TEI without the override, 0.9994
 with it, about 20,000 tokens/s in 2.6 GB at an 8K context, and a chat decode slowed by 19 % beside one
 batch of embeddings (39 % beside four). The project answered there on 2026-11-23 that this path would
 become the lane "if it holds".
@@ -36,7 +36,7 @@ become the lane "if it holds".
 On the reference box, on 2026-11-24, it does not hold yet:
 
 - **A request of several texts came back with every value of every vector null** (NaN, which JSON
-  writes null), with his flags as published, with `-fa off` and with `-np 1`. The same texts sent one
+  writes null), with their flags as published, with `-fa off` and with `-np 1`. The same texts sent one
   by one came back finite and of norm 1, but for one of the ten, null alone too.
 - **A new CUDA context beside the 27B that serves failed at its start** when the memory was
   fragmented: llama-server stopped on "CUDA error: out of memory" in `ggml_cuda_init`, and the kernel

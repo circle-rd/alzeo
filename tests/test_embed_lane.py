@@ -422,7 +422,7 @@ class TheLlamaCppPathIsSaidWhole(unittest.TestCase):
     """The lane's pages said the GGUF conversions of the model "force the causal Qwen3 attention,
     which embeds wrong vectors", and stopped there. x42en showed in discussion #69 (2026-11-19)
     that llama-server serves them right with --override-kv qwen3.attention.causal=bool:false
-    (cosine 0.58 against TEI without it, 0.9994 with it, on the GPU of his own GB10), and the
+    (cosine 0.58 against TEI without it, 0.9994 with it, on the GPU of their own GB10), and the
     project's answer of 2026-11-23 there takes that path as the lane's once reproduced on the
     reference box. Each page that explains the choice of TEI names the override, who found it,
     and that the path is not yet the lane (the review of v1.60.0; tried on the reference box on
@@ -449,7 +449,7 @@ class TheGpuPathIsNotYet(unittest.TestCase):
     on 2026-11-24 and does not hold there yet: a request of several texts came back with every value
     null, and a new CUDA context beside the 27B failed at its start on a fragmented memory. The lane
     serves TEI on the CPU, and its pages say why, with those two findings, x42en credited for the
-    request, the model, the GGUF he pinned, the override and his measures; and that a 64 GB DGX Spark
+    request, the model, the GGUF they pinned, the override and their measures; and that a 64 GB DGX Spark
     refuses the lane, as every lane never run on one (eabf43ef)."""
 
     PAGES = {

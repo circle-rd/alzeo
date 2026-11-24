@@ -46,9 +46,9 @@ start of a task, the queries of an agent beside it, on the CPU, contending with 
 own card documents the engine: TEI serves its ONNX export with its ORT backend, 3.4 times as fast as its
 candle backend on the safetensors, which the lane keeps should ORT not start.
 
-The GPU path is not yet the lane: x42en asked for the lane in discussion #69, with this model, and serves it with llama.cpp on the GPU of his own GB10, from the F16 GGUF
-of bowang0911's conversion and with `--override-kv qwen3.attention.causal=bool:false`, his finding (cosine
-0.9994 against TEI with it, 0.58 without, his measures). On the reference box it does not hold yet: a
+The GPU path is not yet the lane: x42en asked for the lane in discussion #69, with this model, and serves it with llama.cpp on the GPU of their own GB10, from the F16 GGUF
+of bowang0911's conversion and with `--override-kv qwen3.attention.causal=bool:false`, their finding (cosine
+0.9994 against TEI with it, 0.58 without, their measures). On the reference box it does not hold yet: a
 request of several texts came back with every value null, and a new CUDA context beside the 27B failed at
 its start with "CUDA error: out of memory" when the memory was fragmented ([the lane's page](../embed-lane.md)
 says more).
