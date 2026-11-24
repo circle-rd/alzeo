@@ -76,6 +76,10 @@ as every lane, decision 1564).
   proof asked the container that ran before the run: a lane serving older files than the run
   installed restarts first; and, found while fixing the first, its Load window warned that agent
   clients on :30001 lose their engine, which its Load, stopping nothing, never does.
+- **Also**: oc-fit-limits.py read the first line of an empty `opencode.major` as `[0]` of no lines, an IndexError
+  its `except OSError` let through, at import: the whole tool failed, the cockpit's fit after a boot with it. An
+  empty marker is now the default OpenCode, as a missing one is (`tests/test_oc_fit_limits.py`, check 9, fails on
+  the code before).
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
