@@ -1346,6 +1346,14 @@ def embed_unit_model(text: str):
     return m.group(1).replace("--", "/", 1) if m else None
 
 
+def embed_unit_files(text: str) -> list:
+    """The files the embeddings lane's unit checks before its engine starts, where it checks them: its
+    ExecStartPre names the snapshot on the host and each file of it TEI reads (snap="..."; for f in ...; do
+    [ -f "$snap/$f" ]), and its start stops at 78 without any of them. [] for a unit that checks none."""
+    m = re.search(r'snap="([^"]+)"; for f in ([^;]+); do \[ -f "\$snap/\$f" \]', text)
+    return [Path(m.group(1)) / f for f in m.group(2).split()] if m else []
+
+
 def transcribe_serving() -> bool:
     """True while the NVIDIA Nemotron Transcribe lane holds the GPU (from its boot to its stop): it
     serves no text, so the text port is closed and no text action has an engine to talk to."""
@@ -3842,7 +3850,13 @@ def lane_prepared(lane: str):
                           timeout=10).strip().startswith("sha256:")):
             return False
         model = embed_unit_model(text)
-        return bool(model) and served_snapshot(text, model)[0] == "complete"
+        if not (model and served_snapshot(text, model)[0] == "complete"):
+            return False
+        # and every file its unit's preflight checks (the ONNX export TEI's ORT serves, the tokenizer, the
+        # configs): snapshot_complete reads the safetensors alone, and a snapshot without the rest passed for
+        # prepared, so the Load its 78 asks for skipped the fetch and started it into the same 78 (code
+        # review of v1.60.0)
+        return all(f.is_file() for f in embed_unit_files(text))
     if lane in ("flash-local", "ornith-122b", "flash-unsloth", "transcribe", "lfm25", "lfm3", "inkling"):
         # its image is pulled as published, by digest: the one digest its unit names (FP4-Local's and Ornith's one,
         # llama.cpp's for the Unsloth GGUF and NVIDIA Nemotron Transcribe lanes, the 27B's for the LFM2.5 lane, whose

@@ -78,11 +78,19 @@ class Base(unittest.TestCase):
     def install_unit(self):
         self.unit.write_text(self.unit_text)
 
-    def whole_model(self):
-        """The model whole in the cache its unit mounts: the safetensors TEI reads offline."""
-        snap = self.hf / "hub" / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REV
-        snap.mkdir(parents=True, exist_ok=True)
-        (snap / "model.safetensors").write_bytes(b"weights")
+    def preflight_files(self):
+        """The files the unit's own preflight checks before TEI starts, as its installer renders it."""
+        m = re.search(r'snap="([^"]+)"; for f in ([^;]+); do', self.unit_text)
+        return [Path(m.group(1)) / f for f in m.group(2).split()]
+
+    def whole_model(self, but=()):
+        """The model whole in the cache its unit mounts: every file its preflight checks (the safetensors,
+        the ONNX export TEI's ORT serves, the tokenizer and the configs), those named in `but` left out."""
+        for f in self.preflight_files():
+            if f.name in but:
+                continue
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"x")
 
     def show(self, active):
         """run() as collect_lifecycle sees it: systemd's answer for the embed unit alone."""
@@ -176,6 +184,23 @@ class ItsPreparation(Base):
         self.whole_model()
         self.ck.run = lambda argv, **kw: ""
         self.assertFalse(self.ck.lane_prepared("embeddings"), "TEI's image is not pulled yet")
+
+    def test_a_snapshot_short_of_a_file_its_preflight_checks_is_not_prepared(self):
+        """The safetensors there and the ONNX export or a small file not (a cache another tool filled at the
+        pinned revision, a lane fetched before a pin was added at the same revision): its unit's preflight
+        stops the start at 78, "Load the lane from the cockpit", and the Load read the lane as prepared off
+        the safetensors alone, so it skipped the fetch and started it into the same 78 (code review of
+        v1.60.0). Each file the preflight checks holds the Load's preparation back until it is there."""
+        self.ck.run = self.image_here
+        self.assertEqual(len(self.preflight_files()), 12, self.preflight_files())
+        for gone in ("model.onnx_data", "tokenizer.json", "model.safetensors"):
+            with self.subTest(gone=gone):
+                shutil.rmtree(self.hf, ignore_errors=True)
+                self.whole_model(but=(gone,))
+                self.assertFalse(self.ck.lane_prepared("embeddings"), f"{gone} is not in the snapshot")
+        shutil.rmtree(self.hf, ignore_errors=True)
+        self.whole_model()
+        self.assertTrue(self.ck.lane_prepared("embeddings"))
 
 
 HELPERS = r"""
