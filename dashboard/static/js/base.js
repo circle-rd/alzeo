@@ -1181,10 +1181,12 @@ async function runJourney(){
       if (st.name === 'unit' && st.params.verb !== 'start'){
         if (isImageLane(st.params.unit)) IMG_INTERRUPTED_AT.t = Date.now();
         if (st.params.unit === VIDEO_UNIT) VID_INTERRUPTED_AT.t = Date.now();
-        // the next start is refused until the stopped lane reads down: wait for it.
+        // the next start is refused until the stopped lane reads down: wait for it, after a stop alone. An enable
+        // stops nothing and a restart brings its lane back up: neither reads down, and the wait held the next
+        // step, or the end of the Load, its whole 90 s (code review of v1.60.0).
         // A dry run never moves the engine state, so the wait would burn its whole
         // budget on every stop step and read as a stuck journey.
-        if (!F.config.dry_run) await waitFor(() => { const e = engines()[st.params.unit]; return !e || UNIT_DOWN.has(e.state); }, 90000);
+        if (st.params.verb === 'stop' && !F.config.dry_run) await waitFor(() => { const e = engines()[st.params.unit]; return !e || UNIT_DOWN.has(e.state); }, 90000);
       }
     }
   } catch (e) {   // an error in the page itself: the chain stops where it was, said like a failed step

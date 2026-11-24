@@ -288,6 +288,36 @@ class ItsLoadStopsNothing(unittest.TestCase):
         self.assertIn("Start", r["steps"][3])
 
 
+class ItsLoadWaitsOnlyAfterAStop(unittest.TestCase):
+    """The Load runs its steps one after the other, and after a step that stops a lane it waits for that lane to
+    read down, since a start of another one is refused until then. It waited after every step of a unit whose verb
+    was not "start": the enable of the lane's Load, on a lane already running, held the next step for its whole
+    90 s, the lane never going down (code review of v1.60.0)."""
+
+    def test_the_step_after_its_enable_runs_at_once(self):
+        r = pagejs.run(self, HELPERS + r"""
+        let jobs = 0;
+        __fetch = async url => url === '/api/csrf' ? __response(200, {token: 't'})
+          : url === '/api/action' ? __response(202, {job: 'j' + (++jobs)})
+          : new Promise(() => {});
+        const units = JSON.parse(JSON.stringify(UNITS.units));
+        feed({config: CONFIG, units: {units}, lanes_ready: {embeddings: true},
+              update: {stale_engines: {'qwen38-embed.service': 'Its unit changed (what it runs and how)'}},
+              lifecycle: life({'qwen38-sglang.service': eng('ready'),
+                               'qwen38-embed.service': eng('ready', {target: 'embeddings', kind: 'embed'})})});
+        askJourney('embeddings');
+        const steps = [...$('sh-journey').children].map(li => li.textContent);
+        $('sh-go').click(); await __settle(); await __advance(1000);
+        feed({job: {current: null, recent: [{id: 'j1', action: 'unit', status: 'done', rc: 0, elapsed: 1}]}});
+        await __advance(2000); await __settle(); await __advance(2000);
+        report({steps, verbs: __fetches.filter(f => f.url === '/api/action').map(f => JSON.parse(f.init.body).params.verb)});
+        """)
+        self.assertEqual(len(r["steps"]), 2, r["steps"])
+        self.assertIn("Enable", r["steps"][0])
+        self.assertEqual(len(r["verbs"]), 2, f"the step after the enable waited for the lane to stop: {r}")
+        self.assertEqual(r["verbs"][0], "enable")
+
+
 class ItIsNeverTheLaneThatServes(unittest.TestCase):
     """The lane runs beside whichever lane serves, on the CPU: it is no lane of the GPU's turn. Its card and its
     state are in the lifecycle like any lane's, and the page took it for the lane that serves when no lane of the

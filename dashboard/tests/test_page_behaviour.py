@@ -2444,6 +2444,38 @@ class TheLoadWindowFollowsAStepToItsEnd(unittest.TestCase):
         self.assertEqual(r["after"]["actions"], ["switch"], r["after"])
 
 
+class ALoadThatEndsOnARestartEndsWithIt(unittest.TestCase):
+    """After a step of a unit whose verb was not "start", the Load waited for its lane to read down, the wait a
+    stop needs before another lane may start: a restart brings its lane back up, so the Load that applies an
+    update, one restart, stayed "running" its whole 90 s after the restart had run, every other action held
+    meanwhile (code review of v1.60.0)."""
+
+    def test_the_load_is_done_once_its_restart_ran(self):
+        r = run(self, r"""
+        let jobs = 0;
+        __fetch = async url => url === '/api/csrf' ? __response(200, {token: 't'})
+          : url === '/api/action' ? __response(202, {job: 'j' + (++jobs)})
+          : new Promise(() => {});
+        const units = JSON.parse(JSON.stringify(UNITS));
+        units.units['qwen38-sglang.service'] = {active: 'inactive', enabled: 'disabled'};
+        units.units['qwen38-nemotron.service'] = {active: 'active', enabled: 'enabled'};
+        feed({config: CONFIG, units,
+              update: {installed: 'v1.35.0', stale_engines: {'qwen38-nemotron.service': 'Its unit changed (what it runs and how)'}},
+              lifecycle: life({'qwen38-nemotron.service': eng('ready', {target: 'nemotron'}),
+                               'qwen38-sglang.service': eng('stopped', {target: 'stock'})})});
+        askJourney('nemotron');
+        const steps = [...$('sh-journey').children].map(li => li.textContent);
+        $('sh-go').click(); await __settle(); await __advance(1000);
+        feed({job: {current: null, recent: [{id: 'j1', action: 'unit', status: 'done', rc: 0, elapsed: 3}]}});
+        await __advance(2000); await __settle(); await __advance(2000);
+        report({steps, status: txt('sh-status'), running: loadRunning()});
+        """)
+        self.assertEqual(len(r["steps"]), 1, r["steps"])
+        self.assertIn("Restart", r["steps"][0])
+        self.assertFalse(r["running"], r)
+        self.assertTrue(r["status"].startswith("Done."), r)
+
+
 class TheLoadWindowCanBeHiddenWhileItsStepsRun(unittest.TestCase):
     """While a step ran, the load window could not be closed: Cancel was disabled, a click
     outside it and Escape did nothing, and a 20-minute download held the whole page until it
