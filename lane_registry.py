@@ -148,7 +148,7 @@ LANES = {
     "embeddings": {"unit": "qwen38-embed.service", "installer": "install-embeddings.sh", "flags": True, "kind": "embed",
               "engine": "llamacpp", "b12x": False,
               "targets": (), "heavy_64": (),
-              "served": None, "provider": None, "ports": (30028,), "fits_64": True,
+              "served": None, "provider": None, "ports": (30028,), "fits_64": False,
               "title": "pplx-embed v1 0.6B"},
     # install-speech.sh: on the CPU beside any lane, PORT 30024 (SPEECH_PORT) and its recognizer on the
     # next one (ASR_PORT); no switch target, no official name of its own (it is "the speech lane")

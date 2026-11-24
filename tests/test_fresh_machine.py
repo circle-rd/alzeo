@@ -791,11 +791,10 @@ class TheWholeScripts(unittest.TestCase):
         copy.write_text(copy.read_text().replace("/proc/meminfo", str(mem)))
         r, out, record = self.run_install(box, str(copy), QWEN38_MEMINFO=str(mem))
         self.assertIn(wall.WALL, out, out[-800:])
-        self.assertIn("This box is a 64 GB DGX Spark: the lanes that fit it are the Qwen3.8 27B, Nemotron 3.5 Bolt "
-                      "and pplx-embed v1 0.6B here", out)
+        self.assertIn("This box is a 64 GB DGX Spark: the lanes that fit it are the Qwen3.8 27B and Nemotron 3.5 Bolt here", out)
         self.assertIn("Left out, as they need a 128 GB one: image (Qwen-Image 2.1), video (MiniMax-H3), Qwen3.8 Flash-Next, Kolibri-1, "
                       "Nemotron 3.5 Super VL, Qwen3.8 Flash-Next FP4-Local, Ornith 1.5 122B, Qwen3.8 Flash-Next Unsloth GGUF, "
-                      "MiniMax-H3-Image, NVIDIA Nemotron Transcribe, Liquid AI LFM2.5 24B-A2B, Liquid AI LFM3, Inkling 2 Mini.", out)
+                      "MiniMax-H3-Image, NVIDIA Nemotron Transcribe, Liquid AI LFM2.5 24B-A2B, Liquid AI LFM3, Inkling 2 Mini, pplx-embed v1 0.6B.", out)
         self.assertIn("Context mode: native (262144 tokens), the one a 64 GB DGX Spark holds.", out)
         self.assertNotIn("needs a ~121 GB", out)
 

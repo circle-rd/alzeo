@@ -74,6 +74,9 @@ if [ "$MODE" = stage ] && [ -z "${STAGE_OUT:-}" ]; then die "--stage takes the f
 CONFIG_DIR="$HOME/.config/qwen38"
 # shellcheck source=lanes.sh
 . "$HERE/lanes.sh"
+# A 64 GB DGX Spark cannot hold this lane as measured (boxmem.py): no run of it beside Bolt's share of a 64 GB box, the
+# rule of every lane never run there. Refused before anything is fetched; --uninstall still takes away what was put there.
+[ "$ACTION" = uninstall ] || [ "$(box_mem_class)" != 64 ] || lane_fits embeddings || die "The pplx-embed v1 0.6B lane needs a 128 GB DGX Spark, and this box is a 64 GB one."
 # A terminal opened before the account joined the docker group: the run goes on with it (lanes.sh).
 docker_session bash "$HERE/${BASH_SOURCE[0]##*/}" "$@"
 

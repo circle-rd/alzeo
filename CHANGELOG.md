@@ -32,7 +32,8 @@ and 1536 of Hasan; installed by default as every lane, decision 1564).
   GPU memory never holds another lane's start back (`engine-preflight.sh` leaves its container
   out of the engines' remnants). `--with-embeddings` installs it whole and proves it embeds;
   `--no-embeddings` leaves it out of the run that passes it; without a cockpit the summary gives
-  the two commands its Load runs.
+  the two commands its Load runs. A 64 GB DGX Spark refuses it, as every lane never measured on
+  one: the run's summary names it among the lanes left out.
 - **Through the proxy (v6.63, v6.64).** The keepalive proxy relays `POST /v1/embeddings`, and that
   route alone, to the lane while `qwen38-embed.service` is active, after the key check every
   client route has, and sends the engine no key; it reads the lane's port from its unit, so an

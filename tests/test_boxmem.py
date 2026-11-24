@@ -90,9 +90,10 @@ class Fits(Base):
             with self.subTest(lane=lane):
                 self.assertTrue(boxmem.fits(lane, "128"))
 
-    def test_the_64_gb_class_takes_the_27b_bolt_the_speech_and_the_embed_lanes(self):
+    def test_the_64_gb_class_takes_the_27b_bolt_and_the_speech_lanes(self):
+        # not the embed lane: no run of it was measured on a 64 GB box, the rule of the lanes refused there
         got = {lane for lane in boxmem.LANES if boxmem.fits(lane, "64")}
-        self.assertEqual(got, {"27b", "nemotron", "speech", "embeddings"})
+        self.assertEqual(got, {"27b", "nemotron", "speech"})
 
     def test_no_lane_fits_a_box_without_a_class(self):
         self.assertFalse(any(boxmem.fits(lane, None) for lane in boxmem.LANES))

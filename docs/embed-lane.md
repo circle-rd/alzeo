@@ -59,7 +59,8 @@ in and downloads nothing for it, and its first Load pulls llama.cpp's image (abo
 already there on a box that loaded another llama.cpp lane) and fetches the GGUF (1.2 GB, checked against its
 sha256), then enables it at boot and starts it, with no sudo and nothing stopped. `./install.sh
 --with-embeddings` installs it whole now and proves it (one vector of 1024 dimensions and norm 1), and
-`--no-embeddings` leaves it out of the run that passes it.
+`--no-embeddings` leaves it out of the run that passes it. A 64 GB DGX Spark refuses it, as every lane never
+run on one (boxmem.py): no run of it beside Bolt's share of a 64 GB box was measured.
 
 ```bash
 ./prepare-lane.sh embeddings        # llama.cpp's image and the GGUF, with no sudo (the cockpit's first Load runs it)

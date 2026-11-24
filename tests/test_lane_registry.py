@@ -1600,7 +1600,7 @@ class TheCiAndTheTestsSayTheSame(unittest.TestCase):
                        f"{rel}: for lane in (...)", lambda n: isinstance(n.target, ast.Name) and n.target.id == "lane")
         p.same(f"{rel}:{loop.lineno} for lane in (...)", ast.literal_eval(loop.iter), among(SIDE, NOT_64))
         rel = "tests/test_boxmem.py"
-        for fn, want in (("test_the_64_gb_class_takes_the_27b_bolt_the_speech_and_the_embed_lanes", family(fits_64=True)),
+        for fn, want in (("test_the_64_gb_class_takes_the_27b_bolt_and_the_speech_lanes", family(fits_64=True)),
                          ("test_a_64_gb_box_takes_the_27b_in_nvfp4_only",
                           [t for t, x in TARGET_LANE.items() if LANES[x]["fits_64"] and t not in LANES[x]["heavy_64"]])):
             lit = py_find(py_function(rel, fn), ast.Call, f"{rel}: {fn}'s assertEqual(got, {{...}})",
