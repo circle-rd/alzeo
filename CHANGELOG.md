@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.59.1 (2026-11-25): opencode's free models in the Agent tab again
+
+On OpenCode 2, the Agent tab's model picker no longer listed opencode's own hosted provider and its free models
+(big-pickle and the others), which 1.x lists beside the box's lanes: from v1.56.0, the config install.sh generates for
+OpenCode 2 denied that provider (`policies`, `provider.use` on `opencode`), a choice nobody had made. As in 1.x, for
+everyone (decision 1595, 2026-11-25).
+
+- **The generated config denies no provider**: opencode's hosted provider is listed again with its free models (ten on
+  2026-11-25) beside this box's, in the Agent tab and in `oc`. The default model and the small model stay the box's
+  lane, so nothing leaves the box unless a cloud model is picked by hand. Measured on 2.3.2 in a sandbox, with a trap
+  in the hosted provider's place: a session on the default model sent its turn, its title and its compaction to the
+  box's provider and nothing to the trap; a turn on `opencode/big-pickle` picked by hand reached the trap, its title
+  still went to the box's provider; and a real call to `opencode/big-pickle` answered.
+- **An update takes the deny out of the copy**: a fresh install of v1.56.0 to v1.59.0 copied the generated config,
+  deny included, as the user's global config, which opencode reads too (measured: with the deny there, the free models
+  stay hidden whatever the generated config says). `oc-merge-limits.py --remove-provider-deny` takes it out when
+  `policies` holds exactly that deny, after a backup; a policy of your own stays, and the install says so. The Agent
+  tab's server restarts on that change, as on any change of either config.
+- **To keep them out**: `"disabled_providers": ["opencode"]` in `~/.config/opencode/opencode.json`. 2.x reads it as
+  the same deny (`config/normalize.ts` of 2.3.2), 1.x as it always has, and no install touches that key.
+- Unchanged: `share: "disabled"`, `websearch: false`, `update: "disable"` and the shell and webfetch deny rules of the
+  generated config; the config purge of `uninstall.sh --yes` still counts a copy holding the old deny as this box's.
+
+Docs: docs/opencode.md (the OpenCode 2 section).
+
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window
 
 Thinking Machines' Inkling 2 Mini (Apache-2.0, released on 2026-11-20) becomes a lane of every box, as the other lanes
