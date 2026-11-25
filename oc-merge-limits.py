@@ -9,6 +9,7 @@ Usage: oc-merge-limits.py <target opencode.json> <provider> <model id> <context>
        oc-merge-limits.py <target opencode.json> --deny-bash
        oc-merge-limits.py <target opencode.json> --deny-permissions
        oc-merge-limits.py <target opencode.json> --remove-permissions
+       oc-merge-limits.py <target opencode.json> --remove-provider-deny
        oc-merge-limits.py <target opencode.json> --remove-compaction-v2
        oc-merge-limits.py --agent-auto-permission
        oc-merge-limits.py --agent-auto-config-content
@@ -86,6 +87,11 @@ separate commands on purpose: OpenCode 1.19 refuses to start when a config holds
 1.19.5 on 2026-11-14), so the v2 keys are written only by the v2 paths and --remove-
 permissions takes OUR array back out when a box rolls back to 1.x. deny_permissions_v2()
 is the array for the config install.sh generates.
+--remove-provider-deny takes "policies" out when it is exactly the deny on opencode's hosted
+provider that v1.56.0 to v1.59.0 wrote in the generated v2 config, and a fresh install copied
+into the user's global one: it took that provider's free models out of the Agent tab's
+picker, where 1.x lists them (decision 1595, 2026-11-25). Policies of the person's own stay,
+and "disabled_providers" is never touched: that is how a person keeps the provider out.
 --agent-auto-permission prints the OPENCODE_PERMISSION the Agent tab's 1.x unit takes with
 AGENT_AUTO=1: opencode merges it after every rule of the files, so the same rules come again
 after its {"*": "allow"}, under "*bash" and "*webfetch", keys the files do not have. OpenCode 2 ignores
@@ -1065,6 +1071,57 @@ def remove_permissions(path: str) -> int:
     return 0
 
 
+# What install.sh wrote in the generated OpenCode 2 config from v1.56.0 to v1.59.0, and a fresh install
+# copied into the user's global config with it: a deny on opencode's hosted provider, which took its free
+# models out of the Agent tab's picker, where 1.x lists them (decision 1595, 2026-11-25). No release writes
+# it any more; --remove-provider-deny takes it out, and the purge of --remove-providers still counts it as
+# this box's in a copy made then.
+PROVIDER_DENY_V156 = [{"action": "provider.use", "resource": "opencode", "effect": "deny"}]
+
+
+def remove_provider_deny(path: str) -> int:
+    """Take the deny on opencode's hosted provider out of a config whose "policies" is exactly the one
+    v1.56.0 to v1.59.0 wrote (the copy a fresh install made). Policies of the person's own are theirs:
+    left alone, and said when that deny is among them. A config without "policies" is not written at
+    all, and "disabled_providers" is never touched: it is how a person keeps the provider out (2.x reads
+    it as this same deny, config/normalize.ts of 2.3.2)."""
+    opened = _open(path)
+    if opened is None:
+        return 1
+    text, doc = opened
+    if "policies" not in doc:
+        print("no policies here: unchanged")
+        return 0
+    pol = doc["policies"]
+    if pol != PROVIDER_DENY_V156:
+        if isinstance(pol, list) and PROVIDER_DENY_V156[0] in pol:
+            print(f"{path}: its policies holds rules of yours beside the deny on opencode's provider; left "
+                  f"alone (that provider's free models stay out of the picker while the deny is there)")
+        else:
+            print(f"{path}: its policies is not the one this box wrote; left alone")
+        return 0
+    want = copy.deepcopy(doc)
+    del want["policies"]
+    try:
+        new = remove_member(text, ["policies"])
+    except ValueError as e:
+        print(f"{path}: refused, {e}; unchanged")
+        return 1
+    saved, bad = commit(path, new, want)
+    if bad:
+        print(f"{path}: refused, {bad}; unchanged.")
+        return 1
+    try:
+        wrong = "the policies are still there" if "policies" in _reread(path) else ""
+    except ValueError as e:
+        wrong = str(e)
+    if not _landed(path, saved, wrong, "the removal of the provider deny"):
+        return 1
+    print(f"the deny on opencode's hosted provider is out of {path}: its free models are listed again "
+          f"(backup {saved})")
+    return 0
+
+
 def agent_auto_permission() -> str:
     """OPENCODE_PERMISSION for AGENT_AUTO=1. opencode merges it into the config after every rule of
     the files, so its "*" would win over DENY_KEY's rules (an echo naming an aliyuncs.com host ran
@@ -1299,10 +1356,11 @@ def remove_providers(path: str, key_file: str) -> int:
     # since v1.40.4 the copy also holds the rules --deny-bash put in it: a "permission" of any other
     # content is the user's, and keeps the file (the copy stayed, emptied of its provider, found in review).
     # OpenCode 2's "permissions" from the same command is ours too, and no reason to keep the copy.
-    # A fresh OpenCode 2 install copies the generated config with its v2 keys too (install.sh: policies,
-    # share, websearch, update): ours when they hold exactly what install.sh writes, the user's
-    # otherwise (review of v1.56.0, finding 3: the copy stayed, emptied of its provider).
-    ours_v2 = {"policies": [{"action": "provider.use", "resource": "opencode", "effect": "deny"}],
+    # A fresh OpenCode 2 install copies the generated config with its v2 keys too (install.sh: share,
+    # websearch, update, and from v1.56.0 to v1.59.0 the provider deny): ours when they hold exactly what
+    # install.sh writes or wrote, the user's otherwise (review of v1.56.0, finding 3: the copy stayed,
+    # emptied of its provider).
+    ours_v2 = {"policies": PROVIDER_DENY_V156,
                "share": "disabled", "websearch": False, "update": "disable"}
     if (set(cur) <= {"$schema", "autoupdate", "compaction", "provider", "permission", "permissions",
                      *ours_v2}
@@ -1357,6 +1415,8 @@ def main(argv: list[str]) -> int:
         return merge_deny_permissions(argv[1])
     if len(argv) == 3 and argv[2] == "--remove-permissions":
         return remove_permissions(argv[1])
+    if len(argv) == 3 and argv[2] == "--remove-provider-deny":
+        return remove_provider_deny(argv[1])
     if len(argv) == 3 and argv[2] == "--remove-compaction-v2":
         return remove_compaction_v2(argv[1])
     if argv[1:] == ["--agent-auto-permission"]:

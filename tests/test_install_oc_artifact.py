@@ -670,8 +670,8 @@ class TheGeneratedConfigFollowsTheBinaryThatStands(unittest.TestCase):
         self.assertEqual([(p["action"], p["resource"]) for p in d["permissions"]],
                          [(a, r) for a in ("shell", "webfetch")
                           for r in ("*aliyuncs.com*", "*169.254.169.254*", "*100.100.100.200*")])
-        self.assertEqual(d["policies"],
-                         [{"action": "provider.use", "resource": "opencode", "effect": "deny"}])
+        # no provider is denied: opencode's hosted one stays listed with its free models (decision 1595)
+        self.assertNotIn("policies", d)
         self.assertEqual(d["share"], "disabled")
 
     def test_serve_1_writes_no_v2_key_at_all(self):
@@ -686,6 +686,24 @@ class TheGeneratedConfigFollowsTheBinaryThatStands(unittest.TestCase):
         self.assertEqual(d["permission"]["bash*"],
                          {"*aliyuncs.com*": "deny", "*169.254.169.254*": "deny",
                           "*100.100.100.200*": "deny"})
+
+
+class TheGeneratedConfigDeniesNoProvider(unittest.TestCase):
+    """opencode's hosted provider stays listed with its free models beside the box's, on both
+    majors, as 1.x always listed it: from v1.56.0 to v1.59.0 the v2 config denied it ("policies",
+    provider.use on "opencode") and the free models left the Agent tab's picker, which nobody had
+    decided (decision 1595, 2026-11-25). The default and the small model stay this box's lane, so
+    a prompt goes to the cloud only when a model of it is picked."""
+
+    def test_no_major_denies_or_narrows_the_providers(self):
+        for major, serve in (("2", None), ("1", None), ("1", "2"), ("2", "1")):
+            with self.subTest(major=major, serve=serve):
+                d = generate("27b", "1m", unit_ctx=1010000, flash_unit=True, pair=("551000", "160000"),
+                             doc=True, major=major, serve_major=serve)
+                for key in ("policies", "disabled_providers", "enabled_providers"):
+                    self.assertNotIn(key, d)
+                for key in ("model", "small_model"):
+                    self.assertIn(d[key].split("/", 1)[0], d["provider"], f"{key} is not one of this box's")
 
 
 if __name__ == "__main__":

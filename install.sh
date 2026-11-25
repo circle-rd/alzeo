@@ -3607,9 +3607,13 @@ if os.environ.get("OC_DENY") is not None:
     doc["permission"] = json.loads(os.environ["OC_DENY"])
 if os.environ.get("OC_DENY_V2") is not None and os.environ.get("OC_MAJOR") == "2":
     doc["permissions"] = json.loads(os.environ["OC_DENY_V2"])
-    # the cloud and the outside services, cut for the Agent tab (measured 2026-11-14:
-    # without policies the OpenCode provider and its free models answer on /api/model)
-    doc["policies"] = [{"action": "provider.use", "resource": "opencode", "effect": "deny"}]
+    # the outside services, cut for the Agent tab: session sharing and the web search tool.
+    # opencode's own hosted provider stays listed, with its free models, beside this box's,
+    # as 1.x lists it: v1.56.0 to v1.59.0 denied it here ("policies", provider.use) and its
+    # free models left the Agent tab's picker (decision 1595, 2026-11-25). The default and
+    # the small model above stay this box's lane, so a prompt goes to the cloud only when a
+    # model of it is picked; "disabled_providers": ["opencode"] in the user's own config
+    # keeps it out (2.x reads it as that same deny, config/normalize.ts of 2.3.2).
     doc["share"] = "disabled"
     doc["websearch"] = False
 # With the version pinned, opencode looks for no update at all: false, the JSON boolean
@@ -3681,6 +3685,10 @@ else
   if [ "${OC_SERVE_MAJOR:-1}" = "2" ]; then
     python3 "$REPO_DIR/oc-merge-limits.py" "$OC_USER_CFG" --deny-permissions || true
   fi
+  # a fresh install of v1.56.0 to v1.59.0 copied the generated config here with its deny on
+  # opencode's hosted provider, which kept that provider's free models out of the Agent tab's
+  # picker (decision 1595): only that exact deny goes, and a policy of the user's own stays
+  python3 "$REPO_DIR/oc-merge-limits.py" "$OC_USER_CFG" --remove-provider-deny || true
 fi
 # An existing opencode.json keeps the user's other providers, but its limits for
 # THIS lane must follow the served engine (v1.5.2: a flash conversation allowed
