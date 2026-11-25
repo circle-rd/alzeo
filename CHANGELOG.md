@@ -12,18 +12,31 @@ everyone (decision 1595, 2026-11-25).
   lane, so nothing leaves the box unless a cloud model is picked by hand. Measured on 2.3.2 in a sandbox, with a trap
   in the hosted provider's place: a session on the default model sent its turn, its title and its compaction to the
   box's provider and nothing to the trap; a turn on `opencode/big-pickle` picked by hand reached the trap, its title
-  still went to the box's provider; and a real call to `opencode/big-pickle` answered.
+  still went to the box's provider; and a real call to `opencode/big-pickle` answered. Its server opened no
+  connection off the box in the first 40 seconds after it started, with the deny or without it (traced).
+- **The default always names a model of the config**: 2.x falls back without a word to the first model it lists, a
+  hosted one, when it cannot find its default (measured on 2.3.2: `opencode/tidepool-alpha-free` took the turn and the
+  title of a config whose default named a provider it did not have; a key file it cannot read only gets a warning).
+  The generated config's `model` and `small_model` already named one of its own models on every lane and every boot;
+  a test now holds it there (found by the code review of this release).
 - **An update takes the deny out of the copy**: a fresh install of v1.56.0 to v1.59.0 copied the generated config,
   deny included, as the user's global config, which opencode reads too (measured: with the deny there, the free models
-  stay hidden whatever the generated config says). `oc-merge-limits.py --remove-provider-deny` takes it out when
-  `policies` holds exactly that deny, after a backup; a policy of your own stays, and the install says so. The Agent
-  tab's server restarts on that change, as on any change of either config.
+  stay hidden whatever the generated config says). `oc-merge-limits.py --remove-provider-deny` takes it out, after a
+  backup, when the file is still that copy: `policies` exactly that deny, beside the `share: "disabled"` and
+  `websearch: false` the same lines wrote, whether the file still lists this box's providers or a purge took them out.
+  Any other deny on that provider is yours and stays, said in a NOTE; a file that names no `policies` is not read at
+  all, and nothing is said. The Agent tab's server restarts on that change, as on any change of either config.
 - **To keep them out**: `"disabled_providers": ["opencode"]` in `~/.config/opencode/opencode.json`. 2.x reads it as
   the same deny (`config/normalize.ts` of 2.3.2), 1.x as it always has, and no install touches that key.
 - Unchanged: `share: "disabled"`, `websearch: false`, `update: "disable"` and the shell and webfetch deny rules of the
   generated config; the config purge of `uninstall.sh --yes` still counts a copy holding the old deny as this box's.
+- Tests: `tests/test_oc_provider_deny.py` (the removal, the copy told from a deny of your own, install.sh's own lines on
+  a v1.59.0 copy, on a copy a purge emptied of its providers and on a config without `policies`), the generated config
+  on both majors, its default on every lane and boot, the purge on copies with and without the old deny. Each failed
+  on the code before it, but the default's, which locks what already held.
 
-Docs: docs/opencode.md (the OpenCode 2 section).
+Docs: docs/opencode.md (the OpenCode 2 section), SECURITY.md and docs/agents-and-network.md (the hosted models the
+Agent tab lists, and what picking one sends).
 
 ## v1.59.0 (2026-11-24): the Inkling 2 Mini lane on SGLang, its KV cache holding its whole 1M window
 

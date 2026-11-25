@@ -89,9 +89,11 @@ permissions takes OUR array back out when a box rolls back to 1.x. deny_permissi
 is the array for the config install.sh generates.
 --remove-provider-deny takes "policies" out when it is exactly the deny on opencode's hosted
 provider that v1.56.0 to v1.59.0 wrote in the generated v2 config, and a fresh install copied
-into the user's global one: it took that provider's free models out of the Agent tab's
-picker, where 1.x lists them (decision 1595, 2026-11-25). Policies of the person's own stay,
-and "disabled_providers" is never touched: that is how a person keeps the provider out.
+into the user's global one, beside the "share" and "websearch" values written with it: it took
+that provider's free models out of the Agent tab's picker, where 1.x lists them (decision 1595,
+2026-11-25). Any other deny on that provider stays (a NOTE, rc 1), other policies of the
+person's own stay, and "disabled_providers" is never touched: that is how a person keeps the
+provider out.
 --agent-auto-permission prints the OPENCODE_PERMISSION the Agent tab's 1.x unit takes with
 AGENT_AUTO=1: opencode merges it after every rule of the files, so the same rules come again
 after its {"*": "allow"}, under "*bash" and "*webfetch", keys the files do not have. OpenCode 2 ignores
@@ -1077,28 +1079,34 @@ def remove_permissions(path: str) -> int:
 # it any more; --remove-provider-deny takes it out, and the purge of --remove-providers still counts it as
 # this box's in a copy made then.
 PROVIDER_DENY_V156 = [{"action": "provider.use", "resource": "opencode", "effect": "deny"}]
+# what the same lines of install.sh wrote beside that deny, so what the copy holds with it: the same deny
+# without them is a rule of the person's own (review of v1.59.1, finding 2), and it stays
+COPY_V156_MARKS = {"share": "disabled", "websearch": False}
 
 
 def remove_provider_deny(path: str) -> int:
-    """Take the deny on opencode's hosted provider out of a config whose "policies" is exactly the one
-    v1.56.0 to v1.59.0 wrote (the copy a fresh install made). Policies of the person's own are theirs:
-    left alone, and said when that deny is among them. A config without "policies" is not written at
-    all, and "disabled_providers" is never touched: it is how a person keeps the provider out (2.x reads
-    it as this same deny, config/normalize.ts of 2.3.2)."""
+    """Take the deny on opencode's hosted provider out of a config that is still the copy a fresh install of
+    v1.56.0 to v1.59.0 made: its "policies" exactly that deny, beside the "share" and "websearch" values the
+    same lines wrote. Any other deny on that provider stays, said in a NOTE, rc 1: the free models stay out
+    of the picker while it is there. Other policies are the person's, left alone, rc 0. A config without
+    "policies" is not written at all, and "disabled_providers" is never touched: it is how a person keeps
+    the provider out (2.x reads it as this same deny, config/normalize.ts of 2.3.2)."""
     opened = _open(path)
     if opened is None:
         return 1
     text, doc = opened
     if "policies" not in doc:
-        print("no policies here: unchanged")
+        print(f"no policies in {path}: unchanged")
         return 0
     pol = doc["policies"]
-    if pol != PROVIDER_DENY_V156:
+    the_copy = all(k in doc and doc[k] == v and type(doc[k]) is type(v) for k, v in COPY_V156_MARKS.items())
+    if pol != PROVIDER_DENY_V156 or not the_copy:
         if isinstance(pol, list) and PROVIDER_DENY_V156[0] in pol:
-            print(f"{path}: its policies holds rules of yours beside the deny on opencode's provider; left "
-                  f"alone (that provider's free models stay out of the picker while the deny is there)")
-        else:
-            print(f"{path}: its policies is not the one this box wrote; left alone")
+            print(f"NOTE: {path}: its policies denies opencode's hosted provider and is not the copy a fresh "
+                  f"install of v1.56.0 to v1.59.0 left (a rule of yours, or a copy you changed): left alone, so "
+                  f"that provider's free models stay out of the picker; take the entry out to list them")
+            return 1
+        print(f"{path}: its policies is not the deny this box wrote: unchanged")
         return 0
     want = copy.deepcopy(doc)
     del want["policies"]

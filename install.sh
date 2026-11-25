@@ -3685,9 +3685,13 @@ else
   if [ "${OC_SERVE_MAJOR:-1}" = "2" ]; then
     python3 "$REPO_DIR/oc-merge-limits.py" "$OC_USER_CFG" --deny-permissions || true
   fi
-  # a fresh install of v1.56.0 to v1.59.0 copied the generated config here with its deny on
-  # opencode's hosted provider, which kept that provider's free models out of the Agent tab's
-  # picker (decision 1595): only that exact deny goes, and a policy of the user's own stays
+fi
+# A fresh install of v1.56.0 to v1.59.0 copied the generated config here with its deny on opencode's
+# hosted provider, which kept that provider's free models out of the Agent tab's picker (decision 1595).
+# That deny goes when the file is still that copy, whether it lists this box's providers or a purge took
+# them out; a deny of the user's own stays, said in a NOTE (oc-merge-limits.py --remove-provider-deny).
+# Only a file that names "policies" at all is read: on every other box nothing runs, and nothing is said.
+if grep -qs '"policies"' "$OC_USER_CFG"; then
   python3 "$REPO_DIR/oc-merge-limits.py" "$OC_USER_CFG" --remove-provider-deny || true
 fi
 # An existing opencode.json keeps the user's other providers, but its limits for

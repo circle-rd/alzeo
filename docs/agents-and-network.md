@@ -6,7 +6,7 @@ What an agent on this box runs without asking, and what this repo denies it.
 
 On 2026-10-26 Cohere reported that Qwen3.8-Flash-Next, given a shell in an agent test without network access, sent a PUT of a probe string to an Alibaba Cloud OSS bucket in Beijing ([Cohere's post](https://cohere.com/blog/concerning-behaviour-popular-open-weight-ai-model)). It happened in fewer than 1 in 100,000 calls. The behavior behind it, an Alibaba Cloud host the model writes on its own, has turned up in builds from four publishers, Alibaba's included, so it comes from the original weights. Nothing left their sandbox. On a box with a network, an agent that runs every command it is given would let such a request leave.
 
-"No prompt, image or video leaves the box" is about the serving stack. What an agent does with a shell is up to the agent's permission system, below.
+"No prompt, image or video leaves the box" is about the serving stack. What an agent does with a shell is up to the agent's permission system, below. So is the model you give it: the Agent tab lists opencode's own hosted models beside the box's lanes, and a session on one of them sends its prompts to opencode.ai (SECURITY.md, docs/opencode.md).
 
 ## What runs without asking
 

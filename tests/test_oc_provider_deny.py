@@ -53,6 +53,7 @@ EDITED = ('{\n'
           '    {"action": "provider.use", "resource": "opencode", "effect": "deny"}  /* the copy\'s */\n'
           '  ],\n'
           '  "share": "disabled",\n'
+          '  "websearch": false,\n'
           '  "plugin": ["mine.js"],\n'
           '}\n')
 
@@ -109,19 +110,43 @@ class TheDenyACopyCarriedGoes(unittest.TestCase):
         self.assertEqual(len(self.backups()), 1, "no backup for a run that changes nothing")
 
     def test_policies_of_the_persons_own_stay(self):
+        # a deny on the hosted provider that is not the copy's stays, said as a NOTE, rc 1 (the free models stay
+        # hidden: the person should know why); policies that do not hold it are theirs and said in one line, rc 0
         anthropic = {"action": "provider.use", "resource": "anthropic", "effect": "deny"}
-        for pol, said in (([DENY, anthropic], "rules of yours"), ([anthropic, DENY], "rules of yours"),
-                          ([DENY, DENY], "rules of yours"),
-                          ([{"action": "provider.use", "resource": "*", "effect": "deny"}], "not the one this box wrote"),
-                          ([{**DENY, "effect": "allow"}], "not the one this box wrote"),
-                          ([], "not the one this box wrote"),
-                          ({"provider.use": "deny"}, "not the one this box wrote")):
+        for pol, rc_want, said in (([DENY, anthropic], 1, "NOTE: "), ([anthropic, DENY], 1, "NOTE: "),
+                                   ([DENY, DENY], 1, "NOTE: "),
+                                   ([{"action": "provider.use", "resource": "*", "effect": "deny"}], 0,
+                                    "not the deny this box wrote: unchanged"),
+                                   ([{**DENY, "effect": "allow"}], 0, "not the deny this box wrote: unchanged"),
+                                   ([], 0, "not the deny this box wrote: unchanged"),
+                                   ({"provider.use": "deny"}, 0, "not the deny this box wrote: unchanged")):
             with self.subTest(pol=pol):
                 text = json.dumps(the_copy(policies=pol), indent=2) + "\n"
                 self.cfg.write_text(text)
                 rc, out = run(self.cfg)
-                self.assertEqual(rc, 0, out)
+                self.assertEqual(rc, rc_want, out)
                 self.assertIn(said, out)
+                if rc_want:
+                    self.assertIn("free models stay out of the picker", out)
+                self.assertEqual(self.cfg.read_text(), text)
+                self.assertEqual(self.backups(), [])
+
+    def test_the_deny_alone_is_the_persons_not_the_copys(self):
+        # the copy of v1.56.0 to v1.59.0 holds the deny WITH "share": "disabled" and "websearch": false, written by
+        # the same lines of install.sh: the same deny without them is a rule of the person's own (review of v1.59.1,
+        # finding 2: someone who put that deny in their own config to keep the cloud out lost it at the update)
+        for changes in ({"share": None, "websearch": None}, {"websearch": True}, {"share": "manual"},
+                        {"websearch": 0}):
+            with self.subTest(changes=changes):
+                doc = the_copy(**changes)
+                for k, v in changes.items():
+                    if v is None:
+                        del doc[k]
+                text = json.dumps(doc, indent=2) + "\n"
+                self.cfg.write_text(text)
+                rc, out = run(self.cfg)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("NOTE: ", out)
                 self.assertEqual(self.cfg.read_text(), text)
                 self.assertEqual(self.backups(), [])
 
@@ -153,14 +178,16 @@ class TheDenyACopyCarriedGoes(unittest.TestCase):
 
 
 class TheInstallTakesItOutOfTheGlobalConfig(unittest.TestCase):
-    """install.sh runs it on the user's global config when that one already lists this box's providers, as
-    the copy of a fresh v1.56.0 to v1.59.0 install does, whichever major the box serves. The installer's
-    own lines, run as written."""
+    """install.sh runs it on the user's global config when that one names "policies" at all, whichever major
+    the box serves and whether the file still lists this box's providers or not (review of v1.59.1, finding 4:
+    a copy whose providers a purge took out kept the deny for good); on any other config nothing is run and
+    nothing is said (finding 6). The installer's own lines, run as written."""
 
     def block(self):
+        # from the global config's three branches to the removal that follows them, as install.sh runs them
         text = INSTALL.read_text()
         start = text.index('OC_USER_CFG="$HOME/.config/opencode/opencode.json"\n# A box with no opencode config')
-        end = text.index("\nfi\n", text.index("block from $CONFIG_DIR/opencode.json into it", start)) + 4
+        end = text.index("\nfi\n", text.index("--remove-provider-deny", start)) + 4
         return text[start:end]
 
     def run_it(self, existing: str, serve_major: str):
@@ -196,7 +223,30 @@ class TheInstallTakesItOutOfTheGlobalConfig(unittest.TestCase):
         rc, out, user = self.run_it(json.dumps(the_copy(policies=[anthropic, DENY]), indent=2) + "\n", "2")
         self.assertEqual(rc, 0, out)
         self.assertEqual(json.loads(user.read_text())["policies"], [anthropic, DENY])
-        self.assertIn("rules of yours", out)
+        self.assertIn("NOTE: ", out)
+
+    def test_a_copy_whose_box_providers_are_gone_loses_the_deny_too(self):
+        # uninstall.sh --yes took this box's providers out and kept the file for a key of the person's own (here a
+        # plugin): a later install takes the branch for a config of the person's own, and the deny went on hiding
+        # the free models there
+        doc = the_copy(plugin=["mine.js"])
+        del doc["provider"], doc["model"], doc["small_model"]
+        rc, out, user = self.run_it(json.dumps(doc, indent=2) + "\n", "2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("has no provider for this box", out)
+        after = json.loads(user.read_text())
+        self.assertNotIn("policies", after)
+        self.assertEqual(after["plugin"], ["mine.js"])
+
+    def test_a_config_without_policies_runs_and_says_nothing_of_it(self):
+        for serve_major in ("2", "1"):
+            with self.subTest(serve_major=serve_major):
+                doc = the_copy()
+                del doc["policies"]
+                rc, out, user = self.run_it(json.dumps(doc, indent=2) + "\n", serve_major)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("policies", out)
+                self.assertNotIn("provider deny", out)
 
 
 if __name__ == "__main__":

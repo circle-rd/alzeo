@@ -705,6 +705,31 @@ class TheGeneratedConfigDeniesNoProvider(unittest.TestCase):
                 for key in ("model", "small_model"):
                     self.assertIn(d[key].split("/", 1)[0], d["provider"], f"{key} is not one of this box's")
 
+    def test_the_default_and_the_small_model_always_name_a_model_of_the_config(self):
+        # Measured on 2.3.2 (2026-11-25, sandbox): a default 2.x cannot find falls back, without a word, to the
+        # first model it lists, a hosted one (opencode/tidepool-alpha-free took the turn and the title). With
+        # opencode's provider listed, this is what keeps every session on the box (review of v1.59.1, finding 1).
+        # Every lane and every boot, and a boot whose unit is gone (the boot then does not move the default).
+        cases = [("27b", {}), ("flash", {})]
+        for lane_unit, lane_boot in (("kolibri_unit", "kolibri_boot"), ("nemotron_unit", "nemotron_boot"),
+                                     ("super_unit", "super_boot"), ("flocal_unit", "flocal_boot"),
+                                     ("ornith_unit", "ornith_boot"), ("unsloth_unit", "unsloth_boot"),
+                                     ("lfm25_unit", "lfm25_boot"), ("lfm3_unit", "lfm3_boot"),
+                                     ("inkling_unit", "inkling_boot")):
+            cases += [("27b", {lane_unit: True, lane_boot: True}), ("27b", {lane_boot: True}),
+                      ("flash", {lane_unit: True, lane_boot: True})]
+        for lane, extra in cases:
+            with self.subTest(lane=lane, **extra):
+                if lane == "27b":
+                    d = generate("27b", "1m", unit_ctx=1010000, flash_unit=True, pair=("551000", "160000"),
+                                 doc=True, major="2", **extra)
+                else:
+                    d = generate("flash", "native", unit_ctx=1010000, doc=True, major="2", **extra)
+                for key in ("model", "small_model"):
+                    pid, mid = d[key].split("/", 1)
+                    self.assertIn(mid, d["provider"].get(pid, {}).get("models", {}),
+                                  f"{key} {d[key]} names no model of the generated config")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
