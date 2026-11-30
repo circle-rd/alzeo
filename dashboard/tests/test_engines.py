@@ -4,6 +4,7 @@ that moves without the table fails here."""
 import importlib.util
 import pathlib
 import re
+import sys
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -17,6 +18,8 @@ def load(name):
     return m
 
 
+sys.path.insert(0, str(REPO))
+import lane_registry  # noqa: E402
 EN = load("engines")
 LC = load("lifecycle")
 
@@ -103,6 +106,30 @@ class WhetherAUnitRunsThePin(unittest.TestCase):
                + assigned("install-nemotron.sh", "NEMOTRON_BASE_IMAGE").split(":")[-1])[:52]
         for unit in ("qwen38-nemotron.service", "qwen38-nemotron-super.service"):
             self.assertEqual(EN.ENGINES[unit]["unit_image"], nem)
+
+
+class EveryPinIsItsInstallers(unittest.TestCase):
+    """Every lane of the registry, with no list to keep: the tests below name theirs, and LFM2.5's and MiniMax-H3-Image's
+    pins were in none (found in an audit, 2026-11-30, the values right)."""
+
+    def test_each_pin_is_in_the_installer_of_its_lane(self):
+        for lane, f in lane_registry.LANES.items():
+            if f["unit"] not in EN.ENGINES:
+                self.assertEqual(f["engine"], "own", lane)
+                continue
+            text = (REPO / f["installer"]).read_text()
+            # an installer that takes another's image reads it there (Ornith's, Super VL's)
+            text += "".join((REPO / s).read_text() for s in re.findall(r'"\$HERE/(install-[a-z0-9-]+\.sh)"', text))
+            pin = EN.ENGINES[f["unit"]]["pin"]
+            with self.subTest(lane=lane):
+                if "@sha256:" in pin:
+                    self.assertIn(pin, text)
+                    continue
+                wheel, _, commit = re.fullmatch(r"sglang\[diffusion\]==(.+)", pin).group(1).partition(" at ")
+                self.assertEqual(assigned(f["installer"], "WHEEL"), wheel)
+                if commit:
+                    self.assertTrue(assigned(f["installer"], "PIN").startswith(commit), assigned(f["installer"], "PIN"))
+                    self.assertIn(EN.ENGINES[f["unit"]]["version"].split()[-1], commit)
 
 
 class EachVersionIsTheOneInstalled(unittest.TestCase):
