@@ -238,6 +238,15 @@ class ADownloadCanBeStoppedFromTheDock(unittest.TestCase):
         self.assertEqual((r["disabled"], r["said"]), (False, True))
 
 
+class WhatASwitchSaysItRewrites(unittest.TestCase):
+    def test_it_names_no_proxy_ceiling_which_follows_the_lane_by_itself(self):
+        # the switch has not written one since v1.18.7: the proxy follows the lane that serves
+        r = run(self, r"""report(['stock', 'fp8', 'flash', 'flash-nvda'].map(t => EXPLAIN.switch({target: t})));""")
+        for said in r:
+            self.assertIn("rewrites its unit", said)
+            self.assertNotIn("ceiling", said)
+
+
 class ASituationTooLongIsSaidBeforeItIsSent(unittest.TestCase):
     def test_the_page_and_the_cockpit_hold_one_limit_in_characters(self):
         cap = int(re.search(r"^SYSTEMONE_MAX_STATE = ([0-9_]+)", (pathlib.Path(__file__).resolve().parents[1] / "cockpit.py").read_text(), re.M).group(1))
