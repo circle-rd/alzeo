@@ -21,6 +21,7 @@ test here, so importing it writes nothing into the developer's own HOME.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -89,6 +90,10 @@ class Sent:
                 return False
 
         return R()
+
+
+PNG_REF = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+           "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 
 class Base(unittest.TestCase):
@@ -185,6 +190,47 @@ class WhatABrowserMayAsk(Base):
         for field in ("width", "height", "num_inference_steps", "n", "background", "seed",
                       "true_cfg_scale", "negative_prompt", "flow_shift", "generator_device"):
             self.assertIn(field, body, field)
+
+
+class AnEmptySeedIsRandom(Base):
+    """The view says "empty is random", and the lanes do not make it so: a call without a seed takes the
+    engine's own constant, 42 for Qwen-Image 2.1 (SamplingParams.seed) and 0 for MiniMax-H3-Image, so every
+    attempt at a prompt was the same picture (issue #77, 2026-11-27). Rolled here, and said in the answer,
+    so that a picture worth keeping can be made again."""
+
+    def seed_sent(self, payload, editing=False):
+        code, out = self.call(payload, editing=editing)
+        self.assertEqual(code, 200, out)
+        if not editing:
+            return json.loads(self.spy.body).get("seed"), out
+        m = re.search(rb'name="seed"\r\n\r\n(\d+)\r\n', self.spy.body)
+        return m and int(m.group(1)), out
+
+    def test_no_seed_sends_another_one_at_each_call_and_the_answer_says_it(self):
+        for editing in (False, True):
+            for empty in ({}, {"seed": None}, {"seed": ""}):
+                with self.subTest(editing=editing, empty=empty):
+                    sent = []
+                    for _ in range(8):
+                        seed, out = self.seed_sent({"prompt": "x", "images": [PNG_REF], **empty}, editing)
+                        self.assertIsInstance(seed, int)
+                        self.assertTrue(0 <= seed < 2 ** 31, seed)
+                        self.assertEqual(out["seed"], seed)
+                        sent.append(seed)
+                    self.assertGreater(len(set(sent)), 1, "eight calls, one seed")
+
+    def test_a_seed_asked_for_goes_as_it_is_and_is_said(self):
+        for editing in (False, True):
+            for asked in (0, 7, 2 ** 40):
+                with self.subTest(editing=editing, seed=asked):
+                    seed, out = self.seed_sent({"prompt": "x", "images": [PNG_REF], "seed": asked}, editing)
+                    self.assertEqual((seed, out["seed"]), (asked, asked))
+
+    def test_several_images_take_one_seed_the_lane_counts_up_from(self):
+        """runtime/pipelines_core/stages/input_validation.py, _generate_seeds: seed, seed + 1 and so on."""
+        seed, out = self.seed_sent({"prompt": "x", "n": 4})
+        self.assertIsInstance(seed, int)
+        self.assertEqual(out["seed"], seed)
 
 
 class TheEditingPath(Base):

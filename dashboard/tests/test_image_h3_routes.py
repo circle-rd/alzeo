@@ -139,6 +139,17 @@ class ACallToMiniMaxH3Image(Base):
         self.assertNotIn("max_sequence_length", body)
         self.assertEqual((body["output_format"], body["seed"]), ("jpeg", 7))
 
+    def test_no_seed_is_a_random_one_here_too(self):
+        # its sampling parameters' own default is 0 at every call (configs/sample/minimax_h3_image.py, issue #77)
+        sent = []
+        for _ in range(8):
+            code, out = self.call({"prompt": "x"})
+            self.assertEqual(code, 200)
+            sent.append(json.loads(self.spy.body).get("seed"))
+            self.assertEqual(out["seed"], sent[-1])
+        self.assertTrue(all(isinstance(s, int) for s in sent), sent)
+        self.assertGreater(len(set(sent)), 1, sent)
+
     def test_it_goes_to_its_own_lane(self):
         calls = []
         self.ck.image_base = lambda unit=None: calls.append(unit) or "http://127.0.0.1:30026"

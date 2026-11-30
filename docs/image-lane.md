@@ -433,6 +433,11 @@ Every parameter the model has, at the model's own defaults, read out of
 `configs/sample/qwenimage21.py` rather than chosen: 1024x1024, 40 steps, one image, CFG
 off, RNG on the CPU. **Reset** puts all of them back.
 
+An empty seed box is a random seed: the cockpit rolls one, and the view says under the image which it used
+(several images of one call take it, plus one each). Until v1.59.0 the call went without a seed, and this
+runtime then takes 42 at every call: the same picture at each try (issue #77). A call of your own to the lane
+without a `seed` still does, and the copied call says so.
+
 Prompts to try are prefilled (text rendering, transparent cutout, transparent sticker,
 local edit, combining two pictures), references can be uploaded or generated on the spot
 with **Make a sample reference**, and any output can be sent back as a reference in one click, which

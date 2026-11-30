@@ -76,3 +76,12 @@ and takes its rules: for MiniMax-H3-Image its sizes up to 6272 x 2688 (the large
 refuses more), one image per call, its six steps, no background, guidance or negative prompt, up to ten
 references, and its licence under the Generate button. A size under 2048 x 2048 is made at that area and
 resized, so it costs what 2048 x 2048 does.
+
+An empty seed box is a random seed: the cockpit rolls one, and the view says under the image which it used.
+Until v1.59.0 the call went without a seed, and the engine then takes 0 at every call (`seed` in its sampling
+parameters): the same image at each try (issue #77). A call of your own to the lane without a `seed` still does.
+
+Its model card asks for a detailed English description of the whole image, and that holds for an edit: a prompt
+that lists what must stay the same can come back barely changed, where describing the new image whole changes
+it (reported on an ASUS Ascent GX10, issue #77, not measured here). `guidance_scale` is no lever: the
+checkpoint takes 1 or none, and the engine answers 400 to any other value.

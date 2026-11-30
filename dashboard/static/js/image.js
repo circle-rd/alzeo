@@ -82,6 +82,7 @@ function imgProblem(){
   if (!imgH3() && imgVal('img-neg') && cfg <= 1) return 'A negative prompt does nothing without a CFG scale above 1: the engine needs both.';
   if (imgEditing() && !IS.refs.length) return 'Editing needs at least one reference image.';
   const seed = imgVal('img-seed'); if (seed && !/^\d+$/.test(seed)) return 'The seed is a whole number, or empty for a random one.';
+  if (seed && Number(seed) > Number.MAX_SAFE_INTEGER) return `The seed goes up to ${fmtN(Number.MAX_SAFE_INTEGER)}: past that a browser rounds the number it sends.`;
   return '';
 }
 // Fitted to this box on the v0.5.21 runtime (2026-10-10), to the medians of both checkpoints
@@ -124,7 +125,8 @@ function imgPayload(){
 }
 function imgCurl(){
   const p = imgPayload(), base = `http://${IS.host}:${IS.port}/v1/images`;
-  const where = `# run this ON the box: the ${LANE_NAME[imgUnit()]} lane listens on loopback and has no API key\n`;
+  const where = `# run this ON the box: the ${LANE_NAME[imgUnit()]} lane listens on loopback and has no API key\n`
+    + (p.seed == null ? '# no seed in it: the lane then takes the same one at every call (this page sends a random one)\n' : '');
   let text;
   if (!imgEditing()) text = where + `curl -sS ${base}/generations \\\n  -H 'Content-Type: application/json' \\\n  -d ${shq(JSON.stringify(p, null, 2))}`;
   else {
@@ -274,7 +276,10 @@ function imgShow(out, fmt){
       toast(`Added as Picture ${IS.refs.length}: describe the change and press Edit.`, 'ok'); });
     meta.append(again); }
   [['size', (bytes / 1e6).toFixed(1) + ' MB'], ['peak memory', out.peak_memory_mb ? (out.peak_memory_mb / 1024).toFixed(1) + ' GiB' : null],
-   ['engine time', out.inference_time_s ? out.inference_time_s.toFixed(1) + ' s' : null]].forEach(([k, v]) => { if (v != null) meta.append(el('span', 'tag', `${k} ${v}`)); });
+   ['engine time', out.inference_time_s ? out.inference_time_s.toFixed(1) + ' s' : null],
+   // the seed the call used, typed or rolled by the cockpit for an empty box: the lane counts up from it for several images
+   imgs.length > 1 ? ['seeds', out.seed == null ? null : `${out.seed} to ${out.seed + imgs.length - 1}`] : ['seed', out.seed]]
+    .forEach(([k, v]) => { if (v != null) meta.append(el('span', 'tag', `${k} ${v}`)); });
   if (imgs.length){ IS.history = [{b64: imgs[0].b64_json, fmt, out}].concat(IS.history).slice(0, 12); imgHistory(); }
 }
 function imgHistory(){
@@ -377,7 +382,7 @@ async function imgRun(){
         sc.style.aspectRatio = beforeFit[0]; sc.style.maxWidth = beforeFit[1]; sc.classList.toggle('fit', beforeFit[2]); toast(why, 'warn', 7000); return; }
       toast((status === 504 ? '' : `Refused (${status}): `) + why, status === 504 ? 'warn' : 'err', 8000); return;
     }
-    imgShow(out.image || out, body.output_format);
+    imgShow({...(out.image || out), seed: out.seed}, body.output_format);
     toast(`Done in ${out.seconds != null ? out.seconds.toFixed(1) + ' s' : fmtDur((Date.now() - t0) / 1000)}.`, 'ok', 3000);
   }catch(e){ toast('The cockpit could not reach the image lane: ' + e.message, 'err'); }
   finally{
@@ -407,7 +412,7 @@ async function imgSample(){
     const {status, ok, out} = await postJSON('/api/image/generate', body);
     if (!ok) return toast(status === 409 ? out.error : 'Could not make a sample: ' + (out.error || status), status === 409 ? 'warn' : 'err', 7000);
     const first = ((out.image || out).data || [])[0]; if (!first || !first.b64_json) return toast('The lane answered with no image in it.', 'err');
-    imgShow(out.image || out, 'png');
+    imgShow({...(out.image || out), seed: out.seed}, 'png');
     if (IS.refs.length >= 10) return toast('The sample is shown, but ten references is the maximum: it was not added.', 'warn', 7000);
     IS.refs.push({name: 'sample-teapot.png', dataUrl: 'data:image/png;base64,' + first.b64_json, w: 1024, h: 1024}); imgDrawRefs();
     toast(`Sample added as Picture ${IS.refs.length}: a red teapot. The "Local edit" example turns it blue.`, 'ok', 5000);

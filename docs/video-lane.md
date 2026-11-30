@@ -131,6 +131,9 @@ sends them. Keyframes travel as `conditions` with keyframe roles, staged as file
 this user owns in the lane's own folder (`frames/`, beside `outputs/`) and removed with
 the call. They were staged in `~/.config/qwen38` until v1.59.0, which the lane's unit has
 hidden from it since v1.35.1, so every keyframe call ended in the lane's 500 (issue #76).
+An empty seed box is a random seed: the cockpit rolls one, and the view says which the video
+used. Until v1.59.0 the call went without a seed, and this runtime then takes 42 at every
+call: the same video at each try (issue #77). A call of your own without a `seed` still does.
 
 One request at a time: the cookbook sizes one 480P request near what this box holds,
 and on unified memory running out hangs the machine rather than failing the request.

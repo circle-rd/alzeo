@@ -5454,6 +5454,16 @@ IMAGE_RULES = {IMAGE_UNIT: {"allowed": IMAGE_ALLOWED, "max_pixels": IMAGE_MAX_PI
                                "title": "MiniMax-H3-Image", "target": "image-h3"}}
 
 
+def _roll_seed(fields: dict) -> None:
+    """An empty seed is a random one, as the Image and Video views say it is. No lane makes it so: a call that names
+    none takes the engine's own constant, 42 on Qwen-Image 2.1 and MiniMax-H3 (SamplingParams.seed), 0 on
+    MiniMax-H3-Image, and every attempt at a prompt was the same picture (issue #77, 2026-11-27). Rolled here, in the
+    Video view's dice's range, and said in the answer so that a picture worth keeping can be made again. Several
+    images of one call take it, plus one each (the lane's input_validation.py, _generate_seeds)."""
+    if fields.get("seed") in (None, ""):
+        fields["seed"] = secrets.randbelow(2 ** 31 - 1)
+
+
 LIFE_UNKNOWN = (None, None)
 
 
@@ -5613,6 +5623,7 @@ def image_call(payload: dict, editing: bool) -> tuple[int, dict]:
                               "encode and answers HTTP 500. Use png or webp."}
     fields.setdefault("output_format", "png")           # left out, the engine picks JPEG
     fields.setdefault("response_format", "b64_json")
+    _roll_seed(fields)
     if editing:
         # The two endpoints do not take the size the same way: generations has width and
         # height, edits has only `size`. Sent as width/height an edit silently ignores
@@ -5647,7 +5658,7 @@ def image_call(payload: dict, editing: bool) -> tuple[int, dict]:
                                          json.dumps(fields).encode(),
                                          {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=IMAGE_TIMEOUT) as r:
-            return 200, {"image": json.loads(r.read().decode()),
+            return 200, {"image": json.loads(r.read().decode()), "seed": fields["seed"],
                          "seconds": round(time.time() - t0, 2)}
     except urllib.error.HTTPError as e:
         raw = e.read()
@@ -6294,13 +6305,12 @@ def video_call(payload: dict) -> tuple[int, dict]:
         # the cookbook's duration band: 4 to 15 s
         return 400, {"error": "seconds is a whole number from 4 to 15"}
     fields["seconds"] = secs
-    if "seed" in fields and not re.fullmatch(r"\d+", str(fields["seed"])):
-        if fields["seed"] != "":
-            # the page refuses the rest first, but an API call is not the page: a
-            # seed the lane would read as random must not ride out silently
-            # (found in review, 2026-09-29).
-            return 400, {"error": "seed is a whole number, or empty for a random one"}
-        del fields["seed"]
+    if fields.get("seed", "") != "" and not re.fullmatch(r"\d+", str(fields["seed"])):
+        # the page refuses the rest first, but an API call is not the page: a seed that
+        # names none must not ride out silently (found in review, 2026-09-29).
+        return 400, {"error": "seed is a whole number, or empty for a random one"}
+    _roll_seed(fields)
+    fields["seed"] = int(fields["seed"])
     steps = fields.get("num_inference_steps")
     if steps is not None and (isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= 100):
         # same bound the image lane enforces: past it a call outlives the timeout
@@ -6546,7 +6556,7 @@ def video_call(payload: dict) -> tuple[int, dict]:
             if isinstance(progress, (int, float)):
                 VIDEO_LAST["progress"] = progress
             if st == "completed":
-                return 200, {"video_id": vid, "seconds": round(time.time() - t0, 2)}
+                return 200, {"video_id": vid, "seed": fields["seed"], "seconds": round(time.time() - t0, 2)}
             if st in ("failed", "error", "cancelled"):
                 return 502, {"error": f"the lane ended video {vid} in {st}",
                              "seconds": round(time.time() - t0, 2)}
@@ -6572,7 +6582,7 @@ def video_call(payload: dict) -> tuple[int, dict]:
         except Exception:
             handed_over[0] = False
             raise
-        return 504, {"error": VIDEO_STILL_RUNNING, "video_id": vid,
+        return 504, {"error": VIDEO_STILL_RUNNING, "video_id": vid, "seed": fields["seed"],
                      "seconds": round(time.time() - t0, 2)}
     except Exception as e:                              # noqa: BLE001 (isolated route)
         if _run_over(_video_life(), life0):

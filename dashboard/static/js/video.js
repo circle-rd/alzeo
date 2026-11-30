@@ -140,6 +140,7 @@ function vidSync(){
                 target: 'all', strength: 1.0, merge_mode: 'dynamic'};
   setText('vid-curl', (turbo ? `curl -s ${base}/set_lora -H 'Content-Type: application/json' \\\n  -d ${shq(JSON.stringify(lora))}\n` : '')
     + `curl -s ${base}/videos \\\n  -H 'Content-Type: application/json' \\\n  -d ${shq(JSON.stringify(vidWireBody()))}\n# then poll GET /v1/videos to completed, and download GET /v1/videos/<id>/content`
+    + (vidVal('vid-seed') ? '' : '\n# no seed in it: the lane then takes the same one at every call (this page sends a random one)')
     + (turbo ? `\ncurl -s ${base}/unmerge_lora_weights -H 'Content-Type: application/json' -d '{"target": "all"}'   # back to the base, once it is done` : ''));
 }
 function vidLaneWhy(){
@@ -361,6 +362,7 @@ async function vidRun(){
   try{
     const {status, ok, out} = await postJSON('/api/video/generate', payload);
     const took = Math.round((Date.now() - t0) / 1000);
+    if (out.seed != null) VS.req.seed = out.seed;   // what the call used: the cockpit rolls one for an empty box
     if (!ok && out.crashed) return toast('No video: the lane crashed while making it. ' + out.error, 'err', 9000);
     if (!ok && (out.interrupted || VID_INTERRUPTED_AT.t > t0)) return toast('Video cancelled: the lane was stopped or restarted.', 'warn');
     if (!ok && status === 504 && out.video_id){ VS.parked = out.video_id; parkedSet(out.video_id); toast('This page waited an hour; the lane goes on, and the video appears here when it is done.', 'warn', 9000); return; }

@@ -144,12 +144,14 @@ class Base(unittest.TestCase):
             self.ck.VIDEO_LOCK.release()
         self.ck.VIDEO_LAST.clear()
 
+    def created_bodies(self):
+        """The JSON of each create POST: polls and downloads come after it."""
+        return [json.loads(body.decode()) for url, body in self.spy.calls if url.endswith("/v1/videos") and body]
+
     def created_body(self):
-        """The JSON of the create POST: polls and downloads come after it."""
-        for url, body in self.spy.calls:
-            if url.endswith("/v1/videos") and body:
-                return json.loads(body.decode())
-        self.fail("the call never created a video")
+        bodies = self.created_bodies()
+        self.assertTrue(bodies, "the call never created a video")
+        return bodies[0]
 
     def call(self, payload):
         return self.ck.video_call(payload)
@@ -854,9 +856,44 @@ class TheRefusalsGrow(Base):
                 self.spy.statuses = ["completed"]
                 code, out = self.call({"prompt": "a cat", "seed": good})
                 self.assertEqual(code, 200, out)
-        bodies = [json.loads(b.decode()) for u, b in self.spy.calls
-                  if u.endswith("/v1/videos") and b]
-        self.assertNotIn("seed", bodies[-1], "an empty seed rides out omitted, like the page")
+
+    def test_no_seed_is_a_random_one_and_the_answer_says_it(self):
+        """The view says "empty is random", and the lane takes 42 at every call that names none
+        (MiniMaxH3SamplingParams.seed): the same video each time (issue #77, 2026-11-27)."""
+        for empty in ({}, {"seed": None}, {"seed": ""}):
+            sent = []
+            for _ in range(8):
+                self.spy.statuses = ["completed"]
+                code, out = self.call({"prompt": "a cat", **empty})
+                self.assertEqual(code, 200, out)
+                sent.append(self.created_bodies()[-1].get("seed"))
+                self.assertEqual(out["seed"], sent[-1])
+            with self.subTest(empty=empty):
+                self.assertTrue(all(isinstance(s, int) and 0 <= s < 2 ** 31 for s in sent), sent)
+                self.assertGreater(len(set(sent)), 1, sent)
+
+    def test_a_seed_asked_for_goes_as_it_is_and_is_said(self):
+        for asked, want in ((0, 0), (7, 7), ("42", 42)):
+            with self.subTest(seed=asked):
+                self.spy.statuses = ["completed"]
+                code, out = self.call({"prompt": "a cat", "seed": asked})
+                self.assertEqual(code, 200, out)
+                self.assertEqual((self.created_bodies()[-1]["seed"], out["seed"]), (want, want))
+
+    def test_a_video_handed_off_says_its_seed_too(self):
+        self.spy.statuses = ["completed"] + ["queued"] * 50
+        self.ck.VIDEO_TIMEOUT = 0.2
+        self.addCleanup(setattr, self.ck, "VIDEO_TIMEOUT", 30)
+        try:
+            code, out = self.call({"prompt": "a cat"})
+            self.assertEqual(code, 504, out)
+            self.assertEqual(out["seed"], self.created_body()["seed"])
+        finally:
+            # its watcher ends here, not in a cleanup: tearDown comes first and gives the lock back under it
+            for _ in range(80):
+                if not self.ck.VIDEO_LOCK.locked():
+                    break
+                time.sleep(0.05)
 
     def test_steps_stay_inside_1_to_100(self):
         for bad in (0, 101, -3, "x", True):
