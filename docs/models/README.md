@@ -26,7 +26,7 @@ from [BENCHMARKS.md](../../BENCHMARKS.md) and the lane pages it links, nothing h
 Each engine is the version the lane's pinned image reads on the reference box (the cockpit says the same, and the
 version its engine reports for the lane that serves).
 
-Speech (Qwen3-ASR, Kokoro) is opt-in and runs on the CPU, see
+Speech (Qwen3-ASR, Kokoro) is installed with the rest, stopped, and runs on the CPU, see
 [docs/speech-lane.md](../speech-lane.md). The Nemotron Transcribe lane's page, its port and its
 measures: [docs/transcribe-lane.md](../transcribe-lane.md). The lanes share one pool of unified memory and take turns
 in it, and the [cockpit](../cockpit.md) loads one with a button.

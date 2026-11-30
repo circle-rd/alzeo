@@ -260,5 +260,4 @@ cannot promise to start beside flash.
   real time, measured again then.
 - **A cockpit view**: record and play in the browser, with Load and proof like the other
   lanes'.
-- **The one command**: `./install.sh` does not run `./install-speech.sh` yet.
 - **Japanese voices**, which need a phonemizer that reads kanji.

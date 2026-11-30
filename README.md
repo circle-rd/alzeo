@@ -1,21 +1,23 @@
 # Alzeo: one command turns a DGX Spark into a private AI server
 
 <p align="center">
-  <img src="docs/img/tour.webp" width="270" alt="The cockpit in ten seconds: a laptop and a phone driving the box, the live memory, a coding agent whose test passes, an image and a video made on the box, the fourteen lanes">
+  <img src="docs/img/tour.webp" width="270" alt="The cockpit in ten seconds: a laptop and a phone driving the box, the live memory, a coding agent whose test passes, an image and a video made on the box, the rack of lanes">
 </p>
 <p align="center"><a href="#see-it-in-49-seconds">Watch the 49-second tour, with sound</a></p>
 <p align="center"><a href="https://alzeo.ai/">The website: every model measured, guides, every GB10 machine</a></p>
 
 **Qwen3.8-27B at 65.2 to 68.5 tok/s with a 1M context, Qwen3.8 Flash-Next (176B) on a single box, images,
 video, Kolibri-1, Nemotron 3.5 Bolt, Nemotron 3.5 Super VL and Ornith 1.5 122B: installed and pinned by one command**, the lane that serves proved before it ends and every other built at its first Load, on a DGX Spark or another
-GB10 box such as the ASUS Ascent GX10. No prompt, image or video leaves the box.
+GB10 box such as the ASUS Ascent GX10. The models run on the box: no prompt, image or video leaves it, unless you pick
+one of opencode's hosted models yourself in the Agent tab ([what an agent sends](docs/agents-and-network.md)).
 
 ```bash
 curl -fsSL https://get.alzeo.ai | bash
 ```
 
 Prefer to read it before it runs? Clone the repo into `~/dgx-spark-qwen38`, the folder the one-liner
-uses, and run `./install.sh` there: that is all the one-liner does ([Quickstart](#quickstart)).
+uses, and run `./install.sh` there: the one-liner does that, on the latest published release (a fresh
+clone is on main, which can be ahead of it: [Quickstart](#quickstart)).
 get.alzeo.ai is only a redirect to get.sh on GitHub: to trust GitHub alone, run the same file from
 there with `curl -fsSL https://raw.githubusercontent.com/hasso5703/alzeo/main/get.sh | bash`.
 
@@ -156,7 +158,7 @@ The README is the entry point. Everything longer lives next to it, one subject p
 | Trust model and private reporting | [SECURITY.md](SECURITY.md) |
 | What an agent runs without asking, and what this box denies it (Cohere's report on Qwen3.8-Flash-Next) | [docs/agents-and-network.md](docs/agents-and-network.md) |
 | To contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Mirroring the pinned image and checkpoints for an air-gapped install | [MIRROR.md](MIRROR.md) |
+| A plan for mirroring the pins, against a revision deleted upstream (no installer reads a mirror yet) | [MIRROR.md](MIRROR.md) |
 | Every capability mapped to a panel or an action, audited at v1.5 | [dashboard/CAPABILITIES.md](dashboard/CAPABILITIES.md) |
 | The cockpit's design foundations | [dashboard/DESIGN.md](dashboard/DESIGN.md) |
 | The cockpit as it stood at its v1.6 review, kept as history | [dashboard/REVIEW.md](dashboard/REVIEW.md) |
@@ -189,7 +191,7 @@ Requirements: DGX Spark or other GB10 machine (128 GB unified, or a 64 GB DGX Sp
 
 One command, first install and updates alike. It clones or updates `~/dgx-spark-qwen38`, then runs the pinned installer, which installs the 27B, which serves, the keepalive proxy with its typed-decision endpoint, the opencode wiring, the cockpit and its Agent view, and every other lane **on demand**: their units now, and each one prepared at its first Load from the cockpit, as you, with no sudo, then its weights (Flash-Next 176B beside the 27B: 223 GB; images 46, video 174, Kolibri 102, Nemotron 51, Nemotron Super 77 beside it, 102 alone, Qwen3.8 Flash-Next FP4-Local 121, Ornith 122B 78 beside it, 96 alone, Qwen3.8 Flash-Next Unsloth GGUF 90, MiniMax-H3-Image 84 beside the video lane, 151 alone, the NVIDIA Nemotron Transcribe lane 45, Liquid AI LFM2.5 24B-A2B 26 beside the 27B, 74 alone, Liquid AI LFM3 41, Inkling 2 Mini 75). The 27B proves it serves before the run ends; each other lane is built and started by its first Load. A new box downloads about 39 GB for the 27B (about 6 to 7 minutes at 100 MB/s). `--all-weights` installs the whole box now instead, as every run did before: about an hour and a half of work (92 minutes measured at v1.29.0, before the two Nemotron lanes, the weights cached), plus about 954 GB of downloads (about 159 minutes at 100 MB/s). It ends by printing the cockpit URL, and there is nothing left to run by hand.
 
-**Updating a box adds the lanes it does not have yet, on demand.** A lane a box never had (the flash beside the 27B, images, video, Kolibri, the two Nemotron lanes, Qwen3.8 Flash-Next FP4-Local, Ornith 122B, Qwen3.8 Flash-Next Unsloth GGUF, MiniMax-H3-Image, the NVIDIA Nemotron Transcribe lane, the two Liquid AI lanes, the Inkling 2 Mini lane) gets its units, and its first Load from the cockpit prepares it; a lane already on the box (installed whole, from any version, or begun by a first Load) is updated, and **an update downloads nothing large** (v1.52.0): when a lane's new release needs an image, a checkpoint, a draft or a runtime the box does not have, its new unit waits beside the one in place, the lane keeps serving the release it served (at its next boot too), its card in the cockpit says what its Load downloads, and that Load downloads it, puts the new unit in place and restarts the lane. A new box downloads its default lane, so that it serves at the end of the install. `--all-weights` downloads and builds everything now and proves the new lanes, and `--with-<lane>` does it for one lane. To leave a lane out, pass its flag on each run that should leave it out (a `--no-<lane>` counts for the run that passes it only): `--no-kolibri`, `--no-nemotron`, `--no-nemotron-super`, `--no-flash-local`, `--no-ornith-122b`, `--no-flash-unsloth`, `--no-lfm25`, `--no-lfm3`, `--no-inkling`, `--no-flash` (or `--no-27b` on a flash box), `--no-image`, `--no-video`, `--no-speech`, after `bash -s --` on the one-liner. The speech lane is the one lane a run installs whole, since v1.58.0: it runs on the CPU, has no Load to build it at, and is small (llama.cpp built for the CPU, a venv, 1.4 GB of models, about 3 minutes), so the first update of a box without it brings it, stopped; a box that has it downloads nothing.
+**Updating a box adds the lanes it does not have yet, on demand.** A lane a box never had (the flash beside the 27B, images, video, Kolibri, the two Nemotron lanes, Qwen3.8 Flash-Next FP4-Local, Ornith 122B, Qwen3.8 Flash-Next Unsloth GGUF, MiniMax-H3-Image, the NVIDIA Nemotron Transcribe lane, the two Liquid AI lanes, the Inkling 2 Mini lane) gets its units, and its first Load from the cockpit prepares it; a lane already on the box (installed whole, from any version, or begun by a first Load) is updated, and **an update downloads nothing large** (v1.52.0): when a lane's new release needs an image, a checkpoint, a draft or a runtime the box does not have, its new unit waits beside the one in place, the lane keeps serving the release it served (at its next boot too), its card in the cockpit says what its Load downloads, and that Load downloads it, puts the new unit in place and restarts the lane. A new box downloads its default lane, so that it serves at the end of the install. `--all-weights` downloads and builds everything now and proves the new lanes, and `--with-<lane>` does it for one lane. To leave a lane out, pass its flag on each run that should leave it out (a `--no-<lane>` counts for the run that passes it only): `--no-kolibri`, `--no-nemotron`, `--no-nemotron-super`, `--no-flash-local`, `--no-ornith-122b`, `--no-flash-unsloth`, `--no-lfm25`, `--no-lfm3`, `--no-inkling`, `--no-image-h3`, `--no-transcribe`, `--no-flash` (or `--no-27b` on a flash box), `--no-image`, `--no-video`, `--no-speech`, after `bash -s --` on the one-liner. The speech lane is the one lane a run installs whole, since v1.58.0: it runs on the CPU, has no Load to build it at, and is small (llama.cpp built for the CPU, a venv, 1.4 GB of models, about 3 minutes), so the first update of a box without it brings it, stopped; a box that has it downloads nothing.
 
 ```bash
 curl -fsSL https://get.alzeo.ai | bash
@@ -283,7 +285,7 @@ Everything below is optional and combinable. Variables ride on the `bash` side o
 | opencode integration | default, or `--no-opencode` | on | on = ready config + `oc` launcher + default model following every switch; off = none of that, your own opencode config is never touched. `--with-opencode` turns it back on. OpenCode 2.3.2 since v1.56.0, `--opencode 1` for the 1.x pin (remembered) |
 | Ports | `PORT=`, `PROXY_PORT=` | 30000, 30001 | agent clients use the proxy port |
 | Storage | `HF_CACHE=`, `PLE_DIR=`, `FLASH_LOCAL_PLE_DIR=` | `~/.cache/huggingface`, `~/flashnext-ple`, `~/flash-local-ple` when the cache is on another disk | checkpoints, the 52 GB flash PLE backing file, and the copies of the Qwen3.8 Flash-Next FP4-Local lane's n-gram table (32 GB, none with `none`, which reads it where the cache is), and each choice holds for the runs after |
-| Clone location | `DIR=` (one-liner only) | `~/dgx-spark-qwen38` | must be a clone of this repo on `main` |
+| Clone location | `DIR=` (one-liner only) | `~/dgx-spark-qwen38` | must be a clone of this repo, on `stable` or `main` |
 | Cockpit dashboard | default, or `--no-cockpit` | installed and enabled; bound to the tailnet address when the box has one, else loopback | installed by `install.sh` since v1.12, and its URL is the last thing the installer prints. `DASH_PORT=`/`DASH_BIND=` on `dashboard/install-dashboard.sh` change port and bind; a re-run keeps them. Installs a sudoers allowlist, see [the cockpit tour](docs/cockpit.md) |
 | Agent view (opencode in the cockpit) | default (the installer puts the pinned opencode in place when there is none, 2.3.2 since v1.56.0, see [docs/opencode.md](docs/opencode.md)), or `--no-cockpit` | installed with the cockpit; relay on the tailnet address | skipped with a note when opencode is missing, which costs one view and never the install; `dashboard/install-agent.sh` with `AGENT_PORT=`, `AGENT_BIND=`, `OPENCODE_PORT=` to retune. opencode itself stays on loopback, see [the Agent view](docs/cockpit.md) |
 
