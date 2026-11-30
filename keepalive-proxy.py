@@ -1568,6 +1568,7 @@ _pattern_drop_logged = _LoggedOnce()
 _effort_move_logged = _LoggedOnce()
 _model_rename_logged = _LoggedOnce()
 _effort_off_logged = _LoggedOnce()
+_unread_logged = _LoggedOnce()
 
 
 def _prune_patterns(node, dropped, depth=0, abandoned=None):
@@ -3790,6 +3791,87 @@ def strip_rid(body, path=""):
         return rewritten(j), True
     except Exception as e:
         raise RidUnreadable(type(e).__name__) from e
+
+# The media a lane's model does not read, in an Anthropic conversation (v6.63). Claude Code reads a PDF as
+# a document block in the tool's result, for any model whose name it does not know (2.1.326). No engine of
+# this repo reads one: SGLang refuses the request (its union of blocks has none: v0.5.21, the flash and
+# Inkling nightlies, main on 2026-11-30), vLLM and llama.cpp drop it and the model answers of a file it never
+# saw. The block stays in the conversation, so on SGLang every turn after it was refused, /compact too: the
+# session was over. An image is the same on a lane whose model reads text only: "Model only supports text
+# input" (SGLang's LFM2.5 lane), "is not a multimodal model" (vLLM), a 500 (llama.cpp), each turn again.
+# The engine's refusal cannot be told by its words: SGLang's is cut before it names the block. So what the
+# model cannot read is said to it in a block's place, the same words each time (the prefix cache reads them).
+TEXT_ONLY_NAMES = frozenset({"kolibri-1", "lfm2.5-24b-a2b", "lfm3-1.7b", "qwen3.8-flash-next-unsloth"})
+UNREAD = {
+    "document": "[A document ({type}) was here. It was left out: the model this box serves cannot read that format. To "
+                "read the file, convert it to text first, for example with `pdftotext -layout FILE -`.]",
+    "image": "[An image ({type}) was here. It was left out: the model this box serves now reads text only, so what the "
+             "image shows is not known.]"}
+
+
+def _unread_block(block):
+    """A media block as the text said in its place; a document that is text already, as that text."""
+    source = block.get("source") if isinstance(block.get("source"), dict) else {}
+    kind = source.get("media_type")
+    text = source.get("data") if source.get("type") == "text" else None
+    if not isinstance(text, str) or block.get("type") != "document":
+        kind = kind if isinstance(kind, str) and re.fullmatch(r"[\w.+-]{1,40}/[\w.+-]{1,80}", kind) else "a file"
+        text = UNREAD[block["type"]].format(type=kind)
+    return {"type": "text", "text": text, **({"cache_control": block["cache_control"]} if "cache_control" in block else {})}
+
+
+def _prompted_again(content, at):
+    """Whether the person wrote again after the media block at this place of their last message. Claude
+    Code sends what they write after a refused turn in the same message, so a media that was refused
+    stays in the last one: two texts after it, its own turn's reminders aside, are a later turn's."""
+    return sum(1 for b in content[at + 1:] if isinstance(b, dict) and b.get("type") == "text"
+               and isinstance(b.get("text"), str) and b["text"].strip()
+               and not b["text"].lstrip().startswith("<system-reminder>")) >= 2
+
+
+def unread_media(body, path):
+    """(the body to forward, the kinds of media said in words). On the Anthropic routes: what a tool
+    gave back at once, what the person sent once their turn is over. What they send now is the engine's
+    to refuse, in its own words, so that they know it was not read."""
+    if not body or path.split("?", 1)[0] not in ("/v1/messages", "/v1/messages/count_tokens"):
+        return body, ()
+    kinds = {"document"} if b'"document"' in body else set()
+    if b'"image"' in body:
+        try:
+            names = served_models()
+        except EngineUnreachable:
+            names = ()                  # asked again once the engine is back (_served_name)
+        if names and set(names) <= TEXT_ONLY_NAMES:
+            kinds.add("image")
+    if not kinds:
+        return body, ()
+    try:
+        j = json.loads(body)
+    except Exception:
+        return body, ()
+    messages = j.get("messages") if isinstance(j, dict) else None
+    if not isinstance(messages, list):
+        return body, ()
+    said = set()
+
+    def unread(block):
+        return isinstance(block, dict) and isinstance(block.get("type"), str) and block["type"] in kinds
+
+    def swap(block):
+        said.add(block["type"])
+        return _unread_block(block)
+    last = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"), default=-1)
+    for i, m in enumerate(messages):
+        content = m.get("content") if isinstance(m, dict) else None
+        if not isinstance(content, list):
+            continue
+        for at, block in enumerate(content):
+            if isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("content"), list):
+                block["content"] = [swap(b) if unread(b) else b for b in block["content"]]
+            elif unread(block) and (i < last or _prompted_again(content, at)):
+                content[at] = swap(block)
+    return (rewritten(j), tuple(sorted(said))) if said else (body, ())
+
 
 def route_model_name(body, path):
     """(the body to forward, the name it replaced or None). On vLLM only, which answers 404
@@ -9048,7 +9130,12 @@ class H(BaseHTTPRequestHandler):
 
     def _served_name(self, body):
         """The body as the engine that serves now takes it (route_model_name, qwen_effort_none, nemotron_effort,
-        ornith_effort), each change said once."""
+        ornith_effort), and the media its model does not read said in words (unread_media), each change said once."""
+        body, unread = unread_media(body, self.path)
+        for kind in unread:
+            if _unread_logged.first(kind):
+                log(f"{self._peer} the served model does not read the {kind} blocks of a conversation: a text says so to it "
+                    f"in their place (an engine that refuses one refuses every turn after it)")
         body, renamed = route_model_name(body, self.path)
         if renamed and _model_rename_logged.first(renamed):   # once per name, not per request
             shown = repr(renamed[:60]) + ("..." if len(renamed) > 60 else "")
