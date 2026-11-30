@@ -137,6 +137,23 @@ class PiGen(unittest.TestCase):
         # every request (400 "Unexpected message role.", pi 0.99.2, 2026-10-01)
         self.assertEqual(entry["compat"], {"supportsDeveloperRole": False})
 
+    def test_the_tokens_a_compaction_keeps_are_read_from_either_opencode_s_key(self):
+        """OpenCode 2, the default since v1.56.0, writes compaction.keep.tokens: pi's settings held none of it,
+        and pi kept its own 20,000 tokens (the reference box's 27B keeps 212,000, 2026-11-30)."""
+        with open(self.art) as f:
+            artifact = json.load(f)
+        for block, want in (({"keep": {"tokens": 212000}, "background": True}, 212000),
+                            ({"preserve_recent_tokens": 46000, "prune": False}, 46000),
+                            ({"keep": {"tokens": 212000}, "preserve_recent_tokens": 46000}, 212000),
+                            ({"keep": {"tokens": 0}}, None), ({"keep": None}, None), ({}, None), (None, None)):
+            with self.subTest(block=block):
+                artifact["compaction"] = block
+                with open(self.art, "w") as f:
+                    json.dump(artifact, f)
+                self.gen()
+                _, settings = self.read_pi()
+                self.assertEqual(settings["compaction"].get("keepRecentTokens"), want)
+
     def test_omp_parity_and_thinking(self):
         self.gen()
         models, _ = self.read_pi()

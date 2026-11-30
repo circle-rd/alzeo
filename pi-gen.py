@@ -206,6 +206,18 @@ def model_meta(mid, m):
     return e
 
 
+def kept_tokens(compaction):
+    """The tokens a compaction keeps verbatim, as the artifact says them: compaction.keep.tokens on OpenCode 2
+    (the default since v1.56.0), preserve_recent_tokens on 1.x. Only the second was read, and pi kept its own
+    20,000 on every OpenCode 2 box, where the 27B's is 212,000 (the reference box, 2026-11-30)."""
+    compaction = compaction if isinstance(compaction, dict) else {}
+    keep = compaction.get("keep")
+    for value in (keep.get("tokens") if isinstance(keep, dict) else None, compaction.get("preserve_recent_tokens")):
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
 def build(artifact):
     """artifact -> (pi pair, {lane: the template's effort tiers}); pi can only
     offer its fixed level enum, so the lean-aware tier list (the artifact's own
@@ -244,7 +256,7 @@ def build(artifact):
         settings["defaultProvider"], settings["defaultModel"] = default.split("/", 1)
     settings["modelThinkingLevels"] = thinking
     comp = {"enabled": True}
-    preserve = (artifact.get("compaction") or {}).get("preserve_recent_tokens")
+    preserve = kept_tokens(artifact.get("compaction"))
     if preserve:
         comp["keepRecentTokens"] = preserve
     comp["modelOverrides"] = overrides
