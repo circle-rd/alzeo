@@ -460,7 +460,7 @@ class TheInstallerDecides(unittest.TestCase):
     def decide(self, running="yes", fp_before="F1", fp_after="F1", health=True, restart=None):
         text = (REPO / "install.sh").read_text()
         start = text.index("# Kept only when the running engine started after every file it reads")
-        end = text.index('[ "$ENGINE_KEEP" -eq 1 ] || sudo systemctl restart "$UNIT_NAME"')
+        end = text.index('[ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }')
         t = pathlib.Path(tempfile.mkdtemp(prefix="engine-decide-"))
         (t / "python3").write_text(f'#!/bin/sh\necho "{fp_after}"\n')
         (t / "curl").write_text(f"#!/bin/sh\nexit {0 if health else 22}\n")
@@ -518,7 +518,7 @@ class TheInstallerDecides(unittest.TestCase):
                          "no other path writes the launcher")
 
     def test_the_restart_itself_is_the_one_the_decision_guards(self):
-        self.assertIn('[ "$ENGINE_KEEP" -eq 1 ] || sudo systemctl restart "$UNIT_NAME"',
+        self.assertIn('[ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }',
                       (REPO / "install.sh").read_text())
 
     def test_a_first_install_just_starts_it(self):

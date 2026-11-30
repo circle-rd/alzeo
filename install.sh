@@ -4665,7 +4665,11 @@ if [ -n "$OTHER_UNIT" ] && systemctl is-active --quiet "$OTHER_UNIT" 2>/dev/null
 fi
 SMOKE_MODEL="qwen3.8-27b"
 [ "$LANE" = "flash" ] && SMOKE_MODEL="qwen3.8-flash-next"
-[ "$ENGINE_KEEP" -eq 1 ] || sudo systemctl restart "$UNIT_NAME"
+# Stopped, then started: systemd refuses a restart while a unit it conflicts with, ordered after it both ways, is active
+# ("Transaction order is cyclic": job_compare counts a restart as a stop, issue 76). A run that takes the text lane back
+# from a side lane that serves (MODEL_CHOICE=, --recommended) died on it, the text lane enabled at boot by then; a start
+# stops that lane first (Conflicts=, After=), as a Load does (2026-11-30).
+[ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }
 # A unit that dies at load never reads "failed" here: Restart=always relaunches it after
 # RestartSec=15, which never reaches systemd's default limit of 5 starts in 10 s, so
 # is-active says "activating" between attempts and the loop below waited its full 20

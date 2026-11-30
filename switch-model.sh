@@ -2562,8 +2562,11 @@ python3 "$REPO_DIR/conformity.py" choose --config-dir "$CONFIG_DIR" --repo-dir "
   "target.$TARGET_LANE" "$CHOICE" || true
 if [ -n "$RUNNING" ]; then
   echo "Effective after:  sudo systemctl stop $RUNNING && sudo systemctl start $TARGET_UNIT_NAME   (or next reboot)"
-else
+elif systemctl is-active --quiet "$TARGET_UNIT_NAME" 2>/dev/null; then
   echo "Effective after:  sudo systemctl restart $TARGET_UNIT_NAME   (or next reboot)"
+else
+  # a start, which stops a lane that is still loading (is-active does not see it); systemd refuses a restart beside it
+  echo "Effective after:  sudo systemctl start $TARGET_UNIT_NAME   (or next reboot)"
 fi
 # The limits written above are the ones this mode DESERVES, not the ones this
 # box can serve: the pool is only known once the engine has booted, and it moves

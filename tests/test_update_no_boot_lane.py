@@ -34,7 +34,7 @@ TEXT = (REPO / "install.sh").read_text()
 # the lanes that take the GPU in turn, each unit in Conflicts= with the others
 LANES = [f["unit"] for f in lane_registry.LANES.values() if f["kind"] != "speech"]
 SGL, FLASH, FP4 = "qwen38-sglang.service", "qwen38-flash.service", "qwen38-flash-local.service"
-STEP_9 = '[ "$ENGINE_KEEP" -eq 1 ] || sudo systemctl restart "$UNIT_NAME"\n'
+STEP_9 = '[ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }\n'
 STARTED = "WALL: the run started its engine"
 PORT, STOCK = 31000, ("RadixArk/Qwen3.8-27B-NVFP4", "52d1adc5f38aa5ebf099c29ed7025ba34cfbb854")
 FLASH_CKPT = ("RadixArk/Qwen3.8-Flash-Next-NVFP4", "7b719225242aacd3dbd3f9407468c2ee9a9d2594")
@@ -162,7 +162,8 @@ class Update:
                 ("docker", f'case "$1 $2" in "info "*) echo "{docker_root}"; exit 0 ;; "image inspect") exit 0 ;; '
                            '"inspect "*) exit 1 ;; esac\n'
                            'case "$*" in *nvidia-smi*) echo "GPU 0: NVIDIA GB10" ;; esac\nexit 0\n'),
-                ("sudo", SAFE_SUDO), ("ss", "exit 0\n"), ("apt-get", "exit 1\n")):
+                ("sudo", SAFE_SUDO), ("ss", "exit 0\n"), ("apt-get", "exit 1\n"),
+                ("df", 'echo " Avail"; echo "  900G"\n')):       # not the disk the suite runs on
             (stubs / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.calls_file}"\n' + body)
             (stubs / name).chmod(0o755)
         (stubs / "systemctl").write_text(SYSTEMCTL)
@@ -321,6 +322,15 @@ class WhatAsksForALaneStillGetsIt(unittest.TestCase):
 
     def test_recommended(self):
         self.starts(Update(args=("--recommended",)))
+
+    def test_the_gpu_is_taken_back_from_a_side_lane_that_serves(self):
+        # a restart of the text lane is refused there ("Transaction order is cyclic"): the run died at step 9, its
+        # lane enabled at boot and the side lane still serving
+        for how in ({"env": {"MODEL_CHOICE": "stock"}}, {"args": ("--recommended",)}):
+            with self.subTest(how):
+                u = Update(enabled=(FP4,), active=(FP4,), **how)
+                self.assertNotIn("Install failed", u.out)
+                self.starts(u)
 
     def test_a_new_box(self):
         u = Update(units=(), record=None, installed=None, prepared=(), launcher=False)
