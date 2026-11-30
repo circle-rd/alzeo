@@ -163,8 +163,9 @@ on('feed', d => {
   rows.forEach(r => {
     const tr = tb.insertRow();
     tr.insertCell().textContent = feedTime(r.ts);
-    // every client so far is this box talking to itself through the proxy: the port tells them apart
-    const c1 = tr.insertCell(); c1.className = 'num'; c1.textContent = r.peer.startsWith('127.0.0.1:') ? ':' + r.peer.split(':').pop() : r.peer; c1.title = r.peer;
+    // the address of a client, and "this box" for one on it: its port, the kernel's own pick for that one connection, read
+    // ":33676", which says nothing (audit of 2026-11-30); the whole of it is under the mouse
+    const c1 = tr.insertCell(); c1.className = 'num'; c1.textContent = r.peer.startsWith('127.0.0.1:') ? 'this box' : r.peer.replace(/:\d+$/, ''); c1.title = r.peer;
     const cp = tr.insertCell(); cp.textContent = r.path; cp.title = r.path;
     const c2 = tr.insertCell(); c2.className = 'r num'; c2.textContent = r.bytes >= 1024 ? (r.bytes / 1024).toFixed(0) + ' KB' : r.bytes + ' B';
     // a request in flight shows how long it has been so: its cell stayed empty through a prompt of 19 min

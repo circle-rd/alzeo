@@ -484,6 +484,7 @@
       <div class="lane-call" id="img-lane"></div>
       <div class="studio">
         <div class="composer panel">
+          <h2 class="sr">What to make</h2>
           <div class="group">
             <div class="seg block" role="radiogroup" aria-label="Mode" id="img-mode">
               <button type="button" role="radio" aria-checked="true" data-mode="t2i">Create<small>from a prompt</small></button>
@@ -539,6 +540,7 @@
           </div>
         </div>
         <div class="stagebox">
+          <h2 class="sr">The result</h2>
           <div class="screen" id="img-screen"><div class="empty"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-6 6-3-3-4 4"/></svg><b>Your image appears here</b><span>Pick an example or write a prompt, then generate.</span></div></div>
           <div class="progress-card" id="img-prog" hidden>
             <div class="top"><b id="img-prog-lab">…</b><span class="eta" id="img-prog-eta"></span></div>
@@ -565,6 +567,7 @@
       <div class="lane-call" id="vid-lane"></div>
       <div class="studio">
         <div class="composer panel">
+          <h2 class="sr">What to make</h2>
           <div class="group">
             <div class="seg block" role="radiogroup" aria-label="Mode" id="vid-mode">
               <button type="button" role="radio" aria-checked="true" data-mode="t2v">Text to video<small>from a prompt</small></button>
@@ -617,6 +620,7 @@
           </div>
         </div>
         <div class="stagebox">
+          <h2 class="sr">The result</h2>
           <div class="screen" id="vid-screen"><div class="empty"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg><b>Your video appears here</b><span>A 4 s clip at 480p takes 10 to 13 minutes on this box.</span></div></div>
           <div class="progress-card" id="vid-prog" hidden>
             <div class="top"><b id="vid-prog-lab">…</b><span class="eta" id="vid-prog-eta"></span></div>
@@ -679,7 +683,6 @@
               <button class="btn primary lg" id="tcr-run" type="button" style="flex:1">Transcribe</button>
               <button class="btn ghost" id="tcr-reset" type="button">Reset</button>
             </div>
-        <div class="grid g2 g2-wide">
             <p class="why-off" id="tcr-why" hidden></p>
             <p class="help">The lane answers text only, no timestamps: there is no .srt to download.</p>
           </div>
@@ -705,7 +708,6 @@
       <div class="vhead">
         <div class="vhead-title"><h1 id="h-library">Library</h1><p>What the lanes can load, what sits on the disk, and whether the pins still match upstream.</p></div>
       </div>
-        </div>
       <div class="stack">
         <section class="panel">
           <header><h2>Recipes</h2><div class="btn-row"><span class="aside" id="rcp-age"></span><button class="btn sm" id="rcp-btn" type="button">Load</button></div></header>
@@ -727,7 +729,9 @@
 <h3 style="font-size:var(--t-14); margin:var(--s-5) 0 var(--s-2)">Other models in the cache <span class="tag" id="reg-other-tag"></span></h3>
             <div class="scroll-x"><table class="tbl dense" id="reg-other"><thead><tr><th>Model</th><th class="r">On disk</th></tr></thead><tbody><tr class="empty"><td colspan="2">Scan lists the other models in the cache.</td></tr></tbody></table></div>
           </section>
-          <div class="stack">
+          <!-- the five tables above have the page's width (audit of 2026-11-30: in a column of 584 px, a model's name took
+               four lines beside a column that ended after 460 px of 8,000) -->
+          <div class="grid g2 g2-wide">
             <section class="panel">
               <header><h2>Pins against upstream</h2><button class="btn sm" id="up-btn" type="button">Check</button></header>
               <p class="muted" id="up-line">Compares each pinned revision with the tip of its repository.</p>
@@ -867,8 +871,8 @@
 <!-- ── the actions menu ── -->
 <div class="scrim" id="menu" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="menu-title" style="width:min(520px,100%)">
-    <h2 id="menu-title">Engine actions</h2>
-    <p class="lede">These talk to the text engine that is serving. Each one asks before it runs.</p>
+    <h2 id="menu-title">Tools</h2>
+    <p class="lede">Actions on the text engine that serves, and the diagnostics bundle for a load that failed. Each one asks before it runs.</p>
     <div class="stack" style="gap:var(--s-2)" id="menu-list"></div>
     <div class="foot"><button class="btn ghost" id="menu-close" type="button">Close</button></div>
   </div>

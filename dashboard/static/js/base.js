@@ -543,7 +543,9 @@ function startTransport(){
     const was = offline; offline = !!lastMsgAt && Date.now() - lastMsgAt > 6000;
     if (offline) setConn(false, 'no data for ' + fmtDur((Date.now() - lastMsgAt) / 1000));
     if (lastState) freshness();
-    if (was !== offline){ if (lastState) renderBanners(lastState, lastErrors); applyBusy(); }
+    // drawn again at each second of a lost connection: the banner kept the "7 s" of its first drawing (audit, 2026-11-30)
+    if ((was !== offline || offline) && lastState) renderBanners(lastState, lastErrors), renderNotices();
+    if (was !== offline) applyBusy();
   }, 1000);
 }
 async function csrf(){
@@ -594,12 +596,20 @@ function setRailMin(min){
 function badge(view, txt, kind){ const b = $('bdg-' + view); if (b){ setText(b, txt || ''); b.className = 'bdg' + (kind ? ' ' + kind : ''); } }
 
 // ── toasts ────────────────────────────────────────────────────────────────────
+// An error stays until it is closed, and a screen reader says it at once: the 24 errors the page tells this way went after
+// 4.2 s, read or not (WCAG 2.2.1; audit of 2026-11-30). A warning says why something was refused: it keeps 8 s at least.
 function toast(text, kind, ms = 4200){
   const box = $('toasts'); if (!box) return;
-  const t = el('div', 'toast' + (kind ? ' ' + kind : ''), text);
+  const t = el('div', 'toast' + (kind ? ' ' + kind : ''), text), err = kind === 'err';
+  if (err){
+    t.setAttribute('role', 'alert');
+    const x = el('button', 'toast-x'); x.type = 'button'; x.setAttribute('aria-label', 'Close this message');
+    x.addEventListener('click', () => t.remove()); t.append(x);
+  }
   box.append(t);
-  while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => t.remove(), ms);
+  // the oldest goes first, an error after every other one
+  while (box.children.length > 4) ([...box.children].find(c => !c.classList.contains('err')) || box.firstChild).remove();
+  if (!err) setTimeout(() => t.remove(), kind === 'warn' ? Math.max(ms, 8000) : ms);
 }
 // The update: the README's one command in its long form, get.sh from GitHub itself (v1.41.0),
 // run from this checkout so that get.sh updates this clone. The server sends it; a page newer
@@ -1872,7 +1882,6 @@ function wireShell(){
     if (e.key === 'Escape' && document.body.classList.contains('railopen')){ setRailOpen(false); $('menubtn').focus(); }
   });
   // the dock
-  ['diag_bundle', 'Write a diagnostics bundle', 'Logs, state and versions in a tarball in your home, key masked.'],
   $('dock-log').addEventListener('click', () => {
     const pre = $('dock-pre'), open = pre.hidden; pre.hidden = !open; dockPinned = open;
     $('dock-log').setAttribute('aria-expanded', String(open)); setText($('dock-log'), open ? 'Hide log' : 'Log');
@@ -1906,6 +1915,7 @@ function wireShell(){
   $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu(); });
 }
 const MENU_ITEMS = [
+  ['diag_bundle', 'Write a diagnostics bundle', 'Why a load failed, for whoever helps: logs, state and versions in a tarball in your home, key masked.'],
   ['smoke', 'Run a smoke generation', 'One real generation through the proxy, the way a client uses it.'],
   ['flush_cache', 'Flush the engine cache', 'Empties the radix cache; harmless, refused while requests run.'],
   ['abort_all', 'Abort every generation', 'Every running or queued generation ends now.'],
