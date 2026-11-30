@@ -132,6 +132,15 @@ recognizer. They were in the order they had come in, Inkling 2 Mini after a 1.7B
 **What the README says of what leaves the box** names opencode's hosted models, which the Agent tab lists (below), and
 ROADMAP.md says what shipped from v1.46 on.
 
+**Proved on the reference box**, under NVIDIA driver 595.99.02, with this version installed from its branch: the eight clients
+(Claude Code, opencode, Hermes, pi, the OpenAI and Anthropic SDKs, fetch on Node and Bun, LiteLLM) on six text lanes loaded in
+turn from the cockpit (the 27B, Inkling 2 Mini, Flash-Next FP4-Local and Unsloth GGUF, LFM2.5, LFM3), and an image generated on
+the image lane; not one of the seven starts was said long or still. On Inkling 2 Mini, a first token at 43.5 s through
+openai 3.60.0's own loop (six keepalives read as chunks) and through its `responses.stream()`, a 215,128-token prompt on
+`/v1/responses`, `x-api-key`, a chunked body, HTTP/1.0, a tool schema of another draft, and Claude Code 2.1.326 asked to read a
+PDF and then going on with its session. The Agent view opened by localhost in a real Chrome, and "Start at boot" and "Do not
+start at boot" on the lane the box starts.
+
 ### opencode's free models in the Agent tab again
 
 On OpenCode 2, the Agent tab's model picker no longer listed opencode's own hosted provider and its free models
