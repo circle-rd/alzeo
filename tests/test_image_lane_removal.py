@@ -58,7 +58,7 @@ class BothPathsRemoveOnlyTheLane(unittest.TestCase):
          lambda d: {"IMAGE_LANE_DIR": d, "PRIV": "0", "PRIV_DONE": "0"}),
         ("install-image.sh --uninstall", lambda: removal(INSTALL_IMAGE, 'if [ -d "$LANE_DIR" ]; then'),
          lambda d: {"LANE_DIR": d, "VENV": f"{d}/venv", "SRC": f"{d}/sglang", "WHEEL_NOTE": f"{d}/sglang-wheel",
-                    "SOURCE_NOTE": f"{d}/sglang-source"}),
+                    "SOURCE_NOTE": f"{d}/sglang-source", "RUNTIME_NOTE": f"{d}/runtime-changed"}),
     )
 
     def test_a_shared_directory_keeps_everything_else(self):

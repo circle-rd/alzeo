@@ -336,7 +336,8 @@ class WhereItRuns(unittest.TestCase):
                           ("vllm-lane.sh", "$HERE")):
             with self.subTest(inst=inst):
                 text = (REPO / inst).read_text()
-                self.assertIn(f'install -m 755 "{src}/engine-preflight.sh" "$CONFIG_DIR/engine-preflight.sh"', text)
+                put = "put_whole" if inst == "install.sh" else "install -m 755"
+                self.assertIn(f'{put} "{src}/engine-preflight.sh" "$CONFIG_DIR/engine-preflight.sh"', text)
                 # written only when it changed, so an unchanged run rewrites nothing
                 self.assertIn(f'cmp -s "{src}/engine-preflight.sh" "$CONFIG_DIR/engine-preflight.sh"', text)
         for inst in ("install-image.sh", "install-video.sh"):
@@ -348,7 +349,7 @@ class WhereItRuns(unittest.TestCase):
             text = (REPO / inst).read_text()
             self.assertLess(text.index("  vlane_service_files "), text.index('"$HERE/$UNIT.template"'), inst)
         install = (REPO / "install.sh").read_text()
-        self.assertLess(install.index('install -m 755 "$REPO_DIR/engine-preflight.sh"'),
+        self.assertLess(install.index('put_whole "$REPO_DIR/engine-preflight.sh"'),
                         install.index("qwen38-sglang.service.template"))
 
     def test_it_is_a_bash_script_that_says_what_it_does_on_one_line(self):

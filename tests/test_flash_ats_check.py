@@ -177,7 +177,7 @@ class TheInstaller(Box):
 
     def test_every_box_gets_the_check_as_it_gets_the_engine_preflight(self):
         self.assertIn('cmp -s "$REPO_DIR/flash-ats-check.sh" "$CONFIG_DIR/flash-ats-check.sh"', self.TEXT)
-        self.assertIn('install -m 755 "$REPO_DIR/flash-ats-check.sh" "$CONFIG_DIR/flash-ats-check.sh"', self.TEXT)
+        self.assertIn('put_whole "$REPO_DIR/flash-ats-check.sh" "$CONFIG_DIR/flash-ats-check.sh"', self.TEXT)
 
     def test_a_flash_install_asks_before_its_first_download(self):
         line = 'if [ "$LANE" = "flash" ] && ATS_CANNOT="$(flash_cannot_start)"; then'

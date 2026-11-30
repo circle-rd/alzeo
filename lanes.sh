@@ -12,6 +12,16 @@
 # one record there is no chain to follow, and no loop to close.
 LANES_UNIT_DIR="${LANES_UNIT_DIR:-/etc/systemd/system}"
 
+# Through a company proxy (http_proxy, and no no_proxy), curl sent each local probe there, the box's key in its
+# Authorization header, and took the proxy's page for the engine's answer (found 2026-11-30): this box's own addresses
+# never go through one, for every script that sources this one.
+if [ -n "${http_proxy:-}${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ]; then
+  for _v in no_proxy NO_PROXY; do
+    case ",${!_v:-}," in *,127.0.0.1,*|",*,") ;; *) export "$_v=127.0.0.1,localhost${!_v:+,${!_v}}" ;; esac
+  done
+  unset _v
+fi
+
 # The box's memory class and the lanes that fit it, from boxmem.py beside this file: 128, or 64 for
 # the 64 GB DGX Spark NVIDIA's partners ship from 2026-10-23, which gets only the lanes that fit it.
 _lanes_dir(){ case "${BASH_SOURCE[0]}" in */*) echo "${BASH_SOURCE[0]%/*}" ;; *) echo . ;; esac; }
@@ -1091,6 +1101,62 @@ PY
   return 0
 }
 forget_run_mark(){ [ -z "$RUN_MARK" ] || rm -f -- "$RUN_MARK"; return 0; }
+# runs_beside CONFIG_DIR: what runs on this box now that an install would cut or meet half way, one a line: another install
+# (its mark, run_mark), a Load or a Download of this account (switch-model.sh, prepare-lane.sh), which the cockpit's restart
+# at the end of an install stops with the cockpit's other jobs.
+runs_beside(){
+  python3 -I - "$1" "$$" <<'PY' 2>/dev/null || true
+import json, os, re, sys
+def stat_of(pid):  # the fields of /proc/<pid>/stat after the name in parentheses: the 4th is the parent, the 22nd the start
+    with open(f"/proc/{pid}/stat") as f:
+        s = f.read()
+    return s[s.rindex(")") + 2:].split()
+mine, pid = set(), int(sys.argv[2])
+while pid > 1:                      # this run and what started it: a Load that runs the installer is not beside it
+    mine.add(pid)
+    try:
+        pid = int(stat_of(pid)[1])
+    except (OSError, ValueError, IndexError):
+        break
+for name in sorted(os.listdir(sys.argv[1]) if os.path.isdir(sys.argv[1]) else []):
+    m = re.fullmatch(r"install-running\.(\d+)\.json", name)
+    if not m or int(m.group(1)) in mine:
+        continue
+    try:
+        with open(os.path.join(sys.argv[1], name)) as f:
+            started = str(json.load(f)["start"])
+        if stat_of(int(m.group(1)))[19] == started:
+            print(f"another install (pid {m.group(1)})")
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+for d in os.listdir("/proc"):
+    if not d.isdigit() or int(d) in mine:
+        continue
+    try:
+        if os.stat(f"/proc/{d}").st_uid != os.getuid():
+            continue
+        with open(f"/proc/{d}/cmdline", "rb") as f:
+            argv = [a.decode(errors="replace") for a in f.read().split(b"\0")[:-1]]
+    except OSError:
+        continue
+    for i, a in enumerate(argv[:2]):
+        if os.path.basename(a) in ("switch-model.sh", "prepare-lane.sh"):
+            print(f"{' '.join([os.path.basename(a), *argv[i + 1:i + 3]])} (pid {d})")
+            break
+PY
+}
+# The mount point /etc/fstab has over $1 that is not mounted now; nothing when there is none. A cache on a disk that did not
+# mount is an empty folder of the system disk, and an update fetched every weight again under the mount point (2026-11-30).
+unmounted_disk_of(){
+  local p m
+  p="$(realpath -m -- "$1")"
+  while read -r _ m _; do
+    case "$m" in /|none|swap|"") continue ;; esac
+    m="$(printf '%b' "${m//\\/\\0}")"          # fstab writes a space \040
+    case "$p/" in "${m%/}"/*) mountpoint -q -- "$m" || { echo "$m"; return 0; } ;; esac
+  done < <(grep -vE '^[[:space:]]*(#|$)' "${QWEN38_FSTAB:-/etc/fstab}" 2>/dev/null)
+  return 0
+}
 
 # A diffusion lane's own sockets (v1.40.6): torch's TCPStore listens on every interface whatever its rendezvous
 # address (port 30005), and gloo's and NCCL's bootstrap took the box's LAN address until the unit pinned it to lo

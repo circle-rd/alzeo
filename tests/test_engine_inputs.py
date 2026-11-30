@@ -513,8 +513,8 @@ class TheInstallerDecides(unittest.TestCase):
         # pending/, the launcher the engine reads untouched)
         self.assertRegex(text, r'if cmp -s "\$TMP_LAUNCH" "\$CONFIG_DIR/launch-flash\.sh"; then\n'
                                r'\s*echo "launch script unchanged[^\n]*\n(?:[^\n]*\n)*?\s*else\n'
-                               r'\s*install -m 755 "\$TMP_LAUNCH" "\$CONFIG_DIR/launch-flash\.sh"\n')
-        self.assertEqual(text.count('install -m 755 "$TMP_LAUNCH" "$CONFIG_DIR/launch-flash.sh"'), 1,
+                               r'\s*put_whole "\$TMP_LAUNCH" "\$CONFIG_DIR/launch-flash\.sh"\n')
+        self.assertEqual(text.count('put_whole "$TMP_LAUNCH" "$CONFIG_DIR/launch-flash.sh"'), 1,
                          "no other path writes the launcher")
 
     def test_the_restart_itself_is_the_one_the_decision_guards(self):

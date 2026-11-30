@@ -18,6 +18,19 @@ trap 'printf "\n\033[1;31mInstall failed at line %s (command: %s).\033[0m\nRe-ru
 # exited through the ERR trap, losing the message that names the problem
 # (tests/test_install_preflight.py pins that failure mode on the port checks).
 die()  { printf '\n\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+# $2 replaced by $1 whole, or not at all: install(1) empties the file first, and a disk that filled left the proxy cut
+# short, the box's API gone at its next start (2026-11-30).
+put_whole(){
+  install -m 755 "$1" "$2.new" && mv -f "$2.new" "$2" && return 0
+  rm -f "$2.new"; die "could not write $2 (is that disk full?): the one in place is kept"
+}
+# An image named by its digest is its content: one already here asks nothing of the network, nor of Docker Hub's rate
+# limit, which an update offline, or of several boxes behind one address, died on (2026-11-30).
+have_image(){
+  case "$1" in *@sha256:*) docker image inspect "$1" >/dev/null 2>&1 && echo "already here" ;; *) return 1 ;; esac
+}
+SUDO_KEEPER=""
+forget_sudo_keeper(){ [ -z "$SUDO_KEEPER" ] || kill "$SUDO_KEEPER" 2>/dev/null || true; return 0; }
 
 # One spelling of the home, without a trailing slash: a home given as "/home/nvidia/" in /etc/passwd
 # (on a second ASUS Ascent GX10) put a "//" in every path built on it, while systemd hands the cockpit the
@@ -2180,13 +2193,20 @@ step "1/10 Preflight checks"
 # `bash -c` line, in a docker `-v src:dst`, and in systemd's own syntax, where % is a
 # specifier. A space, a colon, a quote, a $ or a % in one was accepted and broke the
 # unit it went into, seen only when that failed to start (found in review, 2026-09-24).
-for _p in "HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR"; do
+# the clone too, for the cockpit's unit, which runs from it (2026-11-30)
+_paths=("HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR"); [ "$NO_COCKPIT" -eq 1 ] || _paths+=("REPO_DIR=$REPO_DIR")
+for _p in "${_paths[@]}"; do
   case "${_p#*=}" in
     /*) case "${_p#*=}" in *[!A-Za-z0-9._/+@-]*) die "${_p%%=*}=${_p#*=}: the units this installs cannot carry that path. Use an absolute path of letters, digits and . _ / + @ - only." ;; esac ;;
     *) die "${_p%%=*}=${_p#*=}: an absolute path is needed (the units carry it as it is)." ;;
   esac
 done
-unset _p
+unset _p _paths
+for _p in "$HF_CACHE" "$PLE_DIR"; do
+  _m="$(unmounted_disk_of "$_p")"
+  [ -z "$_m" ] || die "$_p is on $_m, which /etc/fstab mounts and is not mounted now: its weights would be downloaded again onto the system disk. Mount it (sudo mount $_m), then run this again."
+done
+unset _p _m
 command -v nvidia-smi >/dev/null || die "nvidia-smi not found. Is the NVIDIA driver stack installed? (stock on DGX OS)"
 # nvidia-smi says what is wrong when it cannot reach the driver, and exits non-zero:
 # inside a bare $(...) under set -e that ended the install with only "Install failed at
@@ -2215,6 +2235,10 @@ docker_grant bash "$REPO_DIR/${BASH_SOURCE[0]##*/}" "$@"
 # this run, said to the cockpit while it lasts (lanes.sh, run_mark); the run it starts for the other
 # text lane is part of it
 [ -n "$SECONDARY" ] || run_mark "$CONFIG_DIR"; trap forget_run_mark EXIT
+if [ -z "$SECONDARY" ]; then
+  BESIDE="$(runs_beside "$CONFIG_DIR")"
+  [ -z "$BESIDE" ] || die "this box is busy with $(printf '%s' "$BESIDE" | paste -sd ',' | sed 's/,/, /g'): an install now would cut it or meet it half way. Run this again once it is done (the cockpit's Now view says when)."
+fi
 # A GPU outside its ATS addressing mode cannot start the flash lane (issue #54), and a flash install
 # fetches its image and its checkpoint (223 GB in all). A new flash install stops here, before the
 # first byte. A run for a box whose flash lane is installed gives it its units only, which say why at
@@ -2460,6 +2484,13 @@ if [ "$NO_SERVICE" -eq 0 ] && ! sudo -n true 2>/dev/null; then
   echo "sudo is needed from step 8 on (systemd units); it asks for your password now, before the downloads."
   sudo -v || die "sudo could not be used here: run 'sudo -v' in this terminal, then re-run ./install.sh"
 fi
+# Its timestamp (15 min on a stock box) is kept for as long as this run lasts: a lane's download is longer, and the prompt
+# that came after it, with nobody there any more, ended the install (2026-11-30).
+if [ "$NO_SERVICE" -eq 0 ] && [ -z "$SECONDARY" ]; then
+  ( while sleep 60; do kill -0 "$$" && sudo -n -v || exit 0; done ) </dev/null >/dev/null 2>&1 &
+  SUDO_KEEPER=$!
+  trap 'forget_run_mark; forget_sudo_keeper' EXIT
+fi
 echo "OK (aarch64, ${TOTAL_GIB} GiB of memory: a ${MEM_CLASS} GB box, ${FREE_DISK_GB} GiB free)"
 # What the image and video lanes build or run with, which DGX OS lacks: Python's headers, which
 # their first Load builds xatlas against, and ffmpeg, which the video pipeline refuses to start
@@ -2517,11 +2548,11 @@ if [ "$UNITS_ONLY" -eq 1 ]; then
   PULLED_IMAGE="$PULL_TARGET"
 elif [ "$LANE" = "flash" ]; then
   step "2/10 Pulling the official SGLang Flash-Next image (~16 GB to download, 35 GB on disk, one-time, resumable)"
-  docker pull "$PULL_TARGET" || die "docker pull failed. Causes: no internet, Docker Hub rate limit (retry in a few minutes or 'docker login'), or the pinned image was removed upstream, its dated tag (lmsysorg/sglang:nightly-cu134-20261011-53295c6) with it: update this repo, or open an issue on GitHub if it is up to date"
+  have_image "$PULL_TARGET" || docker pull "$PULL_TARGET" || die "docker pull failed. Causes: no internet, Docker Hub rate limit (retry in a few minutes or 'docker login'), or the pinned image was removed upstream, its dated tag (lmsysorg/sglang:nightly-cu134-20261011-53295c6) with it: update this repo, or open an issue on GitHub if it is up to date"
   PULLED_IMAGE="$PULL_TARGET"
 else
   step "2/10 Pulling the SGLang image (~15 GB to download, 34 GB on disk, one-time, resumable)"
-  docker pull "$PULL_TARGET" || die "docker pull failed. Causes: no internet, Docker Hub rate limit (retry in a few minutes or 'docker login'), or the pinned digest was removed upstream: try IMAGE=lmsysorg/sglang:v0.5.22 ./install.sh, the moving tag of the same release"
+  have_image "$PULL_TARGET" || docker pull "$PULL_TARGET" || die "docker pull failed. Causes: no internet, Docker Hub rate limit (retry in a few minutes or 'docker login'), or the pinned digest was removed upstream: try IMAGE=lmsysorg/sglang:v0.5.22 ./install.sh, the moving tag of the same release"
   PULLED_IMAGE="$PULL_TARGET"
 fi
 # pin_tag, the local tag a digest pull needs to survive a docker image prune: in lanes.sh
@@ -2680,17 +2711,17 @@ KEY="$(cat "$CONFIG_DIR/api-key")"   # used by the step-9 smoke test
 # before every start (the units, the flash launcher, run.sh): as --api-key "$(cat ...)" it
 # was in the argv of the docker client and of the server (found in review, 2026-09-24).
 cmp -s "$REPO_DIR/engine-secrets.sh" "$CONFIG_DIR/engine-secrets.sh" \
-  || install -m 755 "$REPO_DIR/engine-secrets.sh" "$CONFIG_DIR/engine-secrets.sh"
+  || put_whole "$REPO_DIR/engine-secrets.sh" "$CONFIG_DIR/engine-secrets.sh"
 bash "$CONFIG_DIR/engine-secrets.sh" || die "could not write the engine's key file from $CONFIG_DIR/api-key (see above)"
 # Every engine unit runs this before it starts (the last engine's GPU memory has to be back,
 # see engine-preflight.sh), so it is in place before any unit that names it can start.
 cmp -s "$REPO_DIR/engine-preflight.sh" "$CONFIG_DIR/engine-preflight.sh" \
-  || install -m 755 "$REPO_DIR/engine-preflight.sh" "$CONFIG_DIR/engine-preflight.sh"
+  || put_whole "$REPO_DIR/engine-preflight.sh" "$CONFIG_DIR/engine-preflight.sh"
 # The flash launcher asks it before every start (a GB10 outside its ATS addressing mode cannot
 # serve the lane's N-gram table from a file, issue #54); every box gets it, as a flash lane
 # installed on demand starts from its first Load.
 cmp -s "$REPO_DIR/flash-ats-check.sh" "$CONFIG_DIR/flash-ats-check.sh" \
-  || install -m 755 "$REPO_DIR/flash-ats-check.sh" "$CONFIG_DIR/flash-ats-check.sh"
+  || put_whole "$REPO_DIR/flash-ats-check.sh" "$CONFIG_DIR/flash-ats-check.sh"
 # One patched template per engine file name: the served template always follows
 # the served model (the five fixes: reasoning_effort normalization, lean, the
 # refusal's wording, mid-conversation system messages as <system-reminder> blocks,
@@ -3699,8 +3730,10 @@ try:
 except OSError:
     same = False
 if not same:
-    with open(f"{cfg_dir}/opencode.json", "w") as f:
+    # whole or not at all: a disk that filled left half a config, opencode and the Agent tab down with it
+    with open(f"{cfg_dir}/opencode.json.new", "w") as f:
         f.write(text)
+    os.replace(f"{cfg_dir}/opencode.json.new", f"{cfg_dir}/opencode.json")
 print(f"{'kept' if same else 'wrote'} {cfg_dir}/opencode.json (default {default}, "
       f"providers: {', '.join(providers) or 'none'})")
 PYEOF
@@ -4224,7 +4257,7 @@ render_tpl() {  # $1 template file; substituted result on stdout
 # a mktemp and its rm left the rendered file in /tmp (2026-10-03). Subshells reset the trap.
 RENDERED=()
 forget_rendered(){ local f; for f in "${RENDERED[@]}"; do if [ -f "$f" ]; then rm -f -- "$f"; fi; done; return 0; }
-trap 'forget_rendered; forget_run_mark' EXIT
+trap 'forget_rendered; forget_run_mark; forget_sudo_keeper' EXIT
 if [ "$LANE" = "flash" ]; then
   mkdir -p "$PLE_DIR"
   # The docker-run command lives in a plain launch script, not in ExecStart:
@@ -4254,7 +4287,7 @@ if [ "$LANE" = "flash" ]; then
       || cp "$TMP_LAUNCH" "$CONFIG_DIR/pending/qwen38-flash.service"
     echo "its new launch script waits for its Load, the one in place kept: it lacks $(unit_pending_says qwen38-flash.service) (decision 1408)"
   else
-    install -m 755 "$TMP_LAUNCH" "$CONFIG_DIR/launch-flash.sh"
+    put_whole "$TMP_LAUNCH" "$CONFIG_DIR/launch-flash.sh"
     # the new launcher is in place and reads what the box has: a wait of an earlier run (rendered against
     # another launcher) is cleared here, as the unchanged branch above and unit_put's unit_pending_clear do
     # (fifth review of v1.52.0, 2026-11-19, GLM 5.3: it stayed, and the Load then prepared for a launcher
@@ -4389,7 +4422,7 @@ FLASH_PROMPT_CEILING="${FLASH_PROMPT_CEILING_TOKENS:-250000}"
 # at native context) and agent CLIs abort a silent stream (~140-180 s for
 # opencode). It also aborts zombie generations when the client disconnects.
 cmp -s "$REPO_DIR/keepalive-proxy.py" "$CONFIG_DIR/keepalive-proxy.py" \
-  || { install -m 755 "$REPO_DIR/keepalive-proxy.py" "$CONFIG_DIR/keepalive-proxy.py"; KA_CHANGED=1; }
+  || { put_whole "$REPO_DIR/keepalive-proxy.py" "$CONFIG_DIR/keepalive-proxy.py"; KA_CHANGED=1; }
 TMP_KA="$(mktemp)"; RENDERED+=("$TMP_KA")
 sed -e "s|__HOME__|$HOME|g" \
     -e "s|__USER__|$(id -un)|g" \
@@ -4600,6 +4633,7 @@ else
     esac
   else
     step "Done: the text lane is up to date; $ENDS"
+    [ "$WAITS_LOAD" -eq 0 ] || echo "  its update waits for its next Load, which downloads what it needs: $WAITS_WHAT"
     if [ "$STARTS_NONE" = beside ] && systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
       echo "  text lane : installed as $UNIT_NAME, enabled at boot as before, not started"
     else
@@ -4640,6 +4674,14 @@ if [ "$NO_START" -eq 1 ]; then
   exit 0
 fi
 
+# The engine loads: its unit runs since less than 30 min, and the engine does not answer yet.
+engine_loads(){
+  local at now
+  [ "$(systemctl show -p ActiveState --value "$UNIT_NAME" 2>/dev/null)" = active ] || return 1
+  at="$(systemctl show -p ActiveEnterTimestampMonotonic --value "$UNIT_NAME" 2>/dev/null | tr -dc 0-9)"
+  now="$(awk '{printf "%.0f", $1 * 1000000}' /proc/uptime)"
+  [ -n "$at" ] && [ "$at" -gt 0 ] && [ $((now - at)) -lt 1800000000 ]
+}
 # Kept only when the running engine started after every file it reads was last written,
 # this run changed none of them by content (engine-inputs.py), and it answers.
 ENGINE_KEEP=0; ENGINE_WHY=""
@@ -4649,10 +4691,14 @@ elif [ "$ENGINE_RUNNING_IT" != "yes" ]; then
   ENGINE_WHY="${ENGINE_RUNNING_IT#no: }"
 elif [ -z "$ENGINE_FP_BEFORE" ] || [ "$(python3 "$REPO_DIR/engine-inputs.py" fingerprint "$ENGINE_UNIT_PATH" "$CONFIG_DIR" "$HF_CACHE" "${ENGINE_CKPTS[@]}" 2>/dev/null || true)" != "$ENGINE_FP_BEFORE" ]; then
   ENGINE_WHY="this run changed what it reads"
-elif ! curl -sf -m 5 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-  ENGINE_WHY="it does not answer /health"
-else
+elif curl -sf -m 5 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
   ENGINE_KEEP=1
+elif engine_loads; then
+  # started over, it would begin again: 3.5 to 15 min (2026-11-30)
+  ENGINE_KEEP=1
+  echo "$UNIT_NAME is still loading, with what this run has: waited for, not started over"
+else
+  ENGINE_WHY="it does not answer /health"
 fi
 if [ "$ENGINE_KEEP" -eq 1 ]; then
   step "9/10 Keeping the running engine: nothing it reads changed since it started (RESTART_ENGINE=1 restarts it)"
@@ -4692,7 +4738,7 @@ prove_text_lane(){
   r0="$(systemctl show -p NRestarts --value "$unit" 2>/dev/null | tr -dc '0-9')"
   sudo systemctl start "$unit" || { echo "NOTE: $unit did not start (journalctl -u $unit -n 50)"; return 1; }
   for n in $(seq 1 150); do
-    if curl -s -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    if curl -sf -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
       raw="$(curl -s -m 300 "http://127.0.0.1:$PORT/v1/chat/completions" \
         -H @<(printf 'Authorization: Bearer %s\n' "$KEY") -H 'Content-Type: application/json' \
         -d '{"model":"'"$model"'","messages":[{"role":"user","content":"Reply with exactly: READY"}],"max_tokens":600}')" \
@@ -4731,7 +4777,7 @@ except Exception as e:
 LOAD_WHY="first boot compiles kernels, be patient"
 [ "$LANE" = "flash" ] && LOAD_WHY="every boot writes the 47.7 GiB PLE table, be patient"
 for i in $(seq 1 150); do
-  if curl -s -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+  if curl -sf -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
     echo "health OK, running a real generation smoke test..."
     # curl on its own, so its failure is named: in the pipe it came out through the ERR trap
     # as "Install failed at line N", and the pointer to the journal below never showed. A

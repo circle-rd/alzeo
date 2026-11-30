@@ -27,6 +27,8 @@
 #
 # usage: engine-preflight.sh <unit name>
 set -u
+# a decimal comma from awk (mawk under fr_FR) read as a string past every bound below, and a start was refused
+export LC_ALL=C
 LANE="${1:-engine}"
 WAIT_S="${QWEN38_PREFLIGHT_WAIT_S:-60}"
 HELD_MIB_MAX="${QWEN38_PREFLIGHT_HELD_MIB:-2048}"

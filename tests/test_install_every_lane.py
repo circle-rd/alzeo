@@ -645,7 +645,7 @@ class ItLeavesWhatIsSharedToItsParent(unittest.TestCase):
             self.assertIn(guarded, TEXT)
         ka = TEXT.index('KEEPALIVE_UNIT="qwen38-keepalive.service"\n')
         gate = TEXT.index('if [ -z "$SECONDARY" ]; then\n', ka)
-        self.assertLess(gate, TEXT.index('install -m 755 "$REPO_DIR/keepalive-proxy.py"', ka))
+        self.assertLess(gate, TEXT.index('put_whole "$REPO_DIR/keepalive-proxy.py"', ka))
         self.assertLess(gate, TEXT.index('sudo systemctl enable "$KEEPALIVE_UNIT"', ka))
 
     def test_it_ends_before_enabling_or_starting_anything(self):

@@ -273,7 +273,7 @@ class NoLaneAtBoot(unittest.TestCase):
     def test_the_lane_named_is_fetched_now_and_not_started(self):
         u = Update(prepared=(), args=("--with-27b",))
         self.beside(u)
-        self.assertIn("docker pull", " ".join(u.downloads))
+        self.assertNotIn("docker pull", " ".join(u.downloads), "this docker has the image, named by its digest")
         self.assertTrue([c for c in u.calls if c.startswith("docker run") and STOCK[0] in c], "its checkpoint was not fetched")
         u = Update(args=("--with-image",))
         self.beside(u)

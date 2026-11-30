@@ -153,8 +153,11 @@ main() {
   # a raw "fatal:") told the operator nothing, and the sources of tag below were never
   # reached anyway (review, 2026-11-20). Nothing has been written at this point: not the
   # clone, not a branch, not the channel file.
-  if ! git -C "$DIR" fetch -q origin main 2>/dev/null; then
-    echo "ERROR: cannot reach GitHub (no network, or GitHub is down): the fetch of main failed." >&2
+  if ! SAID=$(git -C "$DIR" fetch -q origin main 2>&1); then
+    echo "ERROR: cannot reach GitHub (no network, or GitHub is down), or this clone is not yours to update: the fetch of main failed." >&2
+    # git's own words: a clone a sudo git left to root read as a network down (2026-11-30). Never a password in an address.
+    SAID=$(printf '%s\n' "$SAID" | LC_ALL=C sed -nE -e 's#(://)[^/@[:space:]]*@#\1#g' -e 's#^(fatal|error): ##' -e '/./{p;q}')
+    [ -z "$SAID" ] || echo "  git says: $SAID" >&2
     echo "  Nothing was touched: the clone, its branches and the channel file are as they were." >&2
     echo "  try again once online." >&2
     exit 1

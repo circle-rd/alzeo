@@ -84,7 +84,7 @@ class EachRestartHasAReason(unittest.TestCase):
             guard = INSTALL[INSTALL.rfind("if ", 0, m.start()):m.start()]
             self.assertIn("stale_since \"$KEEPALIVE_UNIT\"", guard, INSTALL[m.start() - 200:m.start()])
             self.assertIn('"$KA_CHANGED" -eq 1', guard)
-        for write in ('install -m 755 "$REPO_DIR/keepalive-proxy.py" "$CONFIG_DIR/keepalive-proxy.py"; KA_CHANGED=1',
+        for write in ('put_whole "$REPO_DIR/keepalive-proxy.py" "$CONFIG_DIR/keepalive-proxy.py"; KA_CHANGED=1',
                       'sudo install -m 644 "$TMP_KA" "/etc/systemd/system/$KEEPALIVE_UNIT"; KA_CHANGED=1'):
             self.assertIn(write, INSTALL)
 
