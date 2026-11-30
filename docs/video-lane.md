@@ -132,6 +132,8 @@ sends them. Keyframes travel as `conditions` with keyframe roles, staged as file
 this user owns in the lane's own folder (`frames/`, beside `outputs/`) and removed with
 the call. They were staged in `~/.config/qwen38` until v1.59.0, which the lane's unit has
 hidden from it since v1.35.1, so every keyframe call ended in the lane's 500 (issue #76).
+The view crops each picture to the video's shape around its middle first, and says what it left
+out: the runtime stretches the first keyframe to its canvas (a 720x1280 photo became 864x480).
 An empty seed box is a random seed: the cockpit rolls one, and the view says which the video
 used. Until v1.59.0 the call went without a seed, and this runtime then takes 42 at every
 call: the same video at each try (issue #77). A call of your own without a `seed` still does.
@@ -313,8 +315,8 @@ The validation of 2026-09-29, on the same box:
   0.05 since the image lane's patch went in (2026-10-06).
 - **A second request sent straight to the lane queues** and runs after the first.
 - A keyframe call removed its staged PNGs; a seed past a 64-bit integer is refused by
-  the lane itself; a stop during a generation ends it as `cancelled`. The Video view's cost table is fully measured here as of
-2026-09-25, every row from this box; the cookbook figures live on as prose reference
-where no row exists yet. The cost estimate extrapolates these two rows linearly
-in step-seconds to the view's caps (15 s, 100 steps); the 720P row is all-in, so its
-denoise/decode split is one assumed number, and 15 s runs are not yet timed here.
+  the lane itself; a stop during a generation ends it as `cancelled`. The Video view's cost table is measured here,
+every row from this box; the cookbook figures live on as prose reference where no row exists yet.
+The cost estimate extrapolates the two 4 s rows linearly in step-seconds to the view's caps (15 s,
+100 steps): at 15 s and 50 steps it says 38 min, against the 47 measured. The 720P row is all-in,
+so its denoise/decode split is one assumed number.

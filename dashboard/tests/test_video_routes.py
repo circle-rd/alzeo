@@ -21,6 +21,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve()
 DASH = HERE.parents[1]
@@ -274,7 +275,7 @@ class TheEstimateParity(Base):
     the constants parsed out of the page's video.js must answer like video_call does."""
 
     JS_SIZES = ("864x480", "480x864", "1280x720", "720x1280")
-    JS_COMBO = ((50, 4), (50, 15), (100, 15), (100, 4), (100, 9), (1, 15), (100, 7))
+    JS_COMBO = ((50, 4), (50, 15), (100, 15), (100, 4), (100, 9), (2, 15), (100, 7))
 
     def js_numbers(self):
         js = (Path(__file__).resolve().parents[1] / "static" / "js" / "video.js").read_text()
@@ -707,6 +708,31 @@ class WhatTheTabIsTold(Base):
         self.assertEqual(code, 200)
         self.assertGreater(len(body), 100000)
         self.assertTrue(ctype.startswith("video/"))
+
+    def test_content_the_lane_no_longer_lists_is_read_from_its_file(self):
+        """The lane's list lives in its memory: after a Cancel, which restarts it, or another lane's Load, every video of
+        the page was a 404 with its MP4 still in the lane's outputs folder (found 2026-11-30)."""
+        import io
+        import urllib.error
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "outputs").mkdir()
+            (Path(d) / "outputs" / "vid-gone-1.mp4").write_bytes(b"mp4 bytes")
+
+            def gone(req, timeout=None):
+                raise urllib.error.HTTPError(req.full_url, 404, "not found", {}, io.BytesIO(b""))
+
+            def down(req, timeout=None):
+                raise urllib.error.URLError("refused")
+            for lane in (gone, down):
+                with mock.patch.object(self.ck, "_video_lane_dir", lambda: d), mock.patch.object(self.ck.urllib.request, "urlopen", lane):
+                    self.assertEqual(self.ck.video_content("vid-gone-1"), (200, b"mp4 bytes", "video/mp4"))
+                    self.assertEqual(self.ck.video_content("vid-other")[0], 404 if lane is gone else 502)
+            with mock.patch.object(self.ck, "_video_lane_dir", lambda: ""), mock.patch.object(self.ck.urllib.request, "urlopen", gone):
+                self.assertEqual(self.ck.video_content("vid-gone-1")[0], 404)
+
+    def test_one_step_is_refused_before_the_lane_fails_on_it(self):
+        code, out = self.ck.video_call({"prompt": "x", "seconds": 4, "num_inference_steps": 1})
+        self.assertEqual((code, out["error"]), (400, "num_inference_steps is a number from 2 to 100"))
 
     def test_content_over_the_cap_is_refused_before_the_read(self):
         """A lane answering a gigabyte would park it whole in this process's

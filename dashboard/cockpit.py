@@ -6362,6 +6362,7 @@ def video_status() -> dict:
         out["turbo_why"] = video_runtime_stale()
         out["turbo"] = not out["turbo_why"]
         out["turbo_path"] = video_turbo_path()        # for the view's copied command
+    out["outputs"] = str(_video_outputs() or "")      # the page says where its videos stay
     with LIFE_LOCK:
         states = dict(LIFE.get("states", {}))
     # before the lifecycle's first tick (a cockpit that just started) nothing is known
@@ -6685,10 +6686,11 @@ def video_call(payload: dict) -> tuple[int, dict]:
     _roll_seed(fields)
     fields["seed"] = int(fields["seed"])
     steps = fields.get("num_inference_steps")
-    if steps is not None and (isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= 100):
-        # same bound the image lane enforces: past it a call outlives the timeout
-        # and pins the single-flight GPU lane for nothing
-        return 400, {"error": "num_inference_steps is a number from 1 to 100"}
+    if steps is not None and (isinstance(steps, bool) or not isinstance(steps, int) or not 2 <= steps <= 100):
+        # the image lane's upper bound: past it a call outlives the timeout and pins the single-flight GPU lane for
+        # nothing. And from 2: the engine takes the number as the points of its schedule, the last one the finished
+        # picture, so 1 has no step in it and it fails ("sigma schedules must be equal-length lists", e00930c5)
+        return 400, {"error": "num_inference_steps is a number from 2 to 100"}
     turbo = payload.get("turbo", False)
     if not isinstance(turbo, bool):
         return 400, {"error": "turbo is true or false"}
@@ -7012,9 +7014,29 @@ def video_content(vid: str) -> tuple[int, bytes, str]:
                 return 413, b"", ""
             return 200, data, r.headers.get("Content-Type", "video/mp4")
     except urllib.error.HTTPError as e:
-        return e.code, b"", ""
+        return _video_on_disk(vid) or (e.code, b"", "")
     except Exception:                                   # noqa: BLE001 (isolated route)
-        return 502, b"", ""
+        return _video_on_disk(vid) or (502, b"", "")
+
+
+def _video_outputs() -> Path | None:
+    """Where the lane writes its videos (its unit's --output-path), None when no lane is installed."""
+    lane = _video_lane_dir()
+    return Path(lane) / "outputs" if lane else None
+
+
+def _video_on_disk(vid: str) -> tuple[int, bytes, str] | None:
+    """A video's bytes from the file the lane wrote, when the lane does not answer for it: its list lives in its memory,
+    so after a Cancel (a restart of the lane) or another lane's Load, every video of the page answered 404 with its MP4
+    still on the disk (found 2026-11-30). vid is already path-shaped (video_content)."""
+    folder = _video_outputs()
+    try:
+        path = folder / f"{vid}.mp4" if folder else None
+        if not path or not path.is_file() or path.stat().st_size > VIDEO_CONTENT_MAX_BYTES:
+            return None
+        return 200, path.read_bytes(), "video/mp4"
+    except OSError:
+        return None
 
 
 def job_flush_cache(job: Job):

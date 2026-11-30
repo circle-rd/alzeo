@@ -546,27 +546,28 @@
           <div class="group" id="vid-framebox" hidden>
             <h3>Keyframes</h3>
             <div class="pairs">
-              <div class="field"><span class="lbl">First frame</span><label class="dropzone" id="vid-first-drop"><span>Drop or pick an image</span><input type="file" id="vid-first" accept="image/*"></label></div>
-              <div class="field"><span class="lbl">Last frame</span><label class="dropzone" id="vid-last-drop"><span>Drop or pick an image</span><input type="file" id="vid-last" accept="image/*"></label></div>
+              <div class="field"><span class="lbl">First frame</span><label class="dropzone" id="vid-first-drop"><span>Drop or pick an image</span><input type="file" id="vid-first" accept="image/*"></label><span class="hint" id="vid-first-cut"></span></div>
+              <div class="field"><span class="lbl">Last frame</span><label class="dropzone" id="vid-last-drop"><span>Drop or pick an image</span><input type="file" id="vid-last" accept="image/*"></label><span class="hint" id="vid-last-cut"></span></div>
             </div>
+            <p class="help">A picture of another shape is cropped to the video's, around its middle: what you see here is what the lane receives.</p>
           </div>
           <div class="group">
-            <div class="field"><span class="lbl">Length</span>
+            <div class="field"><span class="lbl">Length <span class="hint">rounded up to whole groups of frames: 4 s makes 4.5</span></span>
               <div class="slider"><input type="range" id="vid-secs" min="4" max="15" step="1" value="4" aria-label="Length in seconds"><output id="vid-secs-o" for="vid-secs">4 s</output>
                 <div class="ends"><span>4 s</span><span>15 s</span></div></div></div>
             <div class="field"><span class="lbl">Size</span>
               <div class="seg block" role="radiogroup" aria-label="Size" id="vid-size">
                 <button type="button" role="radio" aria-checked="true" data-size="864x480">480p<small>864 × 480</small></button>
-                <button type="button" role="radio" aria-checked="false" data-size="1280x720">720p<small>1280 × 720</small></button>
+                <button type="button" role="radio" aria-checked="false" data-size="1280x720">720p<small>1280 × 704</small></button>
               </div></div>
             <div class="field"><span class="lbl">Speed <span class="hint" id="vid-turbo-hint">the Turbo adapter: 8 steps, about five times faster</span></span>
               <div class="seg block" role="radiogroup" aria-label="Speed" id="vid-turbo">
                 <button type="button" role="radio" aria-checked="true" data-turbo="0">Base<small>the steps below</small></button>
                 <button type="button" role="radio" aria-checked="false" data-turbo="1">Turbo<small>8 steps</small></button>
               </div></div>
-            <div class="field"><span class="lbl">Quality <span class="hint" id="vid-steps-hint">denoising steps, 50 is the model default</span></span>
-              <div class="slider"><input type="range" id="vid-steps" min="1" max="100" step="1" value="50" aria-label="Steps"><output id="vid-steps-o" for="vid-steps">50</output>
-                <div class="ends"><span>1, a quick look</span><span>100, slowest</span></div></div></div>
+            <div class="field"><span class="lbl">Quality <span class="hint" id="vid-steps-hint">denoising steps, 50 is the model default; the progress counts one less</span></span>
+              <div class="slider"><input type="range" id="vid-steps" min="2" max="100" step="1" value="50" aria-label="Steps"><output id="vid-steps-o" for="vid-steps">50</output>
+                <div class="ends"><span>2, a quick look</span><span>100, slowest</span></div></div></div>
             <div class="field"><label for="vid-seed">Seed <span class="hint">empty is random, the same seed repeats a video</span></label>
               <div class="with-btn"><input class="input num" id="vid-seed" inputmode="numeric" placeholder="random"><button class="btn" id="vid-dice" type="button" title="Pick a seed">Pick one</button></div>
               <span class="err" id="vid-seed-err" hidden></span></div>
@@ -593,8 +594,9 @@
           </div>
           <div class="btn-row" id="vid-meta"></div>
           <section class="panel" id="vid-history-box" hidden>
-            <header><h2>This session</h2><span class="aside">kept in this browser tab only</span></header>
+            <header><h2>This session</h2></header>
             <div class="gallery" id="vid-history"></div>
+            <p class="help" id="vid-history-where">The list is this tab’s. The files stay on the box, in the lane’s outputs folder, until you delete them.</p>
           </section>
           <details class="why"><summary>The same call from a terminal</summary>
             <div><p id="vid-curl-note"></p><div class="copy-field"><pre class="cmd" id="vid-curl"></pre><button class="icon-btn copy-icon" id="vid-copy" type="button" aria-label="Copy the call" title="Copy the call"></button></div></div>
@@ -606,7 +608,7 @@
                   <tr><td>4 s, 480p, 50 steps</td><td class="r num">9:52 to 12:40</td><td>2026-09-25 and 29; the spread is the NVMe's temperature</td></tr>
                   <tr><td>Keyframe, 4 s, 480p</td><td class="r num">about 11 min</td><td>2026-09-25, scene continued between frames</td></tr>
                   <tr><td>4 s, 720p, 50 steps</td><td class="r num">about 25 min</td><td>peak 80 GiB against 9.4 GiB at 480p</td></tr>
-                  <tr><td>15 s, 480p, 50 steps</td><td class="r num" id="vid-cost-15">being measured</td><td>2026-09-29</td></tr>
+                  <tr><td>15 s, 480p, 50 steps</td><td class="r num">about 47 min</td><td>2026-09-29, peak 76.5 GiB</td></tr>
                 </tbody></table>
               <p>The denoiser streams its 61.7 GiB of weights from the drive at every step, so a step takes as long as the NVMe needs to read them: 11 s cool, 15 s when it runs hot. Pixels cost more than linear: longer and larger videos grow the working memory fast, and on unified memory running out hangs the machine.</p>
             </div>

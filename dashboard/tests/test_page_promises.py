@@ -209,5 +209,76 @@ class TheLaneTheBoxStarts(unittest.TestCase):
             self.assertIn(f"__USER__ ALL=(root) NOPASSWD: /usr/bin/systemctl disable {unit}", lines)
 
 
+class TheVideoView(unittest.TestCase):
+    """The Video view offered a value its engine refuses, stretched a portrait photo without a word, and named sizes,
+    lengths and a measure that were not the lane's."""
+
+    # a picture with a size, a canvas that records what is drawn on it
+    PICTURE = r"""
+    const drawn = [];
+    const make = document.createElement.bind(document);
+    document.createElement = t => t !== 'canvas' ? make(t) : {width: 0, height: 0, getContext: () => ({drawImage: (...a) => drawn.push(a.slice(1))}),
+                                                              toDataURL(){ return `data:image/png;base64,${this.width}x${this.height}`; }};
+    window.Image = class { set src(v){ [this.width, this.height] = v.split(',')[1].split('x').map(Number); queueMicrotask(() => this.onload()); } };
+    window.FileReader = class { readAsDataURL(f){ this.result = 'data:image/png;base64,' + f.size_; queueMicrotask(() => this.onload()); } };
+    """
+
+    def test_one_step_is_refused_here_and_on_the_server(self):
+        # 1 point of schedule, 0 steps: the engine fails ("sigma schedules must be equal-length lists")
+        r = run(self, r"""
+        $('vid-prompt').value = 'x'; $('vid-steps').value = '1'; const one = vidProblem(); $('vid-steps').value = '2';
+        report({one, two: vidProblem()});
+        """)
+        self.assertEqual((r["one"], r["two"]), ("Steps run from 2 to 100.", ""))
+        self.assertIn('id="vid-steps" min="2"', HTML)
+        self.assertIn("<span>2, a quick look</span>", HTML)
+        self.assertIn("not 2 <= steps <= 100", (pagejs.DASH / "cockpit.py").read_text())
+
+    def test_a_portrait_picture_is_cropped_to_the_videos_shape_and_said(self):
+        r = run(self, self.PICTURE + r"""
+        vidReadFile('first', {name: 'phone.jpg', size_: '720x1280'}); await __settle();
+        const at480 = {drawn: drawn.slice(-1)[0], url: VS.frames.first.dataUrl, said: txt('vid-first-cut')};
+        vidReadFile('last', {name: 'wide.png', size_: '1800x1000'}); await __settle();
+        const wide = {drawn: drawn.slice(-1)[0], said: txt('vid-last-cut')};
+        document.querySelector('#vid-size [data-size="1280x720"]').click();
+        report({at480, wide, at720: VS.frames.first.dataUrl, gone: (VS.frames.first = null, vidDrawFrames(), txt('vid-first-cut'))});
+        """)
+        # 720 x 1280 in 864 x 480 (1.8): the middle 720 x 400 of it, whole width, nothing stretched
+        self.assertEqual(r["at480"]["drawn"], [0, 440, 720, 400, 0, 0, 720, 400])
+        self.assertEqual(r["at480"]["url"], "data:image/png;base64,720x400")
+        self.assertIn("69 % of it is left out", r["at480"]["said"])
+        self.assertEqual(r["wide"]["drawn"], [0, 0, 1800, 1000, 0, 0, 1280, 711])      # its own shape: whole, capped at 1280
+        self.assertEqual(r["wide"]["said"], "")
+        self.assertEqual(r["at720"], "data:image/png;base64,720x396")                  # cropped again for the other size
+        self.assertEqual(r["gone"], "")
+        self.assertIn("cropped to the video's, around its middle", HTML)
+
+    def test_the_sizes_and_the_measures_are_the_lanes(self):
+        self.assertIn("720p<small>1280 × 704</small>", HTML)            # what it renders (ffprobe of a real one)
+        self.assertNotIn("being measured", HTML)
+        self.assertIn("4 s makes 4.5", HTML)                            # 107 frames at 24 a second
+        self.assertIn("2,830 s", (REPO / "docs" / "video-lane.md").read_text())
+        self.assertNotIn("not yet timed", (REPO / "docs" / "video-lane.md").read_text())
+
+    def test_reset_resets_the_mode_and_the_prompt_too(self):
+        r = run(self, r"""
+        document.querySelector('#vid-examples button').click();
+        document.querySelector('#vid-mode [data-mode=fl2v]').click();
+        $('vid-reset').click();
+        report({mode: VS.mode, prompt: $('vid-prompt').value, pressed: document.querySelectorAll('#vid-examples button[aria-pressed="true"]').length, toast: toastText()});
+        """)
+        self.assertEqual((r["mode"], r["prompt"], r["pressed"]), ("t2v", "", 0))
+        self.assertIn("from a prompt", r["toast"])
+
+    def test_the_session_says_where_its_videos_stay(self):
+        r = run(self, r"""
+        __fetch = async url => url === '/api/video' ? __response(200, {port: 30022, installed: true, outputs: '/home/me/.local/share/qwen38-video/outputs'}) : new Promise(() => {});
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-video.service': eng('ready', {target: 'video'})})});
+        await vidLane(); await __settle(); report(txt('vid-history-where'));
+        """)
+        self.assertIn("The files stay on the box, in /home/me/.local/share/qwen38-video/outputs", r)
+        self.assertNotIn('<h2>This session</h2></header>\n            <div class="gallery" id="vid-history"></div>\n          </section>', HTML)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
