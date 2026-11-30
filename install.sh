@@ -2490,11 +2490,11 @@ if [ "$NO_SERVICE" -eq 0 ] && ! sudo -n true 2>/dev/null; then
 fi
 # Its timestamp (15 min on a stock box) is kept for as long as this run lasts: a lane's download is longer, and the prompt
 # that came after it, with nobody there any more, ended the install (2026-11-30).
-if [ "$NO_SERVICE" -eq 0 ] && [ -z "$SECONDARY" ]; then
+if [ "$NO_SERVICE" -eq 0 ] && [ -z "${SECONDARY:-}" ]; then
   # (a read that times out, not a sleep: a child that outlives the run by a minute)
   ( while :; do read -r -t "${SUDO_KEEP_S:-60}" _ <> <(:) || true; kill -0 "$$" && sudo -n -v || exit 0; done ) </dev/null >/dev/null 2>&1 &
   SUDO_KEEPER=$!
-  trap 'forget_run_mark; forget_sudo_keeper' EXIT
+  trap 'kill "$SUDO_KEEPER" 2>/dev/null || true; forget_run_mark' EXIT
 fi
 echo "OK (aarch64, ${TOTAL_GIB} GiB of memory: a ${MEM_CLASS} GB box, ${FREE_DISK_GB} GiB free)"
 # What the image and video lanes build or run with, which DGX OS lacks: Python's headers, which

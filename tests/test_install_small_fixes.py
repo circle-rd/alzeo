@@ -49,11 +49,13 @@ class TheDownloadHintNamesTheDraftPin(unittest.TestCase):
 class PathsTheUnitsCannotCarry(unittest.TestCase):
     """HOME, HF_CACHE and PLE_DIR go into the units as they are: inside a quoted bash -c
     line, in a docker -v src:dst, and in systemd's syntax, where % is a specifier."""
-    START = TEXT.index('for _p in "HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR"; do')
-    BLOCK = TEXT[START:TEXT.index("unset _p\n", START)]
+    START = TEXT.index('_paths=("HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR")')
+    BLOCK = TEXT[START:TEXT.index("unset _p _paths\n", START)]
 
-    def check(self, home="/home/u", hf="/home/u/.cache/huggingface", ple="/home/u/flashnext-ple"):
-        script = "set -euo pipefail\ndie(){ echo \"DIE: $*\"; exit 1; }\n" + self.BLOCK + "\necho FINE\n"
+    def check(self, home="/home/u", hf="/home/u/.cache/huggingface", ple="/home/u/flashnext-ple", repo="/home/u/dgx-spark-qwen38",
+              no_cockpit=0):
+        script = (f"set -euo pipefail\nNO_COCKPIT={no_cockpit}; REPO_DIR='{repo}'\ndie(){{ echo \"DIE: $*\"; exit 1; }}\n"
+                  + self.BLOCK + "\necho FINE\n")
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
                            env={"PATH": "/usr/bin:/bin", "HOME": home, "HF_CACHE": hf, "PLE_DIR": ple})
         return r.stdout
@@ -69,6 +71,10 @@ class PathsTheUnitsCannotCarry(unittest.TestCase):
             self.assertNotIn("FINE", out, bad)
         self.assertIn("DIE: HOME=", self.check(home="/home/jean dupont"))
         self.assertIn("DIE: PLE_DIR=", self.check(ple="/data/ple:x"))
+
+    def test_the_clone_too_which_the_cockpits_unit_runs_from(self):
+        self.assertIn("DIE: REPO_DIR=", self.check(repo="/home/u/my clones/alzeo"))
+        self.assertIn("FINE", self.check(repo="/home/u/my clones/alzeo", no_cockpit=1))
 
 
 class TheBindsAreCheckedAgainOnceReadBack(unittest.TestCase):
