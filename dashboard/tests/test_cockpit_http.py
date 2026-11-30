@@ -817,7 +817,9 @@ class ReadRoutes(Base):
             "qwen38-flash-unsloth.service", "qwen38-image-h3.service", "qwen38-transcribe.service", "qwen38-lfm25.service",
             "qwen38-lfm3.service", "qwen38-inkling.service", "qwen38-keepalive.service", "opencode-web.service",
             # the speech lane, on the CPU beside any lane (v1.58.0): its journal is read like the others
-            "qwen38-speech.service"})
+            "qwen38-speech.service",
+            # and this cockpit's own, where Settings sends for why a file of its was not read (2026-11-30)
+            "qwen38-dashboard.service"})
 
     def test_a_known_log_source_answers_with_bounded_lines(self):
         cookie = self.login()

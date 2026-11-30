@@ -201,7 +201,7 @@ function vidRenderLane(){
 // ── the stage: empty, working, or the video ───────────────────────────────────
 function vidScreenEmpty(){
   const sc = $('vid-screen'); if (sc.dataset.mode === 'empty') return; sc.dataset.mode = 'empty'; clear(sc); fitScreen(sc);
-  const d = el('div', 'empty'); d.append(el('b', null, 'Your video appears here'), el('span', null, 'A 4 s clip at 480p takes about ten minutes on this box.')); sc.append(d);
+  const d = el('div', 'empty'); d.append(el('b', null, 'Your video appears here'), el('span', null, 'A 4 s clip at 480p takes 10 to 13 minutes on this box.')); sc.append(d);
 }
 // While the lane works, the screen shows where it is: a ring filled to the step, the
 // number of the step, and the phase in words. The lane cannot show a frame before the end.

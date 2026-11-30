@@ -21,6 +21,7 @@ afterApply(() => {
 });
 on('decode', d => {
   const t = d.decode, u = d.usage || {};
+  F.mamba = u.mamba;          // the flash lane's, on the Machine view's pool guard
   if (!d.lane && (servingEngine() || [])[0] === KOLIBRI_UNIT){
     // The scheduler lines these read are SGLang's, and the server reads none off the Kolibri lane
     // (lane null): Kolibri runs no draft model, and its cache's use is vLLM's own count
@@ -295,6 +296,8 @@ on('engine_fast', d => {
   setText('mm-floor', `stops generations under ${f.gib} GiB through the proxy${how}`
     + (f.aborts ? `, fired ${f.aborts} time${f.aborts > 1 ? 's' : ''}` : ', never fired'));
 });
+// it fires on the flash lane's Mamba state slots too, at their own share, which the page never said (found 2026-11-30)
+const guardAt = g => `${Math.round(g.threshold * 100)} % held` + (g.mamba_threshold && (servingEngine() || [])[0] === UFLASH ? `, or ${Math.round(g.mamba_threshold * 100)} % of the Mamba state slots` + (F.mamba != null ? ` (${Math.round(100 * F.mamba)} % now)` : '') : '');
 on('lifecycle', d => {
   const g = d.pool_guard; if (!g) return;
   if (kolibriHolds()){ setText('mm-guard', 'not on the Kolibri-1 lane: vLLM has no cache flush route, and evicts its prefix cache by itself'); return; }
@@ -302,7 +305,7 @@ on('lifecycle', d => {
   // llama.cpp's neither: the guard, which flushes SGLang's cache, said "armed" on its lane (found by its test, 2026-11-12)
   if (llamacppHolds()){ setText('mm-guard', `not on ${llamacppName((servingEngine() || [])[0])}: llama.cpp has no cache flush route, and evicts its prompt cache by itself`); return; }
   setText('mm-guard', !g.enabled ? 'off (COCKPIT_POOL_GUARD=0)' : g.fails ? `cannot flush since ${clockTime(g.last_fail)}: ${g.last_err}`
-    : g.flushes ? `${g.flushes} flush${g.flushes > 1 ? 'es' : ''}, last ${clockTime(g.last)}, above ${Math.round(g.threshold * 100)} % held` : `armed at ${Math.round(g.threshold * 100)} % held, never fired`);
+    : g.flushes ? `${g.flushes} flush${g.flushes > 1 ? 'es' : ''}, last ${clockTime(g.last)}, above ${guardAt(g)}` : `armed at ${guardAt(g)}, never fired`);
 });
 // nvidia-smi silent: no reading, said as such. It read a green "…", a power line falling to
 // 0 W and "No process on the GPU" (found by the monkey check, 2026-10-02)
@@ -422,7 +425,9 @@ on('gpu', d => {
       : c.error ? 'not set, its last try failed' : 'being set again'}`
     : unknown ? `not known: ${c.tried === 'none' ? 'the try to lift it' : `the try to cap it at ${gpuCapName(c.tried)}`} did not answer, and may still apply`
     : lit === 'none' ? (c.set === 'none' ? `none, lifted${when}: the GPU runs at its own clocks` : 'none set from the cockpit')
-    : `${gpuCapName(lit)}, set${c.origin === 'boot' ? ' again at the cockpit’s start' : ''}${when}`);
+    : `${gpuCapName(lit)}, set${c.origin === 'boot' ? ' again at the cockpit’s start' : ''}${when}`
+      // a -lgc taken and without effect was seen on a GB10 (NVIDIA forum 376039, driver 580.159): the reading says it
+      + (c.at && c.mhz > Number(lit) * 1.03 && Date.now() / 1000 - c.at > 120 ? `, but the clock read, ${fmtN(c.mhz)} MHz, stays above it` : ''));
   const m = GPU_CAPS.find(x => x.cap === lit);
   setText('gc-line', m ? `${lit === 'none' ? 'No cap, the factory setting' : gpuCapName(lit)}: ${gpuCapFigures(m)} on the reference box.` : '');
   // what failed last, and what to do: the server's own sentence (a refused sudo names the installer to run again)
@@ -770,7 +775,7 @@ async function tailLog(){
 function refreshLogSources(){
   const sel = $('log-src'); if (!sel) return;
   [...sel.options].forEach(o => {
-    if (o.id === 'log-opt-agent') return;
+    if (o.id === 'log-opt-agent' || o.id === 'log-opt-cockpit') return;      // this cockpit's own journal, whatever runs
     // the speech lane is no lane of the units collector: its own collector says whether it is here (v1.58)
     if (o.id === 'log-opt-speech'){
       const has = !!(F.speech && F.speech.installed);
@@ -880,13 +885,13 @@ on('opencode', d => {
   cap('oc-cap', ok === true ? 'follows the lane' : ok === false ? 'differs' : 'on', ok === true ? 'ok' : ok === false ? 'warn' : '');
   setText('oc-state', 'on, config ' + (d.real.error ? `present but unreadable (${d.real.error})` : d.real.present ? 'present' : 'missing (copy ~/.config/qwen38/opencode.json to ~/.config/opencode/)'));
   setText('oc-default', (bad || d.real.default || 'none') + ': ' + d.why);
-  setText('oc-launcher', d.launcher.present ? (d.launcher.ours ? `oc, output cap ${d.launcher.cap ? fmtN(d.launcher.cap) : '?'}` : 'a foreign oc, launcher not installed') : 'missing (re-run ./install.sh)');
+  setText('oc-launcher', d.launcher.present ? (!d.launcher.ours ? 'a foreign oc, launcher not installed' : d.launcher.major === 2 ? 'oc, OpenCode 2: an answer goes up to the model’s own output limit' : d.launcher.cap ? `oc, output cap ${fmtN(d.launcher.cap)}` : 'oc') : 'missing (re-run ./install.sh)');
   const f = d.fit;
   setText('oc-fit', !f ? 'unknown until an engine serves' : f.ok ? `fits: prompt up to ${fmtN(f.context)} of ${fmtN(f.prompt_cap)}, with the answer ${fmtN(f.worst)} of ${fmtN(f.usable)}`
     : `too large, ${f.why}: ${fmtN(f.asked)} asked, ${fmtN(f.limit)} servable`);
   $('oc-fit').className = 'wrap' + (f && !f.ok ? ' warn-t' : '');
   show('oc-cmd', true);
-  setText('oc-note', 'One command: the launcher lifts the output cap and auto-approves permissions. The default model follows every switch; running sessions keep the model they started with.');
+  setText('oc-note', (d.launcher.major === 2 ? 'One command: the launcher starts OpenCode 2 and approves every tool call no rule denies.' : 'One command: the launcher lifts the output cap and auto-approves permissions.') + ' The default model follows every switch; running sessions keep the model they started with.');
   badge('settings', ok === false ? '!' : '', 'warn');
 });
 // The fit button refuses before the click, with its reason under it, as the actions menu does

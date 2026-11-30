@@ -133,8 +133,9 @@ function imgCurl(){
     // curl reads its own syntax inside a -F value, so the name is double-quoted with \ and "
     // escaped, and the whole value single-quoted for the shell: a name like x$(cmd).png
     // must never run cmd for whoever pastes the line
+    const note = IS.refs.length ? '# the references are in this browser: save them on the box first, under these names\n' : '';
     const refs = (IS.refs.length ? IS.refs : [{name: 'input.png'}]).map(r => `  -F ${shq('image[]=@"' + String(r.name).replace(/[\\"]/g, '\\$&') + '";type=image/png')}`);
-    text = where + `curl -sS ${base}/edits \\\n` + [...fields, ...refs].join(' \\\n');
+    text = where + note + `curl -sS ${base}/edits \\\n` + [...fields, ...refs].join(' \\\n');
   }
   setText('img-curl', text);
 }

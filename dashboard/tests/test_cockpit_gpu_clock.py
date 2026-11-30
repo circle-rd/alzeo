@@ -71,6 +71,7 @@ for a in "$@"; do printf '%s\037' "$a"; done >> "$here/calls"; printf '\n' >> "$
 case "$(cat "$here/mode")" in
   ok) case "$*" in *-rgc*) echo "All done." ;;
                    *) echo "GPU clocks set to \"(gpuClkMin 0, gpuClkMax ${4#0,})\" for GPU 0000000F:01:00.0"; echo "WARNING" ;; esac ;;
+  warned) echo "Setting locked GPU clocks is not supported for GPU 0000000F:01:00.0."; echo "Treating as warning and moving on."; echo "All done." ;;
   refuse) echo "sudo: a password is required" >&2; exit 1 ;;
   refuse-fr) echo "sudo: un mot de passe est nécessaire" >&2; exit 1 ;;
   fail) echo "Setting locked GPU clocks is not supported for GPU 0000000F:01:00.0."; echo "WARNING"; exit 3 ;;
@@ -520,6 +521,16 @@ class EachFailureIsSaid(Base):
         said = "nvidia-smi refused: Setting locked GPU clocks is not supported for GPU 0000000F:01:00.0."
         self.assertEqual((result["error"], result["said"]), ("failed", said))
         self.assert_said("failed", said, 1)
+
+    def test_a_refusal_turned_into_a_warning_is_a_refusal(self):
+        # nvidia-smi 595 carries both sentences and fails on a warning with -eow alone, which the argv does not pass: exit 0
+        # read as "GPU clock capped at 2,200 MHz" (found 2026-11-30)
+        self.mode("warned")
+        _, ok, _, result = self.job("2200")
+        self.assertFalse(ok)
+        said = "nvidia-smi refused: Setting locked GPU clocks is not supported for GPU 0000000F:01:00.0."
+        self.assertEqual((result["error"], result["said"]), ("failed", said))
+        self.assertIsNone(self.kept())
 
     def test_a_call_that_never_answers_is_said_after_its_timeout(self):
         # nvidia-smi runs as root: the cockpit ends its sudo at the deadline, and the nvidia-smi it started may

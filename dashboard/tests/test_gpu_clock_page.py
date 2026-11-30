@@ -69,27 +69,27 @@ class NoneIsTheDefaultAndEachCapSaysWhatItCost(unittest.TestCase):
         self.assertEqual(r["tabs"], [0, -1, -1, -1])
         self.assertEqual((r["group"], r["named"], r["name"]), ("radiogroup", "gc-label", "Cap"))
 
-    def test_the_clock_read_is_said_to_lag_then_follow_the_cap(self):
+    def test_the_clock_read_is_said_to_lag_and_a_gpu_at_rest_to_read_its_own(self):
         # Measured on the reference box, 2026-11-11: an idle GPU still read 2,502 MHz two seconds after a cap of
         # 2,000 was set, and 1,989 MHz just after it was lifted; after 51 to 111 s of rest, idle, it read each
         # cap (1,989 MHz under 2,000) and 2,411 MHz with none, 51 s after it was lifted. The page said the reading
         # did not move at idle, then that it lagged "a few seconds", a lag only known to be between 2 and 51 s (the
-        # final review of v1.47.0).
+        # final review of v1.47.0). Under driver 595.99.02 an idle GPU reads 208 MHz whatever the cap (2026-11-30).
         html = (REPO / "dashboard" / "static" / "index.html").read_text()
         for wrong in ("Clock now", "last run at", "last ran at", "does not move"):
             self.assertNotIn(wrong, html)
         self.assertIn('<dt>Clock read</dt><dd class="num" id="gc-mhz">', html)
         said = re.search(r'<p class="faint" id="gc-read"[^>]*>([^<]+)</p>', html).group(1)
         for words in ("lag behind a change of cap", "still the old one 2 s after it on the reference box",
-                      "follows the cap within a minute", "idle included",
+                      "up to a minute", "208 MHz under driver 595.99",
                       "above the cap just after it is set is not a cap that failed"):
             self.assertIn(words, said)
         self.assertNotIn("a few seconds", said)
         doc = " ".join((REPO / "docs" / "cockpit.md").read_text().split())
         for wrong in ("last ran at", "does not move", "last run at", "lag a few seconds"):
             self.assertNotIn(wrong, doc)
-        for words in ("can lag behind a change of cap (still the old one 2 s after it on the reference box), then follows "
-                      "the cap within a minute, the GPU idle included",
+        for words in ("can lag behind a change of cap (still the old one 2 s after it on the reference box), up to a minute",
+                      "208 MHz at 3.8 W",
                       "a reading above the cap just after it is set is not a cap that failed"):
             self.assertIn(words, doc)
 
@@ -367,7 +367,7 @@ class WhatCannotRunIsOffWithWhy(unittest.TestCase):
                                      "it cannot set here: None forgets it.")
         self.assertEqual(r["focused"], "none", "an arrow moved the focus to a cap that is off")
         self.assertTrue(r["sheet"]["open"])
-        self.assertEqual(r["sheet"]["cmd"], "cockpit gpu_clock", "the sheet named an nvidia-smi call the job does not make")
+        self.assertEqual(r["sheet"]["cmd"], "", "the sheet named a call the job does not make")
         self.assertTrue(r["sheet"]["lede"].startswith("This machine has no /usr/bin/nvidia-smi, so nothing is run: the cockpit "
                                                       "forgets the cap it keeps for its next start (2,400 MHz)"), r["sheet"]["lede"])
         self.assertEqual(r["forgotten"]["disabled"], [True] * 4, "with nothing kept, None has nothing to do")

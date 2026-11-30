@@ -248,7 +248,8 @@ UNITS = ("qwen38-sglang.service", "qwen38-flash.service", "qwen38-image.service"
 # none of the engines that take the GPU in turn (lifecycle.ENGINE_UNITS, UNITS above): no Load, no boot to
 # follow, no restart owed by an engine's inputs. The page shows it since v1.58.0 and starts or stops its unit.
 SPEECH_UNIT = "qwen38-speech.service"
-JOURNAL_UNITS = UNITS + (AGENT_UNIT, SPEECH_UNIT)   # what the Logs tab may read (UNITS carries the image, video, Kolibri and Nemotron lanes)
+COCKPIT_UNIT = "qwen38-dashboard.service"           # this cockpit's own, whose journal Settings sends to
+JOURNAL_UNITS = UNITS + (AGENT_UNIT, SPEECH_UNIT, COCKPIT_UNIT)   # what the Logs tab may read (UNITS carries the image, video, Kolibri and Nemotron lanes)
 # The SGLang text engines' containers: what their scheduler lines and their abort contract
 # are read from (the Liquid AI LFM2.5 24B-A2B lane's too, SGLang on the 27B's image, and the Inkling 2 Mini lane's,
 # SGLang on its own). The Kolibri and Nemotron lanes' vLLM writes neither, so they are only in CONTAINERS, the list the
@@ -672,7 +673,10 @@ def gpu_clock_run(cap: str):
     out = run(GPU_CLOCK_ARGV[cap], timeout=GPU_CLOCK_TIMEOUT_S, merge_err=True, errors="replace")
     lines = [ln.rstrip() for ln in str(out).splitlines() if ln.strip()]
     rc = getattr(out, "rc", None)
-    if answered(out):
+    # nvidia-smi can refuse and exit 0: "Setting locked GPU clocks is not supported for GPU ...", then "Treating as warning
+    # and moving on." (both in its 595 binary; it fails on a warning with -eow alone), which read as a cap that holds
+    refused = next((ln for ln in lines if "is not supported" in ln), None)
+    if answered(out) and not refused:
         return True, None, ("GPU clock cap lifted: the GPU runs at its own clocks" if cap == "none"
                             else f"GPU clock capped at {gpu_clock_mhz(cap)}"), lines, rc
     if lines and lines[-1].startswith("sudo:"):
@@ -682,7 +686,7 @@ def gpu_clock_run(cap: str):
     if lines:
         # its reason, not the warning it adds after it (after every -lgc on the reference box, 2026-11-11:
         # "Warning: persistence mode is disabled on device ...")
-        said = next((ln for ln in reversed(lines) if not ln.startswith("Warning:")), lines[-1])
+        said = refused or next((ln for ln in reversed(lines) if not ln.startswith("Warning:")), lines[-1])
         return False, "failed", f"nvidia-smi refused: {said[:200]}", lines, rc
     # nothing said: the deadline (no exit code), or a call that could not even start, or one that ended silent
     if rc is None and time.monotonic() - t0 >= GPU_CLOCK_TIMEOUT_S * 0.9:
@@ -1679,8 +1683,8 @@ def transcribe_call(payload: dict) -> tuple[int, dict]:
         if not raw:
             return 400, {"error": "the audio file is empty"}
         if len(raw) > TRANSCRIBE_MAX_AUDIO:
-            return 400, {"error": f"the audio file is {len(raw)} bytes ({len(raw) / 1e6:.1f} MB) and the cap is "
-                                  f"{TRANSCRIBE_MAX_AUDIO} bytes ({TRANSCRIBE_MAX_AUDIO / 1e6:.0f} MB, about 33 minutes "
+            return 400, {"error": f"the audio file is {len(raw)} bytes ({len(raw) / 2 ** 20:.1f} MiB) and the cap is "
+                                  f"{TRANSCRIBE_MAX_AUDIO} bytes ({TRANSCRIBE_MAX_AUDIO / 2 ** 20:.0f} MiB, about 33 minutes "
                                   "at the 16 kHz mono the page records); cut it or convert it first, "
                                   "the lane reads wav, mp3 and flac"}
         language = payload.get("language", "")
@@ -2652,7 +2656,7 @@ def collect_opencode():
     launcher = Path.home() / ".local/bin/oc"
     out = {"node_id": "local", "enabled": not off.exists(),
            "off_note": off.read_text(errors="replace").strip()[:100] if off.exists() else None,
-           "launcher": {"present": launcher.exists(), "ours": False, "cap": None},
+           "launcher": {"present": launcher.exists(), "ours": False, "cap": None, "major": None},
            "real": {"present": real.exists(), "default": None, "limits": {}},
            "artifact": {"present": art.exists(), "default": None}}
     if launcher.exists():
@@ -2660,6 +2664,8 @@ def collect_opencode():
         out["launcher"]["ours"] = "dgx-spark-qwen38" in txt
         m = re.search(r"OUTPUT_TOKEN_MAX[^0-9]*?(\d{4,7})", txt)
         out["launcher"]["cap"] = int(m.group(1)) if m else None
+        # OpenCode 2's launcher (the default since v1.56.0) lifts no cap and says so: the page read "output cap ?"
+        out["launcher"]["major"] = 2 if "starts OpenCode 2" in txt else 1
     for key, path in (("real", real), ("artifact", art)):
         if not path.exists():
             continue
@@ -4039,7 +4045,8 @@ def collect_lifecycle():
                             "image": (containers_now().get(cont) or {}).get("image")})
     return {"node_id": "local", "engines": engines, "orphans": orphans,
             "keepalive": states.get("qwen38-keepalive.service", "stopped"),
-            "pool_guard": {"enabled": POOL_GUARD, "threshold": POOL_GUARD_THRESHOLD, **POOL_GUARD_STATE},
+            "pool_guard": {"enabled": POOL_GUARD, "threshold": POOL_GUARD_THRESHOLD,
+                           "mamba_threshold": MAMBA_GUARD_THRESHOLD, **POOL_GUARD_STATE},
             "blocked": blocked, "events": ev}
 
 

@@ -768,7 +768,7 @@ const EXPLAIN = {
   abort_all: () => { const u = (servingEngine() || [])[0];
     return 'Every running or queued generation stops now, and each client is cut: an agent retries its request (end its turn in the agent).'
       + (u === KOLIBRI_UNIT || isVllmTable(u) || isLlamacpp(u) ? ` On this lane's engine, ${isLlamacpp(u) ? 'llama.cpp' : 'vLLM'}, the proxy closes each connection it relays: a generation sent to the engine straight goes on.` : ''); },
-  smoke: () => 'One real 200-token generation through the proxy, the way a client uses it.',
+  smoke: () => 'One real generation through the proxy, up to 2,048 tokens, the way a client uses it.',
   diag_bundle: () => 'Collects logs, state and versions into a tarball in your home; the API key is masked everywhere.',
   fit_opencode: () => 'Reads the KV pool of the engine serving now and rewrites only opencode’s context and output limits, so a conversation can never outgrow it. A dated backup is written first. If the Agent server runs, it restarts to read them: a reply it is writing then is cut short.',
   clients: p => `switch-model.sh ${p.target} --clients sets the limits of opencode, pi and claude-local for the window ${LANE_NAME[TARGET_UNIT(p.target)]}’s unit starts with, `
@@ -850,6 +850,7 @@ const VERB = {unit: p => cap1(p.verb) + ' ' + (LANE_NAME[p.unit] || laneLabel(p.
 // where None runs nothing and only forgets the cap kept
 const argvFor = (name, p) => name === 'unit' ? ['sudo', '-n', '/usr/bin/systemctl', p.verb, p.unit]
   : name === 'speech_boot' ? ['sudo', '-n', '/usr/bin/systemctl', p.verb, SPEECH_UNIT]
+  : name === 'fit_opencode' ? ['python3', 'oc-fit-limits.py', '--restart-agent']
   : name === 'boot_off' ? ['sudo', '-n', '/usr/bin/systemctl', 'disable', p.unit]
   : name === 'switch' ? ['bash', 'switch-model.sh', p.target] : name === 'fetch' ? ['bash', 'switch-model.sh', p.target, '--fetch']
   : name === 'clients' ? ['bash', 'switch-model.sh', p.target, '--clients']
@@ -949,7 +950,10 @@ function askAction(name, params, warns, opts = {}){
   setText('sh-lede', (EXPLAIN[name] ? EXPLAIN[name](p) : '') + (F.config.dry_run ? '\n\nDry run: nothing will really be executed.' : ''));
   const w = $('sh-warns'); clear(w); (warns || []).forEach(x => w.append(el('p', null, x))); w.hidden = !(warns && warns.length);
   $('sh-journey').hidden = true; show('sh-cmd-lbl', true); show('sh-cmd', true);
-  setText('sh-cmd', argvFor(name, p).join(' '));
+  // a job of the cockpit's own runs no command: the sheet showed "cockpit diag_bundle", which is none (found 2026-11-30)
+  const argv = argvFor(name, p), own = argv[0] === 'cockpit';
+  setText('sh-cmd-lbl', own ? 'A job of this cockpit, which runs no command of its own' : 'The exact command');
+  show('sh-cmd', !own); setText('sh-cmd', own ? '' : argv.join(' '));
   setText('sh-status', ''); $('sh-status').className = 'status';
   const go = $('sh-go'); go.disabled = false; setText(go, VERB[name] ? VERB[name](p) : 'Run it');
   go.className = 'btn ' + (opts.danger || (name === 'unit' && p.verb !== 'start') || name === 'abort_all' ? 'danger solid' : 'primary');
@@ -1081,7 +1085,7 @@ function laneJourneySteps(target){
   const pointed = steps.length > switchAt;
   if (serving && serving[0] !== unit)
     steps.push({name: 'unit', params: {verb: 'stop', unit: serving[0]}, title: `Stop ${laneLabel(serving[0])}`,
-      desc: isImageLane(serving[0]) || serving[0] === VIDEO_UNIT ? 'A generation in flight is lost.' : `Clients on ${proxyPort()} see the engine unavailable until the next one answers.`});
+      desc: isImageLane(serving[0]) || serving[0] === VIDEO_UNIT ? 'A generation in flight is lost.' : serving[0] === TRANSCRIBE_UNIT ? 'A transcription in flight is lost.' : `Clients on ${proxyPort()} see the engine unavailable until the next one answers.`});
   // The engine serves what it loaded when it started; a switch since then (a journey that
   // stopped after its first step, switch-model.sh from a terminal) changed only what the
   // next start loads, and the restart is still owed. Read against the unit's file alone, the
@@ -1428,7 +1432,7 @@ function renderBanners(state, errors){
     else if (e.state === 'failed') add('err', `${name} failed.`, 'systemd reports the unit failed. Read its journal in Logs, then start it again from Lanes.');
     // a server alive without its scheduler answers nothing, and systemd sees nothing wrong
     if (e.zombie) add('err', `${name} lost its scheduler.`, 'Its server process lives on and answers nothing, and systemd sees nothing wrong, so it would never come back by itself. '
-      + ((F.config || {}).zombie_restart ? (e.zombie_in > 0 ? `The cockpit restarts it in ${fmtDur(e.zombie_in)}.` : 'The cockpit restarts it now.') : 'Restart it from Lanes (COCKPIT_ZOMBIE_RESTART=0 keeps the cockpit from doing it).'));
+      + ((F.config || {}).zombie_restart ? (e.zombie_in > 0 ? `The cockpit restarts it in ${fmtDur(e.zombie_in)}.` : 'The cockpit restarts it now.') : 'Stop it and start it again from Lanes (COCKPIT_ZOMBIE_RESTART=0 keeps the cockpit from doing it).'));
     else if (e.state === 'degraded') add('warn', `${name} stopped answering.`, 'It was serving; health probes retry every 2 s. If it stays here, Logs says why.');
   });
   // A switch that is not restarted yet: the unit loads one checkpoint at its next start while

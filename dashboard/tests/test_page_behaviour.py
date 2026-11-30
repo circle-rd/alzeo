@@ -1830,7 +1830,7 @@ class TheStartGuardAndALostSchedulerAreSaidAsTheyAre(unittest.TestCase):
         r = self.page("eng('degraded', {zombie: true, zombie_in: 0})", "{zombie_restart: true}")
         self.assertIn("The cockpit restarts it now.", r["banner"])
         r = self.page("eng('degraded', {zombie: true, zombie_in: 0})", "{zombie_restart: false}")
-        self.assertIn("Restart it from Lanes", r["banner"])
+        self.assertIn("Stop it and start it again from Lanes", r["banner"])
         self.assertNotIn("The cockpit restarts it", r["banner"])
 
     def test_a_plain_degraded_engine_keeps_its_own_words(self):

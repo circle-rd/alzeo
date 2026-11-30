@@ -35,7 +35,7 @@ class EveryActionButtonIsWired(unittest.TestCase):
         const seen = [];
         for (const b of document.querySelectorAll('[data-act]')){
           const act = b.dataset.act; b.disabled = false; b.click();
-          seen.push({act, opened: !$('scrim').hidden, title: txt('sh-title'), cmd: txt('sh-cmd')});
+          seen.push({act, opened: !$('scrim').hidden, title: txt('sh-title'), cmd: txt('sh-cmd') || txt('sh-cmd-lbl')});
           closeSheet();
         }
         report(seen);
@@ -46,7 +46,8 @@ class EveryActionButtonIsWired(unittest.TestCase):
             with self.subTest(act=s["act"]):
                 self.assertTrue(s["opened"], f"{s['act']} does nothing when pressed")
                 self.assertNotIn("_", s["title"], "a title of its own, not the action's wire name")
-                self.assertTrue(s["cmd"], "the sheet shows the command")
+                self.assertNotEqual(s["cmd"], "The exact command", "the sheet shows the command, or says it is a job with none")
+                self.assertTrue(s["cmd"], "the sheet shows the command, or says it is a job with none")
 
     def test_every_action_the_server_knows_has_a_title_a_verb_and_an_explanation(self):
         base = JS["base.js"]

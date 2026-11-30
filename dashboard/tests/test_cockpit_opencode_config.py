@@ -49,6 +49,18 @@ class TheConfigAsOpencodeReadsIt(unittest.TestCase):
         out = self.cp.collect_opencode()
         return out.get("data", out)["real"]
 
+    def test_the_launcher_is_read_as_the_opencode_it_starts(self):
+        # OpenCode 2's launcher, the default since v1.56.0, lifts no cap: the page read "output cap ?" (found 2026-11-30)
+        oc = self.tmp / ".local" / "bin" / "oc"
+        oc.parent.mkdir(parents=True, exist_ok=True)
+        for text, want in (("#!/bin/bash\n# oc launcher installed by dgx-spark-qwen38: ...\n# This one starts OpenCode 2 (...)\n", (True, None, 2)),
+                           ("#!/bin/bash\n# oc launcher installed by dgx-spark-qwen38\nexport OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX=200000\n", (True, 200000, 1))):
+            oc.write_text(text)
+            out = self.cp.collect_opencode()
+            got = out.get("data", out)["launcher"]
+            self.assertEqual((got["ours"], got["cap"], got["major"]), want)
+        oc.unlink()
+
     def test_comments_and_trailing_commas_are_read(self):
         real = self.collect(COMMENTED)
         self.assertNotIn("error", real)

@@ -28,8 +28,8 @@ does it all at install and proves it serves; `--no-image-h3` leaves it out of th
   and processor: the repository's diffusers copies and its own copy of the text encoder are left out);
   its text encoder, 66.7 GB, which is MiniMax-H3's `text_encoder/` folder at the revision the video lane
   pins (42ed227e), the same 23 files as the video lane's partitions, so nothing is downloaded for it on a
-  box whose video lane has its weights; the runtime, about 15 GB with its build (TODO(measure) on the
-  reference box). 84 GB beside the video lane, 151 without it. The installer and the switch check the
+  box whose video lane has its weights; the runtime, about 15 GB with its build (estimated, not measured
+  on the reference box). 84 GB beside the video lane, 151 without it. The installer and the switch check the
   room before the first byte.
 - **Memory:** the engine peaked at 92.3 GB on the reference box, and the recipe asks for 106 GiB
   available at its start (below that, the runtime offloads components and runs slower). It fits beside
@@ -66,7 +66,7 @@ end to end, one image at a time:
 | start, weights from the external SSD | 451 s |
 
 The hottest zone reached 95 to 97.5 C without a GPU clock cap, and 88 to 93 C at 2,000 MHz for 8 % more
-time (study G4b). TODO(measure): the same from the lane's own venv and unit, its memory at the peak
+time (study G4b). Not measured yet: the same from the lane's own venv and unit, its memory at the peak
 without the recipe's container limit, and its CPU at rest.
 
 ## In the cockpit

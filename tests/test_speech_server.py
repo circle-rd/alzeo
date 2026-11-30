@@ -220,6 +220,12 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.call("/v1/audio/speech", b"{not json")[0], 400)
         self.assertEqual(self.tts.calls, [])
 
+    def test_a_refused_voice_counts_the_voices_the_route_lists(self):
+        # 54 were said, the model's own, where the route lists the 41 this lane speaks with (found 2026-11-30)
+        code, _, body = self.speak(input="x", voice="nobody")
+        listed = len(json.loads(self.call("/v1/voices")[2])["voices"])
+        self.assertIn(f"GET /v1/voices lists the {listed} there are", json.loads(body)["error"]["message"])
+
     def test_a_body_over_its_cap_is_refused(self):
         code, _, _ = self.call("/v1/audio/speech", json.dumps({"input": "x" * (ss.MAX_BODY + 10)}).encode())
         self.assertEqual(code, 413)

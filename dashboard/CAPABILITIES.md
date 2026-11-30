@@ -20,17 +20,17 @@ Nothing shells out free-form; every action is a fixed argv template.
 |---|---|---|
 | Which lane serves | `systemctl start/stop qwen38-sglang / qwen38-flash / qwen38-image` | Load and Stop on each lane's card in the Lanes view, Load from the rack in Now; the server refuses a second engine while one runs, and every action is confirmed first |
 | Boot enablement | `systemctl enable/disable` | Each lane's card says whether it starts at boot. "Start at boot" runs its switch alone (it enables the target's unit and disables the others, and nothing stops), "Do not start at boot" disables the boot lane's unit, after which no lane starts with the box |
-| Keepalive proxy | `systemctl ... qwen38-keepalive` | Its row in the Lanes view: state, whether it starts at boot, the running version and whether it is the repo's copy, Start/Stop |
+| Keepalive proxy | `systemctl ... qwen38-keepalive` | Its panel in the Lanes view: state, the running version and whether it is the repo's copy, Start/Stop |
 | Switch target model | `./switch-model.sh <target>` | Switch, a step of a Load when the boot is not on that target yet or the lane lacks a file it needs (a Load that only applies an update to the lane that serves restarts it, with no switch): the confirmation shows the exact command, the job's live output shows what it changes. It writes the target's unit or launcher and never starts, stops or restarts an engine: the Load's next steps do |
-| Model revisions served | `--revision` in unit/launcher | Revision on the lane card; the Library view's Recipes compare it with the pin, and its Upstream watch compares each pin with Hugging Face's `main` |
+| Model revisions served | `--revision` in unit/launcher | Revision among the Lanes view's engine facts; the Library view's Recipes compare it with the pin, and its Upstream watch compares each pin with Hugging Face's `main` |
 | Kill a stuck generation | proxy auto-abort / restart service | "Abort all", confirmed first, on every text lane: through the proxy's `POST /proxy/stop` since v1.40.3 (on vLLM and llama.cpp the proxy closes each connection it relays, and a generation sent to the engine straight goes on until the lane stops), which stops each generation and cuts its client, so an agent retries the request instead of keeping a cut answer for a whole one (to end an agent's turn, stop it in the agent); `POST /abort_request` with `abort_all` to the engine when the proxy does not take it |
 
 ## Observability
 | capability | shell today | UI |
 |---|---|---|
 | Server state | `systemctl status`, `journalctl`, `docker logs` | Logs view: the last 120 lines of an engine container's log or of a unit's journal, re-read every 3 s with follow ticked, with a line filter and Copy (no download) |
-| Engine internals | `/server_info`, `/v1/loads`, `/health` | Lanes view (model, revision, quantization, window, KV pool, speculative, attention, radix cache, engine version, image) and the Now view's Activity (running, waiting, tokens in KV, accept length) |
-| Decode telemetry | docker log scheduler lines | Traffic view: KV pool held, KV usage from the engine log, Mamba state slots, accept length |
+| Engine internals | `/server_info`, `/v1/loads`, `/health` | Lanes view (model, revision, quantization, window, KV pool, speculative, attention, radix cache, engine version, image) and the Now view's Activity (running, waiting, tokens in KV) |
+| Decode telemetry | docker log scheduler lines | Traffic view: KV pool held, KV usage from the engine log, accept length; the flash lane's Mamba state slots, on the Machine view's pool guard |
 | Engine counters | `/metrics` (SGLang's Prometheus counters, `--enable-metrics` on its lanes, and vLLM's on the vLLM lanes) | Traffic view, last 5 minutes: requests finished, the share of prompt tokens found in the cache, prefill and decode speed per request, tokens accepted per drafter step (the window's, not the gauge's boot average), queue and first-token waits, tokens per second for all clients, idle share, accepted abandons, and the peaks of pool, running and waiting; on SGLang each request counted once, the cockpit's canary taken out. On the vLLM lanes the same rows but the idle share and the abandons, which vLLM does not count, tokens and latencies counted at every step, and no canary to take out |
 | Requests through proxy | keepalive proxy request lines | Requests table: start, client, path, bytes, duration, outcome |
 | Machine | nvidia-smi (power/temp/procs), /proc, df | Machine view: unified memory, page cache and swap, free disk at home and under Docker, GPU power, temperature and processes, CPU load, the safety belts |
@@ -55,7 +55,7 @@ Nothing shells out free-form; every action is a fixed argv template.
 | Server state | `systemctl status opencode-web`, `journalctl -u opencode-web` | chip (ready, starting, stopped, relay waiting), served version, installed binary if newer, Logs view source |
 | Restart after `opencode upgrade` | `sudo systemctl restart opencode-web` | Restart server button (exact-argv sudoers lines, confirmed like every action) |
 | Reach it on its own | none | Open in a tab (same relay, same session); Fullscreen inside the cockpit (corner button or Escape to come back, remembered) |
-| Autonomy (no approval clicks, and opencode's defaults already run shell commands unasked, [agents-and-network](../docs/agents-and-network.md)) | `oc` runs with `--yolo` | `AGENT_AUTO=1` at install (unit sets `OPENCODE_PERMISSION`, this repo's deny rules after its `*`); the view shows the mode the running server applies |
+| Autonomy (no approval clicks, and opencode's defaults already run shell commands unasked, [agents-and-network](../docs/agents-and-network.md)) | `oc` runs with `--auto` (OpenCode 2; `--yolo` with `./install.sh --opencode 1`) | `AGENT_AUTO=1` at install (unit sets `OPENCODE_PERMISSION`, this repo's deny rules after its `*`); the view shows the mode the running server applies |
 
 ## Explicitly out of scope now (groundwork only)
 Clusters of more than two boxes, multi-GPU: the collector/action registries carry

@@ -327,7 +327,7 @@ def make_handler(tts, asr_url, default_voice, asr_name, tts_name="kokoro-82m", a
                 mapped = OPENAI_VOICES[voice]
                 voice = mapped if english and mapped and mapped in tts.voices else default_voice
             if voice not in tts.voices:
-                return self._err(400, f"no voice '{voice}': GET /v1/voices lists the {len(tts.voices)} there are")
+                return self._err(400, f"no voice '{voice}': GET /v1/voices lists the {sum(map(len, by_language.values()))} there are")
             try:
                 speed = float(req.get("speed", 1.0))
             except (TypeError, ValueError):

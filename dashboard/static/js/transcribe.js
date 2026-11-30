@@ -57,7 +57,7 @@ function trRenderLane(){
   else if (!e){ sig = laneFits(TRANSCRIBE_UNIT) ? 'absent' : 'absent:64'; build = () => {
     const b = el('div', 'banner info'); b.append(el('span', 'lamp'));
     const d = el('div'); d.append(el('b', null, 'The transcribe lane is not installed. '),
-      el('span', null, sig === 'absent' ? 'On the box: ./install.sh --with-transcribe (about 37 GB of GGUF and 8 of image).'
+      el('span', null, sig === 'absent' ? 'On the box: ./install.sh --with-transcribe (about 37 GB of GGUF and 2.7 of image).'
                                         : `It ${NEEDS_128}, and this box is a 64 GB one.`));
     b.append(d); box.append(b); }; }
   else if (ready){ sig = 'ready'; build = () => {}; }
@@ -108,7 +108,7 @@ async function trLane(){
 function trProblem(){
   if (!TRS.audio) return 'Drop an audio file or record one first.';
   if (TRS.audio.size > TR_MAX_AUDIO)
-    return `The file is ${(TRS.audio.size / 1e6).toFixed(1)} MB and the cap is ${TR_MAX_AUDIO / 1048576} MB (about 33 minutes at the 16 kHz mono this page records). Cut it or convert it first.`;
+    return `The file is ${(TRS.audio.size / 1048576).toFixed(1)} MiB and the cap is ${TR_MAX_AUDIO / 1048576} MiB (about 33 minutes at the 16 kHz mono this page records). Cut it or convert it first.`;
   return '';
 }
 
@@ -133,7 +133,7 @@ function trPickFiles(files){
   TRS.touched = true;
   if (f.size > TR_MAX_AUDIO){
     TRS.audio = null; trSync();
-    toast(`The file is ${(f.size / 1e6).toFixed(1)} MB and the cap is ${TR_MAX_AUDIO / 1048576} MB, about 33 minutes at the 16 kHz mono this page records. Cut it or convert it first.`, 'warn', 8000);
+    toast(`The file is ${(f.size / 1048576).toFixed(1)} MiB and the cap is ${TR_MAX_AUDIO / 1048576} MiB, about 33 minutes at the 16 kHz mono this page records. Cut it or convert it first.`, 'warn', 8000);
     return;
   }
   if (!TR_EXT_OK.test(f.name || '') && !TR_MIME_OK.test(f.type || '')){
@@ -317,6 +317,7 @@ function trCurl(){
   const a = TRS.audio, lang = trVal('tcr-lang');
   setText('tcr-curl', [
     '# run this ON the box: the NVIDIA Nemotron Transcribe lane listens on loopback and checks the box key',
+    ...(a ? ['# the file is on the machine of this browser: copy it to the box first'] : []),
     `curl -sS http://${TRS.host}:${TRS.port}/v1/audio/transcriptions \\`,
     `  -H @<(printf 'Authorization: Bearer %s\\n' "$(head -1 ~/.config/qwen38/api-key)") \\`,
     `  -F file=@${shq(a ? a.name : 'audio.wav')} -F response_format=json` + (lang ? ` -F language=${lang}` : ''),
@@ -332,7 +333,7 @@ function wireTranscribe(){
   ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('over'); }));
   dz.addEventListener('drop', e => trPickFiles(e.dataTransfer ? e.dataTransfer.files : null));
   $('tcr-run').addEventListener('click', trRun);
-  $('tcr-reset').addEventListener('click', () => { TRS.audio = null; TRS.result = null; TRS.touched = false; trShowEmpty(); trCurl(); trSync(); });
+  $('tcr-reset').addEventListener('click', () => { TRS.audio = null; TRS.result = null; TRS.touched = false; $('tcr-lang').value = ''; trShowEmpty(); trCurl(); trSync(); });
   wireCopyButton($('tcr-copy'), () => TRS.result ? TRS.result.text : '', 'Copy the transcript');
   $('tcr-dl').addEventListener('click', trDownload);
   wireCopyButton($('tcr-curl-copy'), () => $('tcr-curl').textContent, 'Copy the command');

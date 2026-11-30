@@ -84,7 +84,7 @@ tokens.
 | ready | 15 s, 81 GiB available (76 at the lowest) |
 | French WER | 2.76 % over the 20-excerpt set (291 s of audio), real time factor 0.096, 1.40 s an excerpt on average |
 | English WER | 0.40 % over 10 excerpts (92 s of audio), real time factor 0.099, 0.90 s an excerpt on average |
-| four requests in parallel | 8 excerpts, 124 s of audio in 6.0 s, 20.5 x real time |
+| four requests in parallel (the trial's server; the lane takes one at a time) | 8 excerpts, 124 s of audio in 6.0 s, 20.5 x real time |
 
 The comparison is the speech lane's own set and its recognizers, measured on the same excerpts: French
 WER 5.6 % for its best Qwen3-ASR 1.7B and 9.7 % for its default (the [speech lane's page](speech-lane.md)
@@ -119,7 +119,7 @@ The **Transcription** view drives the lane when it serves. The browser never tal
 never holds its key: it sends the audio file to the cockpit's `POST /api/transcribe` (a base64 data
 URL, the file name, the language), and the cockpit relays it to `/v1/audio/transcriptions` on the
 lane's port with the box's key read from its file, one file at a time under a lock, with the body
-capped at 90 MB and the decoded audio at 64 MB before anything is read (about 33 minutes at the
+capped at 90 MB and the decoded audio at 64 MiB before anything is read (about 33 minutes at the
 16 kHz mono the page records, and the cockpit process shares the box's unified memory with the
 lane). `GET /api/transcribe` reports the lane for the view's card, and the lock as `busy` while
 another transcription runs. A 401 from the lane (its key file changed while it runs) is answered

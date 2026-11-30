@@ -348,5 +348,143 @@ class TheImageView(unittest.TestCase):
         self.assertEqual(r, 0)
 
 
+class SettingsSaysItsLauncher(unittest.TestCase):
+    """"Launcher: oc, output cap ?" and "the launcher lifts the output cap" on every box of OpenCode 2, the default since
+    v1.56.0, whose launcher lifts none and says so."""
+
+    def test_each_launcher_by_what_it_does(self):
+        body = r"""
+        feed({config: CONFIG, units: UNITS, opencode: {enabled: true, real: {present: true, default: 'qwen38/qwen3.8-27b', limits: {}}, launcher: %s, follows: true, why: '', fit: null}});
+        report([txt('oc-launcher'), txt('oc-note')]);
+        """
+        two = run(self, body % "{present: true, ours: true, cap: null, major: 2}")
+        self.assertEqual(two[0], "oc, OpenCode 2: an answer goes up to the model’s own output limit")
+        self.assertIn("starts OpenCode 2 and approves every tool call no rule denies", two[1])
+        one = run(self, body % "{present: true, ours: true, cap: 200000, major: 1}")
+        self.assertEqual(one[0], "oc, output cap 200,000")
+        self.assertIn("lifts the output cap", one[1])
+
+    def test_the_cockpit_reads_which_one_it_is_off_the_installers_own_words(self):
+        src = (pagejs.DASH / "cockpit.py").read_text()
+        self.assertIn('2 if "starts OpenCode 2" in txt else 1', src)
+        self.assertIn("# This one starts OpenCode 2", (REPO / "install.sh").read_text())
+
+
+class TheSheetShowsACommandWhenThereIsOne(unittest.TestCase):
+    """"Every action shows the exact command it will run": a job of the cockpit's own runs none, and the sheet showed
+    "cockpit diag_bundle", which is not a command."""
+
+    def test_the_fits_command_and_the_jobs_with_none(self):
+        r = run(self, r"""
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-sglang.service': eng('ready')})});
+        const out = {};
+        for (const a of ['fit_opencode', 'diag_bundle', 'smoke', 'flush_cache', 'abort_all', 'delete_strays']){
+          askAction(a, {}, []); out[a] = [txt('sh-cmd-lbl'), txt('sh-cmd'), $('sh-cmd').hidden]; closeSheet(); }
+        askAction('unit', {verb: 'stop', unit: U27}, []);
+        report({out, unit: [txt('sh-cmd-lbl'), txt('sh-cmd'), $('sh-cmd').hidden], smoke: EXPLAIN.smoke()});
+        """)
+        self.assertEqual(r["out"].pop("fit_opencode"), ["The exact command", "python3 oc-fit-limits.py --restart-agent", False])
+        for name, said in r["out"].items():
+            self.assertEqual(said, ["A job of this cockpit, which runs no command of its own", "", True], name)
+        self.assertEqual(r["unit"], ["The exact command", "sudo -n /usr/bin/systemctl stop qwen38-sglang.service", False])
+        self.assertIn("up to 2,048 tokens", r["smoke"])          # what job_smoke asks (cockpit.py)
+        self.assertIn("up to 2048 tokens", (pagejs.DASH / "cockpit.py").read_text())
+
+
+class TheCapTheClockDoesNotFollow(unittest.TestCase):
+    """A cap whose call was taken and has no effect read "set at 10:00" for good, over the clock read beside it."""
+
+    BODY = r"""
+    const now = Date.now() / 1000;
+    const clock = o => ({gpu: {power_w: 40, temp_c: 60, procs: [], clock: Object.assign({nvidia_smi: true, mhz: 2990, kept: '2400', set: '2400', at: now - 300, origin: 'ui', tried: '2400', error: null}, o)}});
+    feed(Object.assign({config: CONFIG, units: UNITS}, clock(%s))); report(txt('gc-state'));
+    """
+
+    def test_it_says_the_clock_that_stays_above_it(self):
+        self.assertIn("but the clock read, 2,990 MHz, stays above it", run(self, self.BODY % "{}"))
+        for ok in ("{mhz: 2392}", "{mhz: 2460}", "{mhz: 208}", "{at: now - 60}", "{mhz: null}", "{set: 'none', kept: 'none'}"):
+            self.assertNotIn("stays above it", run(self, self.BODY % ok), ok)
+
+
+class SmallWordsThatWereNotTrue(unittest.TestCase):
+    def test_the_zombie_banner_names_verbs_the_lanes_view_has(self):
+        r = run(self, r"""
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-sglang.service': eng('ready', {zombie: true})})});
+        report({banner: txt('banners'), verbs: [...document.querySelectorAll('#lanes-list button')].map(b => b.textContent).filter(t => /Restart/.test(t))});
+        """)
+        self.assertIn("Stop it and start it again from Lanes", r["banner"])
+        self.assertNotIn("Restart it from Lanes", r["banner"])
+
+    def test_a_copied_test_call_leaves_room_to_reason(self):
+        now = (pagejs.STATIC / "js" / "now.js").read_text()
+        self.assertIn('"max_tokens":2048', now)      # 8 were spent on the reasoning: an empty answer
+
+    def test_decides_copied_call_goes_where_the_proxy_is(self):
+        api = r"""
+        feed({config: CONFIG, units: UNITS, api: {known: true, port: 31001, bind: '0.0.0.0', tls: %s, client_keys: %s, key_file: '/home/me/.config/qwen38/api-key', addresses: []}});
+        report(txt('s1-curl'));
+        """
+        plain = run(self, api % ("false", "false"))
+        self.assertIn('"$(cat /home/me/.config/qwen38/api-key)" | curl -s http://127.0.0.1:31001/v1/systemone', plain)
+        tls = run(self, api % ("true", "true"))
+        self.assertIn('"$YOUR_CLIENT_KEY" | curl -s https://127.0.0.1:31001/v1/systemone', tls)
+        self.assertNotIn("api-key", tls)
+
+    def test_a_copied_call_says_its_files_are_not_on_the_box(self):
+        r = run(self, r"""
+        const before = (trCurl(), txt('tcr-curl'));
+        trAcceptAudio('recording-1.wav', 10, 'audio/wav', 'data:audio/wav;base64,AAAA', 1, true);
+        IS.mode = 'edit'; IS.refs = [{name: 'previous-output.png', dataUrl: 'data:,', w: 1, h: 1}]; imgCurl();
+        report({before, rec: txt('tcr-curl'), img: txt('img-curl')});
+        """)
+        self.assertNotIn("copy it to the box first", r["before"])
+        self.assertIn("copy it to the box first", r["rec"])
+        self.assertIn("save them on the box first", r["img"])
+
+    def test_the_transcription_texts_agree_and_its_reset_resets_the_language(self):
+        r = run(self, r"""
+        $('tcr-lang').value = 'fr'; $('tcr-reset').click();
+        TRS.audio = {name: 'a.wav', size: 80 * 1048576, type: 'audio/wav', dataUrl: 'x'}; 
+        report({lang: $('tcr-lang').value, problem: trProblem()});
+        """)
+        self.assertEqual(r["lang"], "")
+        self.assertIn("80.0 MiB and the cap is 64 MiB", r["problem"])
+        self.assertIn("/ 2 ** 20:.0f} MiB", (pagejs.DASH / "cockpit.py").read_text())     # the server's, the same 64 MiB
+        self.assertIn("2.7 of image", (pagejs.STATIC / "js" / "transcribe.js").read_text())
+
+    def test_the_lanes_view_says_what_a_stopped_transcription_loses_and_no_container_is_none(self):
+        r = run(self, r"""
+        feed({config: CONFIG, units: UNITS, containers: {containers: {}}, lifecycle: life({'qwen38-transcribe.service': eng('ready', {target: 'transcribe'}), 'qwen38-sglang.service': eng('stopped')})});
+        LCARDS.get('qwen38-transcribe.service').stop.click(); const stop = txt('sh-warns'); closeSheet();
+        const step = laneJourneySteps('stock').find(s => s.params.verb === 'stop').desc;
+        feed({containers: {containers: {}}, lifecycle: life({'qwen38-sglang.service': eng('stopped')})}); feed({containers: {containers: {}}});
+        report({stop, step, none: txt('px-cont')});
+        """)
+        self.assertEqual((r["stop"], r["step"]), ("A transcription being made right now is lost.", "A transcription in flight is lost."))
+        self.assertEqual(r["none"], "none")
+
+    def test_the_pool_guard_says_the_mamba_slots_on_the_flash_lane_alone(self):
+        body = r"""
+        feed({config: CONFIG, units: UNITS, decode: {usage: {tokens: 0.2, mamba: 0.31}, lane: 'x'}, lifecycle: life({%s: eng('ready')}, {pool_guard: {enabled: true, threshold: 0.6, mamba_threshold: 0.5, fails: 0, flushes: 0}})});
+        feed({lifecycle: life({%s: eng('ready')}, {pool_guard: {enabled: true, threshold: 0.6, mamba_threshold: 0.5, fails: 0, flushes: 0}})});
+        report(txt('mm-guard'));
+        """
+        flash = run(self, body % (("'qwen38-flash.service'",) * 2))
+        self.assertEqual(flash, "armed at 60 % held, or 50 % of the Mamba state slots (31 % now), never fired")
+        self.assertEqual(run(self, body % (("'qwen38-sglang.service'",) * 2)), "armed at 60 % held, never fired")
+
+    def test_the_cockpits_own_journal_is_a_source_and_the_docs_are_the_pages(self):
+        self.assertIn('<option value="qwen38-dashboard.service" id="log-opt-cockpit">', HTML)
+        r = run(self, "feed({config: CONFIG, units: UNITS}); report(document.getElementById('log-opt-cockpit').disabled);")
+        self.assertFalse(r)
+        self.assertIn("the last 40 events", (REPO / "README.md").read_text())
+        self.assertIn("renderEvents($('log-events'), 40)", (pagejs.STATIC / "js" / "ops.js").read_text())
+        for doc in ("image-h3-lane.md", "transcribe-lane.md", "cockpit.md", "video-lane.md"):
+            self.assertNotIn("TODO(", (REPO / "docs" / doc).read_text(), doc)
+        cockpit = (REPO / "docs" / "cockpit.md").read_text()
+        self.assertNotIn("which is not a lane yet", cockpit)
+        self.assertNotIn("- **the measured comparison against the hosted Jev**", cockpit)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

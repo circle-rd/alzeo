@@ -360,11 +360,14 @@ cap (105.87 tok/s, against 105.74 and 105.02 for the two runs without one) for 1
 GPU and 2.4 °C less at the box's hottest zone; at 2,000 MHz it gave up 2.59 tok/s at 4 streams (2.4 %)
 for less than half the GPU's watts and 8.2 °C less.
 
-The clock nvidia-smi reads can lag behind a change of cap (still the old one 2 s after it on the reference box), then
-follows the cap within a minute, the GPU idle included. On the reference box an idle GPU still read 2,502 MHz two
-seconds after a cap of 2,000 MHz was set, and still 1,989 MHz just after that cap was lifted; after 51 to 111 s of
-rest, idle at 7 to 12 W, it read 2,392 MHz under a cap of 2,400, 2,197 under 2,200, 1,989 under 2,000, and 2,411 MHz
-with no cap (51 s after the cap was lifted). So a reading above the cap just after it is set is not a cap that failed.
+The clock nvidia-smi reads can lag behind a change of cap (still the old one 2 s after it on the reference box), up to
+a minute. On the reference box an idle GPU still read 2,502 MHz two seconds after a cap of 2,000 MHz was set, and still
+1,989 MHz just after that cap was lifted; after 51 to 111 s of rest, idle at 7 to 12 W, it read 2,392 MHz under a cap
+of 2,400, 2,197 under 2,200, 1,989 under 2,000, and 2,411 MHz with no cap (51 s after the cap was lifted). Under driver
+595.99.02 a GPU at rest reads its own idle clock instead, whatever the cap: 208 MHz at 3.8 W (2026-11-30). So a reading
+above the cap just after it is set is not a cap that failed, and the view says one that stays more than 3 % above it two
+minutes after. nvidia-smi can also refuse a cap and exit 0 ("Setting locked GPU clocks is not supported ...", "Treating
+as warning and moving on."): that is said as the refusal it is, not as a cap that holds.
 
 What this does not say yet: one lane was measured, a text one, with one run per cap (None twice,
 first and last), and the image, video and 27B lanes are not measured. The watts are the GPU's
@@ -375,7 +378,7 @@ GPU active with its desktop. The cap set again at the cockpit's start was run fr
 cockpit, not from a cold boot of the box: if nvidia-smi cannot answer yet when the cockpit starts,
 that try fails, the view says the kept cap is not set, and a click sets it.
 
-An image model under study, MiniMax-H3-Image, which is not a lane yet, was measured the same day,
+MiniMax-H3-Image, not a lane yet then, was measured the same day,
 one image at a time (10 at 2048x2048 and 3 at 4736x3552 per cap, no cap again at the end): 2,400
 MHz changed nothing, and 2,000 MHz cost 8 % more time per image (16.86 s against 15.58 s, and 89.15
 s against 82.87 s) for 28 to 34 % fewer GPU watts and a box's hottest zone at 87.7 °C against 97.0
@@ -418,7 +421,8 @@ to see one was curl. The view is the console for it, and it exercises the whole 
   radix cache served
 - **the same call as a curl** that updates as you type and copies in one click, because the
   point of the view is the request, not the view
-- **the measured comparison against the hosted Jev**, task by task, from BENCHMARKS.md
+
+The measured comparison against the hosted Jev, task by task, is in BENCHMARKS.md.
 
 The serving key never reaches the page. The browser sends the state and the questions to the
 cockpit, and the cockpit calls the proxy with the key it already holds; a test asserts that a
@@ -457,7 +461,7 @@ lanes. The key is in neither the page nor any answer; a test asserts it.
   `response_format` but `json` is refused by its server.
 - **the lane on demand**, like the other lanes: the card in the view says whether it serves, and
   offers the same Load journey as the Lanes view when it does not.
-- **a bounded file**: 64 MB of decoded audio (about 33 minutes at the 16 kHz mono the page
+- **a bounded file**: 64 MiB of decoded audio (about 33 minutes at the 16 kHz mono the page
   records), refused before it is read, because the cockpit process shares the box's unified memory
   with the lane; one transcription at a time, as the lane serves one request at a time.
 

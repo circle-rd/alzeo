@@ -80,7 +80,7 @@ function renderPool(){
   item('color-mix(in srgb, var(--ok) 45%, transparent)', 'Free', fmtGiB(p.free));
   if (p.swap > 0.05 * GIB) item('var(--warn)', 'Swap in use', fmtGiB(p.swap));
   // the spine's gauge
-  setText('minipool-v', `${(p.avail / GIB).toFixed(1)} GiB free`);
+  setText('minipool-v', `${(p.avail / GIB).toFixed(1)} GiB available`);
   $('mp-used').style.width = (100 * p.inUse / p.total).toFixed(1) + '%';
   $('mp-used').style.background = s ? `var(--lane-${LANE_META[s[0]].lane})` : 'var(--brand-lane)';
   $('mp-cache').style.width = (100 * p.cache / p.total).toFixed(1) + '%';
@@ -146,7 +146,7 @@ function renderRack(){
     const pool = e ? lanePool(unit, e) : null;
     if (pool) fact('KV pool', fmtK(pool));
     if (seated && e && e.elapsed && (st === 'ready' || st === 'degraded')) fact('up', fmtDur(e.elapsed));
-    if (unit === VIDEO_UNIT) fact('4 s clip', 'about 11 min');
+    if (unit === VIDEO_UNIT) fact('4 s clip', '10 to 13 min');
     if (unit === IMAGE_UNIT) fact('1024 image', laneTarget(IMAGE_UNIT) === 'image-turbo' ? 'about 7.5 s' : 'about 34 s');
     if (unit === IMAGE_H3_UNIT) fact('2048 image', 'about 16 s');
     const en = (F.units[unit] || {}).enabled;
@@ -260,9 +260,10 @@ function renderApi(){
   // tests/test_no_secret_in_argv.py, which caught this command at first)
   const keyHeader = `@<(printf 'Authorization: Bearer %s\\n' "${d.client_keys ? '$YOUR_CLIENT_KEY' : `$(cat ${d.key_file})`}")`;
   const m = model || 'MODEL';
+  // 2,048 and not 8: a lane that reasons first spent the 8 on it and answered nothing (the smoke's reason too)
   // claude-local sets Claude Code up for the lane that serves (proxy, key, model, budgets: docs/clients.md); the test
   // reads the key from its file, on the box, and never shows it
-  const testCmd = `curl -s ${base}/v1/chat/completions -H ${keyHeader} -H 'Content-Type: application/json' -d '{"model":"${m}","messages":[{"role":"user","content":"Say ok."}],"max_tokens":8}'`;
+  const testCmd = `curl -s ${base}/v1/chat/completions -H ${keyHeader} -H 'Content-Type: application/json' -d '{"model":"${m}","messages":[{"role":"user","content":"Say ok."}],"max_tokens":2048}'`;
   // the transcribe lane serves no text: once it answers (ready or degraded, like the capsule), its own
   // address is the one to give a client, and the proxy's rows say they do not reach it (review of v1.53.0, 2026-11-19)
   const tr = transcribeReady() && d.transcribe && d.transcribe.installed ? d.transcribe : null;
