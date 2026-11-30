@@ -187,9 +187,12 @@ class WhatABrowserMayAsk(Base):
                    "negative_prompt": "blurry", "flow_shift": 3.0,
                    "generator_device": "cpu"})
         body = json.loads(self.spy.body)
-        for field in ("width", "height", "num_inference_steps", "n", "background", "seed",
-                      "true_cfg_scale", "negative_prompt", "flow_shift", "generator_device"):
+        for field in ("width", "height", "num_inference_steps", "n", "seed",
+                      "true_cfg_scale", "negative_prompt", "generator_device"):
             self.assertIn(field, body, field)
+        # two fields the lane takes and that change nothing of a picture (found 2026-11-30)
+        for field in ("background", "flow_shift"):
+            self.assertNotIn(field, body, field)
 
 
 class AnEmptySeedIsRandom(Base):
@@ -248,16 +251,14 @@ class TheEditingPath(Base):
         self.assertNotIn(b'name="height"', self.spy.body)
 
     def test_the_fields_the_edits_endpoint_has_no_form_for_stay_out(self):
-        """edits() declares no flow_shift and no max_sequence_length, so they were sent
-        and dropped unread (found in review, 2026-09-24). A generation still gets both."""
-        self.call({"prompt": "x", "flow_shift": 3.0, "max_sequence_length": 512, "images": [self.PNG]},
+        """edits() declares no max_sequence_length, so it was sent and dropped unread (found in
+        review, 2026-09-24). A generation still gets it."""
+        self.call({"prompt": "x", "max_sequence_length": 512, "images": [self.PNG]},
                   editing=True)
-        self.assertNotIn(b'name="flow_shift"', self.spy.body)
         self.assertNotIn(b'name="max_sequence_length"', self.spy.body)
         self.assertIn(b'name="prompt"', self.spy.body)
-        self.call({"prompt": "x", "flow_shift": 3.0, "max_sequence_length": 512})
-        body = json.loads(self.spy.body)
-        self.assertEqual((body["flow_shift"], body["max_sequence_length"]), (3.0, 512))
+        self.call({"prompt": "x", "max_sequence_length": 512})
+        self.assertEqual(json.loads(self.spy.body)["max_sequence_length"], 512)
 
     def test_it_posts_to_the_edits_endpoint(self):
         self.call({"prompt": "x", "images": [self.PNG]}, editing=True)

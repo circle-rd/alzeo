@@ -280,5 +280,73 @@ class TheVideoView(unittest.TestCase):
         self.assertNotIn('<h2>This session</h2></header>\n            <div class="gallery" id="vid-history"></div>\n          </section>', HTML)
 
 
+class TheImageView(unittest.TestCase):
+    """Two settings that changed nothing of any picture, a result too big to edit, an estimate that forgot the CFG's second
+    pass, and limits of the cockpit's given as the model's."""
+
+    def test_the_two_settings_with_no_effect_are_gone(self):
+        # background: read by the engine only when no output_format is given, and the page always gives one; flow_shift:
+        # read by nothing for Qwen-Image 2.1, whose shift comes from the size
+        for gone in ("img-bg", "img-shift", "Flow shift", ">Background<"):
+            self.assertNotIn(gone, HTML)
+        r = run(self, r"""
+        imgLoadExample('Transparent cutout');
+        const p = imgPayload(); IS.mode = 'edit';
+        report({p: Object.keys(p), prompt: p.prompt, edit: Object.keys(imgPayload()), curl: (imgCurl(), txt('img-curl'))});
+        """)
+        for said in (r["p"], r["edit"], r["curl"]):
+            self.assertNotIn("background", said if isinstance(said, list) else re.findall(r'"?background"?[=:]', said))
+            self.assertNotIn("flow_shift", said)
+        self.assertIn("The image has an alpha channel and the background is transparent", r["prompt"])    # the prompt does the work
+        # what the view leaves in place: every other control of "More controls"
+        for kept in ("img-seed", "img-fmt", "img-dev", "img-cfg", "img-neg"):
+            self.assertIn(f'id="{kept}"', HTML)
+
+    def test_a_result_to_edit_is_reduced_as_a_picked_file_is(self):
+        # a stored PNG of 4096 x 4096 is 67 MB in base64, over the 40 MiB the cockpit reads: "Refused (413): body too large"
+        r = run(self, TheVideoView.PICTURE + r"""
+        window.Image = class { set src(v){ window.__src = v; [this.width, this.height] = [4096, 2048]; queueMicrotask(() => this.onload()); } };
+        imgShow({data: [{b64_json: 'QUJD'}]}, 'webp');
+        [...$('img-meta').querySelectorAll('button')].find(b => b.textContent === 'Edit this one').click();
+        await __settle();
+        report({refs: IS.refs, mode: IS.mode, src: window.__src, toast: toastText()});
+        """)
+        self.assertEqual(r["refs"], [{"name": "previous-output.png", "dataUrl": "data:image/png;base64,1280x640", "w": 1280, "h": 640}])
+        self.assertEqual((r["mode"], r["src"]), ("edit", "data:image/webp;base64,QUJD"))      # read as what it is
+        self.assertIn("Added as Picture 1", r["toast"])
+        self.assertIn("is reduced to 1280 on its long side", HTML)                            # and the view says so
+        self.assertIn(">webp (with loss)<", HTML)
+
+    def test_the_estimate_counts_the_second_pass_of_a_cfg(self):
+        r = run(self, r"""
+        const at = (cfg, neg) => { $('img-cfg').value = cfg; $('img-neg').value = neg; return imgEstimate(); };
+        report({off: at('', ''), alone: at('4', ''), on: at('4', 'blur')});
+        """)
+        self.assertEqual(r["off"], r["alone"])
+        self.assertGreater(r["on"] / r["off"], 1.9)      # 88.9 s against 45.4, docs/image-lane.md
+
+    def test_the_limits_are_said_as_whose_they_are(self):
+        body = r"""
+        feed({config: CONFIG, units: UNITS, lifecycle: life({%s: eng('ready', {target: %s})})});
+        imgSync(); $('img-size').value = 'custom'; $('img-w').value = '1000'; $('img-h').value = '1000';
+        IS.refs = Array.from({length: 10}, () => ({name: 'x', dataUrl: 'data:,', w: 1, h: 1}));
+        imgAddFiles([{name: 'a.png'}]);
+        report({problem: imgProblem(), toast: toastText()});
+        """
+        h3 = run(self, body % ("'qwen38-image-h3.service'", "'image-h3'"))
+        qwen = run(self, body % ("'qwen38-image.service'", "'image'"))
+        self.assertIn("which is what this cockpit sends", h3["problem"])          # H3's engine takes 1000 x 1000
+        self.assertIn("the most this cockpit sends", h3["toast"])                 # and more than ten references
+        self.assertIn("the engine refuses it", qwen["problem"])
+        self.assertIn("the model’s maximum", qwen["toast"])
+
+    def test_reset_releases_the_example(self):
+        r = run(self, r"""
+        imgLoadExample('Transparent cutout'); $('img-reset').click();
+        report(document.querySelectorAll('#img-examples button[aria-pressed="true"]').length);
+        """)
+        self.assertEqual(r, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

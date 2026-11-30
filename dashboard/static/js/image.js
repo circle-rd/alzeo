@@ -9,7 +9,7 @@
    one request at a time and cannot abort one: cancelling restarts it. Its phase comes from
    its journal (cockpit.py image_progress). */
 
-const IMG_DEFAULTS = {mode: 't2i', size: '1024x1024', w: 1024, h: 1024, steps: 40, n: 1, bg: 'auto', fmt: 'png', seed: '', cfg: '', shift: '', dev: 'cpu', neg: '', prompt: ''};
+const IMG_DEFAULTS = {mode: 't2i', size: '1024x1024', w: 1024, h: 1024, steps: 40, n: 1, fmt: 'png', seed: '', cfg: '', dev: 'cpu', neg: '', prompt: ''};
 // Qwen publishes seven aspect ratios, each a multiple of 32, offered at the cookbook's
 // verified 1024-equivalent area; two also at the size the model card prints (four
 // times the cost). The card's 4:3 at 2400x1792 is past the largest call measured here.
@@ -20,8 +20,8 @@ const IMG_SIZES = [['1024x1024', 'Square, 1024 × 1024'], ['1184x896', '4:3, 118
 const IMG_EXAMPLES = {
   'Capybara': {mode: 't2i', prompt: 'A capybara reading a book by candlelight'},
   'Text rendering': {mode: 't2i', size: '1376x768', prompt: 'A neon shop sign that reads "QWEN IMAGE 2.1", rainy night, reflections on wet pavement'},
-  'Transparent cutout': {mode: 't2i', bg: 'transparent', prompt: 'This is an RGBA image with transparency. A single fluffy orange cat sitting, full body, isolated on a transparent background. The image has an alpha channel and the background is transparent. A clean cutout, no floor, no shadow, no background.'},
-  'Transparent sticker': {mode: 't2i', bg: 'transparent', prompt: 'This is an RGBA image with transparency. A cute cartoon dragon sticker. The image has an alpha channel and the background is transparent.'},
+  'Transparent cutout': {mode: 't2i', alpha: true, prompt: 'This is an RGBA image with transparency. A single fluffy orange cat sitting, full body, isolated on a transparent background. The image has an alpha channel and the background is transparent. A clean cutout, no floor, no shadow, no background.'},
+  'Transparent sticker': {mode: 't2i', alpha: true, prompt: 'This is an RGBA image with transparency. A cute cartoon dragon sticker. The image has an alpha channel and the background is transparent.'},
   'Local edit': {mode: 'edit', prompt: 'Change the red teapot to blue, keeping its shape, table, window, and lighting unchanged.'},
   'Combine two': {mode: 'edit', prompt: 'Combine the subjects from Picture 1 and Picture 2 into one coherent scene, preserving their appearance.'}};
 // The most pixels one call may ask for, its images together: the largest call measured
@@ -72,7 +72,7 @@ const imgEditing = () => IS.mode === 'edit';
 function imgProblem(){
   const {w, h} = imgSize();
   if (!w || !h) return 'Set a width and a height.';
-  if (w % 32 || h % 32) return `${w} × ${h} is not a multiple of 32, which the engine refuses. Nearest: ${Math.max(32, Math.round(w / 32) * 32)} × ${Math.max(32, Math.round(h / 32) * 32)}.`;
+  if (w % 32 || h % 32) return `${w} × ${h} is not a multiple of 32, ${imgH3() ? 'which is what this cockpit sends' : 'and the engine refuses it'}. Nearest: ${Math.max(32, Math.round(w / 32) * 32)} × ${Math.max(32, Math.round(h / 32) * 32)}.`;
   const steps = imgSteps(); if (!(steps >= 1 && steps <= 100)) return 'Steps run from 1 to 100; the model default is 40.';
   const n = imgCount(); if (!(n >= 1 && n <= 10)) return 'Between 1 and 10 images per call.';
   const max = imgMaxPixels();
@@ -89,7 +89,8 @@ function imgProblem(){
 // at six sizes, 8 and 40 steps (512x512 at 8 steps in 1.8 s to 2752x1536 at 40 in 185 s),
 // within 4.9 % of all twelve: a part per image (the text encoding, the VAE decode) and a part
 // per step (the denoiser), px = pixels / 1024^2. An edit adds about 1.6 s per reference and
-// 0.15 s per reference and step (one reference measured at 8 and at 40 steps).
+// 0.15 s per reference and step (one reference measured at 8 and at 40 steps). A CFG scale with its
+// negative prompt runs the denoiser twice (88.9 s against 45.4, docs/image-lane.md).
 // MiniMax-H3-Image's, fitted to what the reference box measured at this lane's SGLang commit (2026-11-11):
 // 2048 x 2048 in 15.6 s, 4736 x 3552 in 81.1 s and 6272 x 2688 in 82.3 s, a size under 2048 x 2048 made at
 // that area; an edit of a 2048 x 2048 image with one reference 1024 pixels wide in 23.6 s, about 8 s a reference.
@@ -98,9 +99,9 @@ function imgEstimate(q){
   const refs = q.editing ? Math.max(1, q.refs || 0) : 0;
   if (q.h3) return (15.6 * Math.pow(Math.max(q.w * q.h, 2048 * 2048) / (4 * 1024 * 1024), 1.19) + refs * 8) * (q.n || 1);
   const px = (q.w * q.h) / (1024 * 1024);
-  return (0.42 + 0.25 * Math.pow(px, 2.08) + q.steps * 0.883 * Math.pow(px, 1.16) + refs * (1.6 + 0.15 * q.steps)) * (q.n || 1);
+  return (0.42 + 0.25 * Math.pow(px, 2.08) + refs * 1.6 + q.steps * (0.883 * Math.pow(px, 1.16) + refs * 0.15) * (q.cfg ? 2 : 1)) * (q.n || 1);
 }
-function imgFormRequest(){ const {w, h} = imgSize(); return {w, h, steps: imgSteps() || 0, n: imgCount() || 1, editing: imgEditing(), refs: IS.refs.length, h3: imgH3()}; }
+function imgFormRequest(){ const {w, h} = imgSize(); return {w, h, steps: imgSteps() || 0, n: imgCount() || 1, editing: imgEditing(), refs: IS.refs.length, h3: imgH3(), cfg: !imgH3() && Number(imgVal('img-cfg') || 1) > 1 && !!imgVal('img-neg')}; }
 function imgPayload(){
   const {w, h} = imgSize();
   // output_format is always explicit: left out, the engine falls back to JPEG, this model
@@ -108,18 +109,15 @@ function imgPayload(){
   const p = {prompt: imgVal('img-prompt'), width: w, height: h, num_inference_steps: Number($('img-steps').value), n: Number($('img-n').value),
              output_format: $('img-fmt').value, response_format: 'b64_json', generator_device: $('img-dev').value};
   if (imgTurbo()) delete p.num_inference_steps;
-  // MiniMax-H3-Image: its six steps and one image are the checkpoint's, and it has no background,
-  // guidance, flow shift or negative prompt to take
+  // MiniMax-H3-Image: its six steps and one image are the checkpoint's, and it has no guidance or
+  // negative prompt to take
   if (imgH3()){
     delete p.num_inference_steps; delete p.n;
     if (imgVal('img-seed') !== '') p.seed = Number(imgVal('img-seed'));
     return p;
   }
-  if ($('img-bg').value !== 'auto') p.background = $('img-bg').value;
   if (imgVal('img-seed') !== '') p.seed = Number(imgVal('img-seed'));
   if (imgVal('img-cfg') !== '') p.true_cfg_scale = Number(imgVal('img-cfg'));
-  // the editing endpoint has no flow_shift field and drops it unread
-  if (imgVal('img-shift') !== '' && !imgEditing()) p.flow_shift = Number(imgVal('img-shift'));
   if (imgVal('img-neg') !== '') p.negative_prompt = imgVal('img-neg');
   return p;
 }
@@ -167,9 +165,9 @@ function imgSync(){
   st.disabled = fixed;
   setText('img-steps-hint', h3 ? 'fixed at 6 by the checkpoint' : turbo ? 'fixed at 8 by the Turbo checkpoint' : 'model default 40');
   setText('img-steps-o', String(imgSteps())); setText('img-n-o', $('img-n').value);
-  // MiniMax-H3-Image takes none of these: one image per call, no background, guidance, flow shift or negative prompt
-  ['img-n-f', 'img-bg-f', 'img-cfg-f', 'img-shift-f', 'img-neg-f'].forEach(id => show(id, !h3));
-  document.querySelectorAll('#img-examples button').forEach(b => { b.hidden = h3 && !!(IMG_EXAMPLES[b.textContent] || {}).bg; });
+  // MiniMax-H3-Image takes none of these: one image per call, no guidance or negative prompt, and no alpha channel
+  ['img-n-f', 'img-cfg-f', 'img-neg-f', 'img-alpha'].forEach(id => show(id, !h3));
+  document.querySelectorAll('#img-examples button').forEach(b => { b.hidden = h3 && !!(IMG_EXAMPLES[b.textContent] || {}).alpha; });
   setText('img-lede', h3 ? 'MiniMax-H3-Image on this box: create, or edit with up to ten references, from 2048 × 2048 to 16.9 megapixels in six steps.'
     : 'Qwen-Image 2.1 on this box: create, edit with up to ten references, and cut out with a real alpha channel.');
   // each lane's licence, as its model card states it: MiniMax-H3-Image's asks for its name in the product, which this view shows
@@ -204,33 +202,39 @@ function imgReset(){
   const d = IMG_DEFAULTS; IS.mode = d.mode; imgFillSizes();
   const size = imgSizes()[0][0], [sw, sh] = size.split('x');
   $('img-size').value = size; $('img-w').value = sw; $('img-h').value = sh; $('img-steps').value = d.steps; $('img-n').value = d.n; IS.baseSteps = null;
-  $('img-bg').value = d.bg; $('img-fmt').value = d.fmt; $('img-dev').value = d.dev; $('img-seed').value = d.seed; $('img-cfg').value = d.cfg;
-  $('img-shift').value = d.shift; $('img-neg').value = d.neg; $('img-prompt').value = d.prompt; $('img-adv').open = false; IS.touched = false;
+  $('img-fmt').value = d.fmt; $('img-dev').value = d.dev; $('img-seed').value = d.seed; $('img-cfg').value = d.cfg;
+  $('img-neg').value = d.neg; $('img-prompt').value = d.prompt; $('img-adv').open = false; IS.touched = false;
+  document.querySelectorAll('#img-examples button').forEach(b => b.setAttribute('aria-pressed', 'false'));
   imgSync();
 }
 function imgLoadExample(name){
   const ex = IMG_EXAMPLES[name]; if (!ex) return;
   imgReset(); IS.mode = ex.mode; $('img-prompt').value = ex.prompt;
   if (ex.size && imgSizes().some(([v]) => v === ex.size)) $('img-size').value = ex.size;
-  if (ex.bg && !imgH3()){ $('img-bg').value = ex.bg; $('img-adv').open = true; }
   document.querySelectorAll('#img-examples button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === name)));
   imgSync();
 }
 const IMG_REF_MAX = 1280;
+// A picture as a reference: decoded, reduced to IMG_REF_MAX on its long side, as PNG. A picked file and a result to edit
+// alike: the result went as the engine made it, 50 MB for 4096 x 4096 (MiniMax-H3-Image's PNGs are stored, not
+// compressed), and the cockpit's 40 MiB cap refused its edit with "body too large" (found 2026-11-30).
+function imgAddRef(name, src, added){
+  const im = new Image();
+  im.onload = () => {
+    // the count is re-read here, when the image is decoded: two batches picked at once
+    // computed their room from the same length and queued twelve
+    if (IS.refs.length >= 10) return toast('Ten references is the maximum.', 'warn');
+    const scale = Math.min(1, IMG_REF_MAX / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = Math.round(im.width * scale); c.height = Math.round(im.height * scale); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    IS.refs.push({name, dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height}); imgDrawRefs(); if (added) added(); };
+  im.onerror = () => toast(`${name} is not an image the browser can read.`, 'err'); im.src = src;
+}
 function imgAddFiles(files){
   const room = 10 - IS.refs.length;
-  if (files.length > room) toast(`Ten references is the model's maximum; taking the first ${room}.`, 'warn');
+  if (files.length > room) toast(`Ten references is ${imgH3() ? 'the most this cockpit sends' : 'the model’s maximum'}; taking the first ${room}.`, 'warn');
   [...files].slice(0, Math.max(0, room)).forEach(f => {
     const fr = new FileReader();
-    fr.onload = () => { const im = new Image();
-      im.onload = () => {
-        // the count is re-read here, when the image is decoded: two batches picked at once
-        // computed their room from the same length and queued twelve
-        if (IS.refs.length >= 10) return toast('Ten references is the maximum.', 'warn');
-        const scale = Math.min(1, IMG_REF_MAX / Math.max(im.width, im.height)), c = document.createElement('canvas');
-        c.width = Math.round(im.width * scale); c.height = Math.round(im.height * scale); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-        IS.refs.push({name: f.name, dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height}); imgDrawRefs(); };
-      im.onerror = () => toast(`${f.name} is not an image the browser can read.`, 'err'); im.src = fr.result; };
+    fr.onload = () => imgAddRef(f.name, fr.result);
     fr.readAsDataURL(f);
   });
 }
@@ -272,8 +276,8 @@ function imgShow(out, fmt){
     meta.append(big); }
   if (imgs.length){ const again = el('button', 'btn', 'Edit this one'); again.type = 'button';
     again.addEventListener('click', () => { if (IS.refs.length >= 10) return toast('Ten references is the maximum.', 'warn');
-      IS.refs.push({name: 'previous-output.png', dataUrl: 'data:image/png;base64,' + imgs[0].b64_json, w: 0, h: 0}); IS.mode = 'edit'; imgDrawRefs();
-      toast(`Added as Picture ${IS.refs.length}: describe the change and press Edit.`, 'ok'); });
+      imgAddRef('previous-output.png', `data:image/${kind};base64,${imgs[0].b64_json}`, () => { IS.mode = 'edit'; imgSync();
+        toast(`Added as Picture ${IS.refs.length}: describe the change and press Edit.`, 'ok'); }); });
     meta.append(again); }
   [['size', (bytes / 1e6).toFixed(1) + ' MB'], ['peak memory', out.peak_memory_mb ? (out.peak_memory_mb / 1024).toFixed(1) + ' GiB' : null],
    ['engine time', out.inference_time_s ? out.inference_time_s.toFixed(1) + ' s' : null],
@@ -422,7 +426,7 @@ async function imgSample(){
 function wireImage(){
   imgFillSizes();
   Object.keys(IMG_EXAMPLES).forEach(name => { const b = el('button', null, name); b.type = 'button'; b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', () => imgLoadExample(name)); $('img-examples').append(b); });
-  ['img-size', 'img-w', 'img-h', 'img-steps', 'img-n', 'img-bg', 'img-fmt', 'img-dev', 'img-seed', 'img-cfg', 'img-shift', 'img-neg', 'img-prompt'].forEach(id => {
+  ['img-size', 'img-w', 'img-h', 'img-steps', 'img-n', 'img-fmt', 'img-dev', 'img-seed', 'img-cfg', 'img-neg', 'img-prompt'].forEach(id => {
     const e = $(id); e.addEventListener('input', () => { if (id !== 'img-prompt') IS.touched = true; imgSync(); }); e.addEventListener('change', imgSync); });
   document.querySelectorAll('#img-mode button').forEach(b => b.addEventListener('click', () => { IS.mode = b.dataset.mode; imgSync(); }));
   $('img-reset').addEventListener('click', () => { IS.refs = []; imgDrawRefs(); imgReset(); toast(imgH3() ? 'Back to the model’s defaults: 2048 × 2048, its 6 steps, one image.' : `Back to the model’s defaults: 1024 × 1024, ${imgTurbo() ? 'the Turbo’s 8 steps' : '40 steps'}, one image, CFG off.`, 'ok', 2600); });

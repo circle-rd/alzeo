@@ -24,7 +24,7 @@ VIEW = r"""
 imgSync();
 const opts = [...$('img-size').querySelectorAll('option')].map(o => o.value);
 report({unit: imgUnit(), size: $('img-size').value, opts, steps: [$('img-steps').value, $('img-steps').disabled],
-        nHidden: $('img-n-f').hidden, bgHidden: $('img-bg-f').hidden, negHidden: $('img-neg-f').hidden,
+        nHidden: $('img-n-f').hidden, bgHidden: $('img-alpha').hidden, negHidden: $('img-neg-f').hidden,
         payload: imgPayload(), licence: $('img-license').textContent, lede: txt('img-lede')});
 """
 

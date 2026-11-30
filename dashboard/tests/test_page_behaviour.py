@@ -1145,27 +1145,6 @@ class TheEditCommandCannotRunAFileName(unittest.TestCase):
         self.assertEqual(args[args.index("-F") + 1], 'image[]=@"it\'s \\"a\\"; b.png";type=image/png')
 
 
-class AnEditLeavesOutWhatTheEditsEndpointDropsUnread(unittest.TestCase):
-    """The editing endpoint has no flow_shift field: the page sent the Shift box's value with
-    an edit, and showed it in the edit's curl, and the lane dropped it unread."""
-
-    def payload(self, mode):
-        return run(self, r"""
-        IS.mode = MODE; $('img-shift').value = '3.5';
-        report({payload: imgPayload(), curl: (imgCurl(), txt('img-curl'))});
-        """.replace("MODE", json.dumps(mode)))
-
-    def test_a_generation_keeps_the_shift(self):
-        r = self.payload("t2i")
-        self.assertEqual(r["payload"].get("flow_shift"), 3.5)
-        self.assertIn("flow_shift", r["curl"])
-
-    def test_an_edit_leaves_it_out(self):
-        r = self.payload("edit")
-        self.assertNotIn("flow_shift", r["payload"])
-        self.assertNotIn("flow_shift", r["curl"])
-
-
 class TheCollapsedRailIsADesktopThing(unittest.TestCase):
     """A rail collapsed in a wide window stayed collapsed on a narrow one, where the rail is
     a drawer: 64 px of unlabelled icons, measured at 390 and 800 px."""

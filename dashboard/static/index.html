@@ -468,6 +468,7 @@
               <label class="btn sm" for="img-reffile">Add images<input type="file" id="img-reffile" accept="image/*" multiple hidden></label>
               <button class="btn sm ghost" id="img-refsample" type="button">Make a sample reference</button>
             </div>
+            <p class="help">A reference over 1280 pixels, a result to edit included, is reduced to 1280 on its long side.</p>
           </div>
           <div class="group">
             <div class="field"><label for="img-size">Size</label><select class="input" id="img-size"></select></div>
@@ -484,13 +485,12 @@
               <div>
                 <div class="pairs">
                   <div class="field"><label for="img-seed">Seed <span class="hint">empty is random</span></label><input class="input num" id="img-seed" inputmode="numeric" placeholder="random"></div>
-                  <div class="field" id="img-bg-f"><label for="img-bg">Background</label><select class="input" id="img-bg"><option value="auto">auto</option><option value="transparent">transparent</option><option value="opaque">opaque</option></select></div>
-                  <div class="field"><label for="img-fmt">Format</label><select class="input" id="img-fmt"><option value="png">png</option><option value="webp">webp</option></select></div>
+                  <div class="field"><label for="img-fmt">Format</label><select class="input" id="img-fmt"><option value="png">png</option><option value="webp">webp (with loss)</option></select></div>
                   <div class="field"><label for="img-dev">Noise on</label><select class="input" id="img-dev"><option value="cpu">cpu (the default)</option><option value="cuda">gpu</option></select></div>
                   <div class="field" id="img-cfg-f"><label for="img-cfg">CFG scale <span class="hint">needs a negative prompt</span></label><input class="input num" id="img-cfg" inputmode="decimal" placeholder="off"></div>
-                  <div class="field" id="img-shift-f"><label for="img-shift">Flow shift <span class="hint">create only</span></label><input class="input num" id="img-shift" inputmode="decimal" placeholder="model default"></div>
                 </div>
                 <div class="field" id="img-neg-f"><label for="img-neg">Negative prompt</label><input class="input" id="img-neg" placeholder="what to steer away from"></div>
+                <p class="help" id="img-alpha">A transparent background is asked for in the prompt, as the two Transparent examples do.</p>
               </div>
             </details>
           </div>

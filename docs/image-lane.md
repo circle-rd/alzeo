@@ -378,33 +378,27 @@ is refused until this run's journal shows the request ended, the lane restarts (
 another 30 minutes pass. Until v1.18.7 the lock was given back at the timeout and a second
 generation could start beside the first, the 90.5 GB case that wedged the engine.
 
-**An output format must be sent, always.** Left out, `choose_output_image_ext` falls back
-to `jpg` when the background is not transparent. This model returns RGBA for *everything*
-it makes, PIL refuses to write RGBA as JPEG, and the request 500s. The plainest possible
-request fails for that reason alone:
-
-```
-{"prompt":"a red cube"}                              -> HTTP 500
-{"prompt":"a red cube","output_format":"png"}        -> HTTP 200
-{"prompt":"a red cube","background":"transparent"}   -> HTTP 200  (the fallback picks png)
-{"prompt":"a red cube","output_format":"jpeg"}       -> HTTP 500
-```
-
-Qwen-Image 2.1 does not override `default_image_output_format`, where Cosmos3 in the same
-directory returns `"png"`. The cockpit sends a format on every call, and offers PNG and
-WebP only.
+**Both formats must be sent, always.** At the commit this lane is pinned at (e00930c5) the model's
+default `output_format` is `png` (`default_image_output_format`; earlier runtimes fell back to JPEG,
+which cannot hold the RGBA this model makes, and the plainest request was an HTTP 500). Its default
+`response_format` is `url`, which a lane with no cloud store refuses with HTTP 400, "requires cloud
+storage to be configured", once the picture is made (`image_api.py`, read there, not run). The cockpit
+sends `output_format` and `response_format: "b64_json"` on every call, and offers PNG and WebP only;
+WebP is written with loss, at quality 75.
 
 **CFG needs both halves.** `schedule_batch.py:399` turns classifier-free guidance on only
 when the scale is above 1 **and** a negative prompt is present. Either alone is ignored
 byte for byte: three requests differing only in `true_cfg_scale` produced the same SHA-256.
 With both, the request genuinely takes twice as long (88.9 s against 45.4 s), which is the
-second forward pass. On the editing endpoint `flow_shift` is accepted and ignored: five
-values, one output, and its route declares no such field (nor `max_sequence_length`), so
-the cockpit leaves both out of an edit.
+second forward pass, and the view's estimate counts it. `flow_shift` changes nothing: on the
+editing endpoint five values made one output, and for a creation this model's shift is computed
+from the size (`qwen_image21.py`), nothing else reading the field. Nor does `background`, below.
+The view offered both up to v1.59.0; it sends neither, and leaves `max_sequence_length` out of an
+edit, whose route declares no such field.
 
 ## Transparency works, and it is the prompt that asks for it
 
-`background: "transparent"` picks the file extension. What produces an alpha channel is
+`background: "transparent"` picks the file extension, and only when no `output_format` is given. What produces an alpha channel is
 the **prompt**, in the wording Qwen's own card uses ("This is an RGBA image with
 transparency... the background is transparent").
 

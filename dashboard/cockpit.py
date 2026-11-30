@@ -5779,7 +5779,7 @@ def _image_decoded_refs(payload: dict) -> tuple[list, str]:
     if not refs:
         return [], "editing needs at least one reference image"
     if len(refs) > IMAGE_MAX_REFS:
-        return [], f"this model takes at most {IMAGE_MAX_REFS} reference images"
+        return [], f"at most {IMAGE_MAX_REFS} reference images in a call"
     out = []
     for i, ref in enumerate(refs, 1):
         if not isinstance(ref, str) or not ref.startswith("data:image/"):
@@ -5801,13 +5801,14 @@ def _image_decoded_refs(payload: dict) -> tuple[list, str]:
 # a page cannot ask for an upscaler path, a LoRA, a perf dump target or a diffusers
 # kwargs blob just because the protocol has a field for it.
 IMAGE_ALLOWED = {"prompt", "width", "height", "num_inference_steps", "n", "output_format",
-                 "response_format", "generator_device", "background", "seed",
-                 "true_cfg_scale", "guidance_scale", "flow_shift", "negative_prompt",
+                 "response_format", "generator_device", "seed",
+                 "true_cfg_scale", "guidance_scale", "negative_prompt",
                  "size", "max_sequence_length"}
-# The editing endpoint has no form field for these two, so it drops them unread: five
-# flow_shift values made one output on the reference box, and the lane's image_api.py
-# edits() declares neither (found in review, 2026-09-24). They are left out of an edit.
-IMAGE_EDIT_UNREAD = ("flow_shift", "max_sequence_length")
+# background and flow_shift are not among them: the lane takes both and neither changes a picture, for this model, at
+# the commit it is pinned at (e00930c5). background picks the file's extension when no output_format says it, and the
+# page always says it; nothing reads flow_shift, its shift being computed from the size (found 2026-11-30).
+# The editing endpoint has no form field for this one, so it drops it unread (image_api.py's edits()): left out of an edit.
+IMAGE_EDIT_UNREAD = ("max_sequence_length",)
 # MiniMax-H3-Image's, by its sampling parameters at the lane's commit (configs/sample/minimax_h3_image.py):
 # no background (its VAE decodes RGB, no alpha), no flow shift and no sequence length; the steps
 # (6 or none), the guidance (1 or none) and a negative prompt (none) go to the engine, which refuses
@@ -5958,12 +5959,13 @@ def image_call(payload: dict, editing: bool) -> tuple[int, dict]:
     fields = {k: v for k, v in payload.items() if k in rules["allowed"] and v is not None}
     if not str(fields.get("prompt", "")).strip():
         return 400, {"error": "a prompt is required"}
-    # The two refusals worth making here rather than reading out of a 500 later.
+    # The two refusals worth making here rather than reading out of a 500 later; MiniMax-H3-Image's engine takes any size
+    # (its validation, 49f1a44), and the multiples of 32 are what this cockpit sends it
+    why32 = "the engine answers a bare HTTP 500 otherwise" if unit == IMAGE_UNIT else "what this cockpit sends"
     for axis in ("width", "height"):
         v = fields.get(axis)
         if v is not None and (not isinstance(v, int) or v < 32 or v % 32):
-            return 400, {"error": f"{axis} must be a positive multiple of 32 "
-                                  f"(the engine answers a bare HTTP 500 otherwise)"}
+            return 400, {"error": f"{axis} must be a positive multiple of 32 ({why32})"}
     n = fields.get("n", 1)
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= rules["max_n"]:
         return 400, {"error": "n is how many images the call makes, from 1 to 10" if rules["max_n"] > 1 else
@@ -5978,8 +5980,7 @@ def image_call(payload: dict, editing: bool) -> tuple[int, dict]:
     w, h = axes
     for axis, v in (("width", w), ("height", h)):
         if v < 32 or v % 32:
-            return 400, {"error": f"{axis} {v} is not a positive multiple of 32 "
-                                  f"(the engine answers a bare HTTP 500 otherwise)"}
+            return 400, {"error": f"{axis} {v} is not a positive multiple of 32 ({why32})"}
     if n * w * h > rules["max_pixels"]:
         return 400, {"error": f"{n} image{'s' if n > 1 else ''} of {w}x{h} in one call is "
                               f"{n * w * h / 1e6:.1f} megapixels, and the largest call measured on this "
