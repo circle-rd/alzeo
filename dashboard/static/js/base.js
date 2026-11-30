@@ -49,6 +49,7 @@ const clear = n => { if (n) while (n.firstChild) n.removeChild(n.firstChild); };
 const setText = (id, txt) => { const e = typeof id === 'string' ? $(id) : id; if (e && e.textContent !== String(txt)) e.textContent = txt; };
 const setTitle = (id, txt) => { const e = typeof id === 'string' ? $(id) : id; if (e) e.title = txt || ''; };
 const show = (id, on) => { const e = typeof id === 'string' ? $(id) : id; if (e) e.hidden = !on; };
+const isTailnet = a => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(a || '');
 const cssVar = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 // quoted for a shell: an apostrophe in a prompt must not end the string halfway
 const shq = s => "'" + String(s).replace(/'/g, `'\\''`) + "'";
@@ -474,7 +475,7 @@ function freshness(){
 
 // ── the transport: SSE, polling behind it, an offline watch ───────────────────
 let es = null, pollTimer = null, sseUp = false, lastSseTry = 0;
-function login(){ leavingForLogin = true; location.href = '/login'; }
+function login(){ leavingForLogin = true; location.href = '/login' + (location.hash || ''); }
 function setConn(onl, label){
   const l = $('conn-lamp'); if (l) l.className = 'lamp' + (onl ? ' ok live' : offline ? ' err' : ' warn');
   setText('conn-lbl', label);
@@ -1549,6 +1550,12 @@ function renderBanners(state, errors){
   if (ocf && !ocf.ok && (ocf.autofit === 'started' || ocf.autofit === 'fitting' || ocWaits))
     add('info', 'The cockpit is fitting opencode to this engine.', `opencode's limits were written before ${ocf.served} booted, ${fmtN(ocf.asked)} tokens, and this boot serves ${fmtN(ocf.limit)}: the cockpit lowers them to fit${ocWaits ? ' as soon as the engine is ready' : ''}, and the Agent view's server restarts to read them. Nothing to do.`);
   else if (ocf && !ocf.ok) add('warn', 'opencode asks for more than this engine can hold.', `${ocf.why}: opencode declares ${fmtN(ocf.asked)} tokens, and ${ocf.served} can serve ${fmtN(ocf.limit)}. A session would break when the proxy refuses the prompt. Settings has "Fit the limits to this engine".`);
+  // An address the cockpit was given and this box does not have (Tailscale down, or its address changed since the
+  // install): the page opens here, and nobody reaches it from there, which nothing said.
+  const deaf = ((F.here || {}).listeners || []).find(l => !l.listening && l.addr !== '127.0.0.1');
+  if (deaf) add('warn', `The cockpit does not answer on ${deaf.addr}.`,
+    `${cap1(deaf.error || '')}. It tries again by itself. If that address changed for good, give the cockpit the new one, on the box:`,
+    `cd ${(F.config || {}).repo_dir || '~/dgx-spark-qwen38'} && DASH_BIND="$(${isTailnet(deaf.addr) ? 'tailscale ip -4 | head -1' : "hostname -I | awk '{print $1}'"})" dashboard/install-dashboard.sh`);
   // A box that chose ./install.sh --opencode 1 stays on OpenCode 1 at every update while every other box
   // serves OpenCode 2, the default since v1.56.0: nobody stays behind without knowing it (decision 1564)
   if ((F.agent || {}).major_choice === '1')
@@ -1634,6 +1641,8 @@ on('pending', d => { F.pending = d || {}; });
 // the target each waiting unit serves (cockpit.py, pending_target): a Load toward another target neither
 // prepares nor poses the wait, the switch renders the unit in place for the asked target and clears it
 on('pending_targets', d => { F.pendingTargets = d || {}; });
+// how this very page's connection came in: the address of the box it arrived at, the one it came from (cockpit.py, here)
+on('here', d => { F.here = d; });
 on('agent', d => { F.agent = d; });
 on('containers', d => { F.containers = d.containers || {}; });
 on('job', renderJob);

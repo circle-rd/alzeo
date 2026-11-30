@@ -430,7 +430,6 @@ img,svg,video,canvas{display:block; max-width:100%}
 .banner.orange{border-color:color-mix(in srgb, var(--orange) 50%, transparent); background:color-mix(in srgb, var(--orange) 10%, var(--ink-1))}
 /* the callout that says which lane a create view needs sits directly over its studio: it keeps
    the studio's top edge one step away, whether it is a banner, a boot card or nothing at all */
-#ag-note:not([hidden]),
 #s1-note:not([hidden]),
 #img-lane:not(:empty),
 #vid-lane:not(:empty){margin-bottom:var(--s-5)}
@@ -1015,6 +1014,14 @@ body:not(.agentmax) .agentframe.mounted.fitted{height:var(--agh); min-height:0} 
 .agentframe iframe{width:100%; height:100%; border:0; display:block; background:#0a0a0b}
 .agentframe .msg{position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--s-3);
   padding:var(--s-6); text-align:center; color:var(--stage-2)}
+/* with no frame under it the message is the panel: the box is as tall as what it says */
+.agentframe:not(.mounted) .msg{position:relative; min-height:220px}
+.agentframe .msg > p{max-width:72ch; overflow-wrap:anywhere}
+.agentframe .msg.ways > p{width:min(72ch, 100%); text-align:left}
+.agentways{list-style:none; margin:var(--s-3) 0 0; padding:0; width:min(72ch, 100%); display:flex; flex-direction:column; gap:var(--s-4); text-align:left}
+.agentways[hidden]{display:none}
+.agentways p{margin-bottom:var(--s-1); overflow-wrap:anywhere}
+.agentways a{display:inline-flex; align-items:center; min-height:44px; color:var(--stage-1); overflow-wrap:anywhere}
 /* the frame covers the whole screen and opencode inside it keeps to the safe area: a frame
    gets no safe-area inset of its own, so its composer sat under the home indicator */
 body.agentmax .agentframe{position:fixed; inset:0; z-index:70; border-radius:0; height:var(--vvh, 100dvh); top:var(--vvtop, 0); border:0;

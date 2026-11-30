@@ -21,6 +21,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { portOf, portsOf } from './localports.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -46,6 +47,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // so on 127.0.0.1 the relay's Origin rewrite would go untested. 127.0.0.2 is loopback all the same: nothing
 // outside the machine reaches it.
 const HOST = '127.0.0.2';
+// the far end of a tunnel: an address of its own, where nothing of the cockpit listens
+const FAR = '127.0.0.4';
 // Ports (review of PR #60, 2026-10-29): a number read from a socket that is then closed is anyone's until the
 // server binds it, and ci-local.sh runs the workflow's jobs side by side. opencode starts on port 0, the kernel's
 // own free port, read back once it listens (localports.mjs). The cockpit's port and its relay's have to be known
@@ -313,7 +316,7 @@ chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-pipe', '--no-first
   '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
   '--disable-default-apps', '--no-default-browser-check', '--disable-domain-reliability', '--no-pings',
   '--disable-client-side-phishing-detection', '--disable-features=OptimizationHints,Translate,MediaRouter',
-  `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE ${HOST}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+  `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE ${HOST} , EXCLUDE ${FAR}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
   env: { ...process.env, TMPDIR: scratch } });
 let id = 0; const pending = new Map(); const events = [];
 let inbox = '';
@@ -333,7 +336,7 @@ const send = (method, params = {}, sessionId) => new Promise((resolve, reject) =
   chrome.stdio[3].write(JSON.stringify({ id: i, method, params, sessionId }) + '\0');
 });
 chrome.once('exit', () => { for (const call of pending.values()) call.reject(new Error('the browser exited')); pending.clear(); });
-async function openTab({ w, h: ht, dpr = 1, mobile = false }) {
+async function openTab({ w, h: ht, dpr = 1, mobile = false, at = BASE }) {
   const { result: { targetId } } = await send('Target.createTarget', { url: 'about:blank' });
   const { result: { sessionId } } = await send('Target.attachToTarget', { targetId, flatten: true });
   await send('Runtime.enable', {}, sessionId); await send('Page.enable', {}, sessionId); await send('Network.enable', {}, sessionId);
@@ -341,7 +344,7 @@ async function openTab({ w, h: ht, dpr = 1, mobile = false }) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: mobile ? 5 : 0 }, sessionId);
   await send('Emulation.setEmitTouchEventsForMouse', { enabled: mobile, configuration: mobile ? 'mobile' : 'desktop' }, sessionId);
   // one cookie for the cockpit and its relay: cookies are per host, not per port
-  await send('Network.setCookie', { name: 'cockpit', value: cookie, url: BASE, httpOnly: true, sameSite: 'Strict' }, sessionId);
+  await send('Network.setCookie', { name: 'cockpit', value: cookie, url: at, httpOnly: true, sameSite: 'Strict' }, sessionId);
   const evalJs = async expression => {
     const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
     if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'eval threw');
@@ -386,6 +389,41 @@ try {
      fromRelay.filter(r => r.url.includes('event')).map(r => r.status).join(','));
   ok('tab: no 4xx or 5xx from the relay', !fromRelay.some(r => r.status >= 400), fromRelay.filter(r => r.status >= 400).map(r => `${r.status} ${r.url}`).join(' | '));
   ok('tab: the cockpit page raised no exception', d.jsErrors().length === 0, d.jsErrors().join(' | '));
+
+  // 1b. the other ways in. The cockpit and its relay are told to answer on HOST, as a box's on its tailnet address, and
+  // the box's own screen opens them by localhost: the frame was a grey screen there, and the cockpit refused the page
+  // itself (2026-11-30). Then a tunnel that carries the cockpit's port alone: a reason in place of the frame, and the
+  // frame by itself once the tunnel carries the relay's.
+  const shown = `JSON.stringify({ src: document.getElementById('ag-iframe')?.src || null, cap: document.getElementById('ag-cap')?.textContent.trim(),
+    ways: [...document.querySelectorAll('#ag-ways:not([hidden]) pre')].map(p => p.textContent) })`;
+  const l = await openTab({ w: 1400, h: 900, at: `http://localhost:${PORT}` });
+  await l.go(`http://localhost:${PORT}/#agent`);
+  ok('localhost: the frame points at the relay on localhost', await l.waitFor(`document.getElementById('ag-iframe')?.src === 'http://localhost:${RELAY_PORT}/'`, 30000), await l.evalJs(shown));
+  await sleep(5000);
+  const local = l.responses().filter(r => r.url.startsWith(`http://localhost:${RELAY_PORT}`));
+  ok('localhost: opencode loaded in it, its event stream too, and nothing was refused', local.some(r => r.status === 200 && r.mimeType === 'text/html')
+     && local.some(r => /\/(global|api)\/event(\?|$)/.test(r.url) && r.status === 200) && !local.some(r => r.status >= 400),
+     local.filter(r => r.status >= 400).map(r => `${r.status} ${r.url}`).join(' | ') || `${local.length} responses`);
+  const carry = (port, to) => new Promise((res, rej) => {
+    const srv = net.createServer(a => { const b = net.connect(to, '127.0.0.1'); const end = () => { a.destroy(); b.destroy(); };
+      a.pipe(b); b.pipe(a); for (const x of [a, b]) { x.on('error', end); x.on('close', end); } });
+    srv.once('error', rej); srv.listen(port, FAR, () => res(srv)); srv.unref();
+  });
+  let farPort = 0;
+  for (let i = 0; i < 5 && !farPort; i++) { const p = belowEphemeral(); if (p === PORT || p === RELAY_PORT || p + 1 === RELAY_PORT) continue; try { await carry(p, PORT); farPort = p; } catch { /* taken: another */ } }
+  const u = await openTab({ w: 1400, h: 900, at: `http://${FAR}:${farPort}` });
+  await u.go(`http://${FAR}:${farPort}/#agent`);
+  ok('tunnel of one port: a reason and its command, and no frame on a port that answers nothing',
+     await u.waitFor(`document.querySelectorAll('#ag-ways:not([hidden]) pre').length > 0 && !document.getElementById('ag-iframe')`, 30000)
+     && JSON.parse(await u.evalJs(shown)).ways[0].startsWith(`ssh -N -L ${farPort + 1}:127.0.0.1:${RELAY_PORT} `), await u.evalJs(shown));
+  await carry(farPort + 1, RELAY_PORT);
+  ok('tunnel of both: the frame opens by itself, on the port after the page\'s',
+     await u.waitFor(`document.getElementById('ag-iframe')?.src === 'http://${FAR}:${farPort + 1}/' && document.getElementById('ag-cap')?.textContent.trim() === 'ready'`, 20000), await u.evalJs(shown));
+  await sleep(3000);
+  const far = u.responses().filter(r => r.url.startsWith(`http://${FAR}:${farPort + 1}`));
+  ok('tunnel of both: the browser let the cockpit frame it there', far.some(r => r.status === 200 && r.mimeType === 'text/html')
+     && far.some(r => /\/(global|api)\/event(\?|$)/.test(r.url) && r.status === 200), far.map(r => r.status).join(','));
+  ok('the other ways in: the pages raised no exception', l.jsErrors().length + u.jsErrors().length === 0, [...l.jsErrors(), ...u.jsErrors()].join(' | '));
 
   // 2. a terminal through the relay: opencode checks the Origin of every terminal connection since 1.19,
   // and the relay has to present one it accepts. The toggle lives on a session page: an empty session is

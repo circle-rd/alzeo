@@ -169,7 +169,7 @@ const AUDIT = `(() => {
   const frame = document.querySelector('.agentframe');
   const fr = frame ? frame.getBoundingClientRect() : null;
   const agentmax = document.body.classList.contains('agentmax');
-  const agentnote = !document.getElementById('ag-note')?.hidden;
+  const agentshut = !!document.querySelector('#ag-msg:not([hidden]) #ag-ways:not([hidden])');   // out of this address's reach: the view says why
   return JSON.stringify({
     vw, vh,
     docScrollW: document.documentElement.scrollWidth,
@@ -181,7 +181,7 @@ const AUDIT = `(() => {
     pills: pills.slice(0, 12), pillCount: pills.length,
     lone: lone.slice(0, 12), loneCount: lone.length,
     frame: fr ? { top: Math.round(fr.top), h: Math.round(fr.height), bottom: Math.round(fr.bottom) } : null,
-    agentmax, agentnote,
+    agentmax, agentshut,
   });
 })()`;
 
@@ -226,13 +226,12 @@ for (const d of DEVICES) {
       a.lone.map(x => `${x.sel} ${x.label}`).join(' | '));
     if (tab === 'agent') {
       const pct = a.frame ? `${a.frame.h}px of ${a.vh}px (${Math.round(100 * a.frame.h / a.vh)}%)` : 'no frame';
-      if (a.agentnote) {
-        // This cockpit was reached on an address the relay does not answer on, so
-        // the page carries the URL to use instead. Covering that explanation with a
-        // frame that cannot load is the failure here, not a short frame: what has
-        // to hold is that the note is visible and the frame is still usable.
-        ok(`${d.name} agent: the relay note is shown, and the frame stays usable`,
-          a.frame && a.frame.h >= 190, `${pct}, note shown, fullscreen=${a.agentmax}`);
+      if (a.agentshut) {
+        // This cockpit was reached on an address the relay does not answer on, so the view
+        // says what opens it. Covering that with fullscreen, or cutting it, is the failure here.
+        ok(`${d.name} agent: the reason is shown whole, never under fullscreen`,
+          !a.agentmax && a.frame && a.frame.h >= 190 && await evalJs("(() => { const f = document.getElementById('ag-frame'); return f.scrollHeight <= f.clientHeight + 1; })()"),
+          `${pct}, fullscreen=${a.agentmax}`);
       } else {
         ok(`${d.name} agent: the opencode frame fits the viewport`,
           a.frame && a.frame.bottom <= a.vh + 2 && a.frame.h > 120,
@@ -267,13 +266,14 @@ for (const d of DEVICES) {
   const ai = await aim('.rail .nav[data-view="agent"]'); if (ai) await tapXY(ai.x, ai.y);
   await sleep(2500);
   const inl = JSON.parse(await evalJs(AUDIT));
-  if (!inl.agentnote && inl.frame && !inl.agentmax) {
+  if (inl.agentshut) ok(`${d.name} agent inline: the reason stays in place of the frame`, !inl.agentmax);
+  else if (inl.frame && !inl.agentmax) {
     ok(`${d.name} agent inline: the opencode frame fits the viewport`,
       inl.frame.top >= 0 && inl.frame.bottom <= inl.vh + 2, JSON.stringify(inl.frame) + ` vh=${inl.vh}`);
     ok(`${d.name} agent inline: the frame gets most of the screen`, inl.frame.h >= inl.vh * 0.55,
       `${inl.frame.h}px of ${inl.vh}px`);
   } else {
-    ok(`${d.name} agent inline: the frame is shown inline`, false, JSON.stringify({ note: inl.agentnote, frame: inl.frame, max: inl.agentmax }));
+    ok(`${d.name} agent inline: the frame is shown inline`, false, JSON.stringify({ frame: inl.frame, max: inl.agentmax }));
   }
   await evalJs("(() => { try { localStorage.removeItem('cockpit.agent.max'); } catch {} agentMaxChoice = null; return 1; })()");
 }
