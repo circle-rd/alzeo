@@ -510,9 +510,10 @@ async function loadRecipes(){
 // served by the Hub as it is here: said in the sheet, whose button then reads "Delete it anyway" (lose=yes).
 // what another project of the box keeps (~/.config/qwen38/library-keep): said, with no Delete
 const keptTag = who => { const k = el('span', 'muted', `kept for ${who}`); k.title = 'listed in ~/.config/qwen38/library-keep'; return k; };
-function deleteRepoButton(repo, cache){
+function deleteRepoButton(repo, cache, revisions = 1){
   const b = el('button', 'btn sm ghost', 'Delete'); b.type = 'button';
   b.setAttribute('aria-label', `Delete ${repo} from the cache`);
+  if (revisions > 1) b.title = `The whole repository: its ${revisions} revisions`;
   b.addEventListener('click', () => askDeleteRepo(repo, cache, b));
   return b;
 }
@@ -598,21 +599,25 @@ async function scanRegistry(fresh = true){
     const tb = $('reg-models').tBodies[0]; clear(tb);
     const offered = [];
     (d.models || []).forEach(m => (m.revisions || []).forEach((rv, i) => {
-      const tr = tb.insertRow(); tr.insertCell().textContent = i ? '' : m.repo_id.split('/').pop();
+      // the whole repository's Delete (deleteRepoButton) sits with its name, on its first row: in the status column, beside
+      // a revision's "stray, frees 0.0 GiB", it read as that revision's and took the pinned one too (2026-11-30)
+      const tr = tb.insertRow(), n = tr.insertCell(); n.textContent = i ? '' : m.repo_id.split('/').pop();
+      if (!i) n.append(' ', m.keep ? keptTag(m.keep) : deleteRepoButton(m.repo_id, m.cache, m.revisions.length));
       const a = tr.insertCell(); a.className = 'num'; a.textContent = rv.rev.slice(0, 10);
-      const b2 = tr.insertCell(); b2.className = 'r num sz'; b2.textContent = fmtGiB(rv.bytes);
-      const c = tr.insertCell(); c.className = 'r num sz'; c.textContent = i ? '' : fmtGiB(m.disk_bytes);
+      const b2 = tr.insertCell(); b2.className = 'r num sz'; b2.textContent = fmtRoom(rv.bytes);
+      const c = tr.insertCell(); c.className = 'r num sz'; c.textContent = i ? '' : fmtRoom(m.disk_bytes);
       const s = tr.insertCell(); s.append(tag(rv.status, rv.status === 'pinned' ? 'cool' : rv.status === 'stray' ? 'warn' : '')); if (rv.pin) s.append(' ', tag(rv.pin));
       // a stray revision: what deleting it frees, or why it stays (the header's button deletes them)
       const del = rv.delete;
-      if (del && del.bytes != null){ offered.push({repo: m.repo_id, rev: rv.rev, bytes: del.bytes}); s.append(' ', el('span', 'muted', `frees ${fmtGiB(del.bytes)}`)); }
-      else if (del && del.refused) s.append(' ', el('span', 'muted', `kept: ${del.refused}`));
-      // the whole repository, on its first row: Library's Delete (deleteRepoButton)
-      if (!i) s.append(' ', m.keep ? keptTag(m.keep) : deleteRepoButton(m.repo_id, m.cache));
+      if (del && del.bytes != null){
+        offered.push({repo: m.repo_id, rev: rv.rev, bytes: del.bytes});
+        s.append(' ', el('span', 'muted', `frees ${fmtRoom(del.bytes)}${del.bytes < rv.bytes / 2 ? ', the rest is another revision’s too' : ''}`));
+      } else if (del && del.refused) s.append(' ', el('span', 'muted', `kept: ${del.refused}`));
     }));
     REG_STRAYS.list = offered; REG_STRAYS.bytes = offered.reduce((a, x) => a + x.bytes, 0);
-    const rd = $('reg-del'); rd.hidden = !offered.length;
-    setText(rd, `Delete ${offered.length} stray revision${offered.length === 1 ? '' : 's'}, frees ${fmtGiB(REG_STRAYS.bytes)}`);
+    // a red button, first of the panel, for what frees room; a plain one for a few files
+    const rd = $('reg-del'); rd.hidden = !offered.length; rd.classList.toggle('danger', REG_STRAYS.bytes >= GIB / 10);
+    setText(rd, `Delete ${offered.length} stray revision${offered.length === 1 ? '' : 's'}, frees ${fmtRoom(REG_STRAYS.bytes)}`);
     if (!tb.rows.length) emptyRow(tb, 5, 'No managed model in the Hugging Face cache.');
     labelCells($('reg-models'));
     // each target a Load can switch to: its checkpoint here, begun or not, and Download where its lane is installed
@@ -649,7 +654,7 @@ async function scanRegistry(fresh = true){
     // what it does not delete says why; root's files come with the command that deletes them in a terminal
     (d.runtimes || []).forEach(rt => {
       const tr = tr2.insertRow(), n = tr.insertCell(); n.textContent = RUNTIME_NAME[rt.item] || rt.item; n.append(' ', el('span', 'muted', `on ${rt.mount}`));
-      const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtGiB(rt.bytes);
+      const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtRoom(rt.bytes);
       const x = tr.insertCell();
       if (!rt.kept) return x.append(deleteRuntimeButton(rt.item));
       n.append(el('br'), el('span', 'muted', cap1(rt.kept) + (rt.command ? ': this command deletes it in a terminal, with the lane stopped' : '')));
@@ -659,7 +664,7 @@ async function scanRegistry(fresh = true){
     labelCells($('reg-runtimes'));
     const to = $('reg-other').tBodies[0]; clear(to);
     const others = (d.other_models || []).slice().sort((x, y) => y.disk_bytes - x.disk_bytes);
-    others.forEach(m => { const tr = to.insertRow(); const n = tr.insertCell(); n.textContent = m.repo_id; n.append(' ', m.keep ? keptTag(m.keep) : deleteRepoButton(m.repo_id, m.cache)); const c = tr.insertCell(); c.className = 'r num sz'; c.textContent = fmtGiB(m.disk_bytes); });
+    others.forEach(m => { const tr = to.insertRow(); const n = tr.insertCell(); n.textContent = m.repo_id; n.append(' ', m.keep ? keptTag(m.keep) : deleteRepoButton(m.repo_id, m.cache)); const c = tr.insertCell(); c.className = 'r num sz'; c.textContent = fmtRoom(m.disk_bytes); });
     if (!others.length) emptyRow(to, 2, 'None.');
     setText('reg-other-tag', others.length ? fmtGiB(others.reduce((a, m) => a + m.disk_bytes, 0)) + ' in ' + others.length : '');
     const strays = (d.models || []).flatMap(m => m.revisions).filter(rv => rv.status === 'stray');

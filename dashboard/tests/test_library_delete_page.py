@@ -39,6 +39,55 @@ def click_delete(test, plan, table="reg-models"):
     """ % (409 if "refused" in plan else 200, json.dumps(plan), json.dumps(REG), table))
 
 
+class LibraryTellsARepositorysDeleteFromAStrayRevisions(unittest.TestCase):
+    """The Delete of a whole repository sat in the status column of its first revision: "stray frees 0.0 GiB Delete" read as
+    the Delete of that revision, and took the pinned one too. And the few KiB strays free read "0.0 GiB", on a red button
+    first of its panel (the reference box, 2026-11-30: 241, 42,889, 4,574 and 7,137 bytes)."""
+
+    def library(self, strays, big=None):
+        reg = dict(REG, models=[{"repo_id": "RadixArk/Qwen3.8-27B-NVFP4", "cache": "/c", "managed": True,
+                                 "disk_bytes": 21_945_368_336,
+                                 "revisions": [{"rev": "3" * 40, "bytes": 21_945_368_336, "status": "stray", "delete": {"bytes": b}}
+                                               for b in strays]
+                                 + [{"rev": "5" * 40, "bytes": 21_945_368_336, "status": "pinned", "pin": "STOCK_REV"}]}],
+                   other_models=[])
+        return run(self, r"""
+        __fetch = async (url, init) => url.startsWith('/api/recipes') ? __response(200, {builtin: [], custom: [], custom_dir: ''})
+          : url.startsWith('/api/registry') ? __response(200, %s) : new Promise(() => {});
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-sglang.service': eng('ready')})});
+        showView('library'); await __settle(); await __settle();
+        const rows = [...$('reg-models').tBodies[0].rows].map(tr => [...tr.cells].map(c => ({text: c.textContent.trim(), buttons: c.querySelectorAll('button').length})));
+        const b = $('reg-del'); const header = {text: txt('reg-del'), red: b.classList.contains('danger'), shown: !b.hidden};
+        b.click(); await __settle();
+        report({rows, header, lede: txt('sh-lede'), title: $('reg-models').querySelector('button').title});
+        """ % json.dumps(reg))
+
+    def test_it_sits_with_the_repositorys_name_and_not_with_a_revisions_status(self):
+        r = self.library([4574])
+        stray, pinned = r["rows"]
+        self.assertEqual([c["buttons"] for c in stray], [1, 0, 0, 0, 0], "beside the model's name, not its status")
+        self.assertEqual(stray[0]["text"], "Qwen3.8-27B-NVFP4 Delete")
+        self.assertEqual(r["title"], "The whole repository: its 2 revisions")
+        self.assertEqual([c["buttons"] for c in pinned], [0, 0, 0, 0, 0])
+
+    def test_what_a_stray_frees_is_said_in_its_unit_with_where_the_rest_is(self):
+        r = self.library([241, 42_889])
+        self.assertEqual(r["rows"][0][4]["text"], "stray frees 241 bytes, the rest is another revision’s too")
+        self.assertEqual(r["rows"][1][4]["text"], "stray frees 42 KiB, the rest is another revision’s too")
+        self.assertEqual(r["header"], {"text": "Delete 2 stray revisions, frees 42 KiB", "red": False, "shown": True})
+        self.assertIn("(241 bytes)", r["lede"])
+        self.assertIn(", 42 KiB in all", r["lede"])
+
+    def test_one_that_frees_room_is_said_in_gib_on_a_red_button(self):
+        r = self.library([21_945_000_000])
+        self.assertEqual(r["rows"][0][4]["text"], "stray frees 20.4 GiB")
+        self.assertEqual(r["header"], {"text": "Delete 1 stray revision, frees 20.4 GiB", "red": True, "shown": True})
+
+    def test_the_units_of_a_size(self):
+        r = run(self, "report([0, 1023, 1024, 2**20 - 1, 2**20, 64 * 2**20, 107374182, 107374183, 2**30, null].map(fmtRoom));")
+        self.assertEqual(r, ["0 bytes", "1023 bytes", "1 KiB", "1024 KiB", "1 MiB", "64 MiB", "102 MiB", "0.1 GiB", "1.0 GiB", "…"])
+
+
 class LibraryDeletesARepository(unittest.TestCase):
     def test_one_delete_per_repository_and_the_plan_in_the_sheet(self):
         r = click_delete(self, PLAN)

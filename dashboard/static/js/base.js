@@ -16,6 +16,9 @@ const GIB = 1024 ** 3;
 const gib = b => b == null || isNaN(b) ? null : b / GIB;
 // gibibytes, said as such: 1024 cubed is a GiB, not a GB
 const fmtGiB = (b, d = 1) => b == null || isNaN(b) ? '…' : (b / GIB).toFixed(d) + ' GiB';
+// room on a disk, in the unit it reads in: "0.0 GiB" of the 54 KiB four stray revisions free read as nothing at all
+const fmtRoom = b => b == null || isNaN(b) ? '…' : b >= GIB / 10 ? fmtGiB(b) : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(0) + ' MiB'
+  : b >= 1024 ? (b / 1024).toFixed(0) + ' KiB' : `${b} bytes`;
 const fmtN = n => n == null || isNaN(n) ? '…' : Number(n).toLocaleString('en');
 const fmtK = n => n == null ? '?' : n >= 1e6 ? (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : Math.round(n / 1000) + 'K';
 // rounded once, before it is split: minutes floored and seconds rounded read "8 min 60"
@@ -756,13 +759,13 @@ EXPLAIN.fetch = p => `switch-model.sh fetches the checkpoint of ${TARGET_NAME[p.
   + 'the cache first, resumable, its room checked before. It changes nothing else: no unit, no boot, no engine. The dock shows the bytes as they come.';
 EXPLAIN.delete_strays = () => {
   const s = REG_STRAYS;
-  return `Removes from the Hugging Face cache ${s.list.map(x => `${x.repo.split('/').pop()} ${x.rev.slice(0, 10)} (${fmtGiB(x.bytes)})`).join(', ')}`
-    + `, ${fmtGiB(s.bytes)} in all: each one's snapshot and the blobs only it links to. No pin, no installed unit and no ref names them, `
+  return `Removes from the Hugging Face cache ${s.list.map(x => `${x.repo.split('/').pop()} ${x.rev.slice(0, 10)} (${fmtRoom(x.bytes)})`).join(', ')}`
+    + `, ${fmtRoom(s.bytes)} in all: each one's snapshot and the blobs only it links to. No pin, no installed unit and no ref names them, `
     + 'so no lane reads them, and a blob another revision shares stays. The cockpit scans again when you confirm, and deletes only what is still stray.';
 };
 EXPLAIN.delete_repo = p => {
   const d = REG_DELETE.plan || {}, kept = (d.kept_why || []).length;
-  return `Removes ${p.repo} from ${d.cache || 'its cache'}: ${fmtGiB(d.bytes)} freed on ${d.mount || 'its disk'}`
+  return `Removes ${p.repo} from ${d.cache || 'its cache'}: ${fmtRoom(d.bytes)} freed on ${d.mount || 'its disk'}`
     + (kept ? `, keeping ${fmtGiB(d.kept_bytes)} of it (${d.kept_why.join('; ')})` : '') + '. '
     + (d.identical ? `The Hub still serves ${(d.revisions || []).length === 1 ? 'this revision' : 'each of its revisions'} exactly as it is here: a download gets it back. ` : '')
     + 'No lane, container or process reads it now, and a blob another repository shares stays. '
@@ -777,7 +780,7 @@ EXPLAIN.delete_image = p => {
 };
 EXPLAIN.delete_runtime = p => {
   const d = REG_DELETE.runtime || {};
-  return `Removes ${d.what || (d.paths || []).join(', ')}: ${fmtGiB(d.bytes)} freed on ${d.mount || 'its disk'}. ${d.back || ''} `
+  return `Removes ${d.what || (d.paths || []).join(', ')}: ${fmtRoom(d.bytes)} freed on ${d.mount || 'its disk'}. ${d.back || ''} `
     + 'No lane, container or process uses it now. The cockpit plans it again when you confirm, and deletes only then.';
 };
 const TITLE = {unit: p => `${cap1(p.verb)} ${laneLabel(p.unit)}`,
