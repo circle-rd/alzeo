@@ -1355,8 +1355,38 @@ CLIENT_ROUTES = SERVER_INFO_ROUTES | frozenset({
 # generation on an idle engine and was relayed from the network with no key (D02 of the
 # 2026-10-24 security review).
 ENGINE_OPEN_ROUTES = frozenset({"/health", "/ready", "/metrics"})
-# The engine's own refusal, byte for byte, so a client gets the answer it always got.
-ENGINE_401_BODY = b'{"error":"Unauthorized"}'
+# Where the person reading a refusal finds the key. The refusal was the engine's own until v6.62,
+# {"error":"Unauthorized"}, whatever was wrong: Claude Code showed "Failed to authenticate. API Error:
+# 401 {"error":"Unauthorized"}" and opencode "Error: Unauthorized" for a key of another box, one sent
+# with quotes and one sent in x-api-key alike (2026-11-30).
+KEY_WHERE = "The key is on the box, in ~/.config/qwen38/api-key, and in its cockpit (Now, Connect a client)."
+
+
+def key_refusal(headers, key):
+    """Why the key a request carries is refused, and what to send instead. Never a byte of the key, nor
+    of what was sent: that a header holds the right key spelled wrong is said to whoever sent it only,
+    who has it."""
+    value = (headers.get("Authorization") or "").strip(" \t") or (headers.get("x-api-key") or "").strip(" \t")
+    if not value:
+        return ("this port needs the box's API key, and the request carries none. Send it as Authorization: "
+                f"Bearer <key>, or as x-api-key: <key>. {KEY_WHERE}")
+    bare = value[6:] if value[:6].lower() == "bearer" else value
+    bare = re.sub(r"(?:\\[nrt])+$", "", bare.strip(" \t\"'`<>")).strip(" \t\"'`<>")
+    if hmac.compare_digest(bare.encode("utf-8", "replace"), key.encode("utf-8", "replace")):
+        return ("the key is this box's, but the header around it is not. Send exactly Authorization: Bearer <key>: "
+                "one space, no quotes, nothing after it")
+    if headers.get("Authorization") and not re.match(r"(?i)bearer [^ ]+$", value):
+        return (f"the Authorization header is not of the form Bearer <key>. {KEY_WHERE}")
+    return f"the key sent is not this box's (another box's, or one from before a new installation?). {KEY_WHERE}"
+
+
+def key_error(route, msg):
+    """A 401's body in its route's dialect."""
+    msg = "keepalive-proxy: " + msg
+    if route.startswith("/v1/messages"):
+        return json.dumps({"type": "error", "error": {"type": "authentication_error", "message": msg}}).encode()
+    return json.dumps({"error": {"message": msg, "type": "invalid_request_error", "param": None,
+                                 "code": "invalid_api_key"}}).encode()
 
 
 def engine_admits(authorization, key):
@@ -9595,12 +9625,9 @@ class H(BaseHTTPRequestHandler):
             self._done("403 operator route")
             return True
         log(f"{self._peer} REFUSED unknown client key on {route}")
-        err = ({"type": "error", "error": {"type": "authentication_error",
-                       "message": "keepalive-proxy: missing or unknown client key"}}
-               if route.startswith("/v1/messages") else
-               {"error": {"type": "invalid_request",
-                         "message": "keepalive-proxy: missing or unknown client key"}})
-        self._plain(401, {"Content-Type": "application/json"}, json.dumps(err).encode())
+        self._plain(401, {"Content-Type": "application/json", "WWW-Authenticate": "Bearer"},
+                    key_error(route, "missing or unknown client key. This box knows its clients by their keys: send the "
+                                     "one its operator gave you, as Authorization: Bearer <key> or x-api-key: <key>"))
         self._done("401 unknown client key")
         return True
 
@@ -9628,19 +9655,15 @@ class H(BaseHTTPRequestHandler):
         return True
 
     def _door_answer(self, route):
-        """The engine's own 401, or, on the route that answers in its own envelope, the same
-        status and error_type a refused key came back with before the door."""
+        """A 401 in the route's dialect, or in its own envelope for System One, with the error_type a
+        key the engine refused came back with there before the door."""
+        why = key_refusal(self.headers, _door_key() or "")
         if self.command == "POST" and route == SYSTEMONE_PATH:
-            # This route answers in its own envelope, and a key the engine refuses came back
-            # in it before the door: same status, same error_type, an honest message.
             body = json.dumps({"detail": {"error_type": "engine_error", "message":
-                                          "keepalive-proxy: the engine's key check refuses this "
-                                          "request (HTTP 401: " + ENGINE_401_BODY.decode() + "): it "
-                                          "carries no Authorization: Bearer key the engine admits, "
-                                          "so nothing was sent to it"}}).encode()
+                                          f"keepalive-proxy: {why}. Nothing was sent to the engine (HTTP 401)"}}).encode()
         else:
-            body = ENGINE_401_BODY
-        self._plain(401, {"Content-Type": "application/json"}, body)
+            body = key_error(route, why)
+        self._plain(401, {"Content-Type": "application/json", "WWW-Authenticate": "Bearer"}, body)
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 30001

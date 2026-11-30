@@ -155,5 +155,55 @@ class AListedKeyInXApiKey(Base):
         self.assertNotEqual(self.to_the_engine().get("x-override-rid"), "0")
 
 
+class ARefusalSaysWhatToSend(Base):
+    def refusal(self, *headers, path="/v1/chat/completions"):
+        self.journal.clear()
+        status, head, body = self.ask(*headers, path=path)
+        self.assertEqual(status, 401)
+        self.assertEqual(head.get("www-authenticate"), "Bearer")
+        self.assertNotIn(KEY.encode(), body, "a byte of the key")
+        self.assertNotIn(KEY, "\n".join(self.journal))
+        self.assertEqual(Engine.seen, [])
+        return json.loads(body)
+
+    def test_no_key(self):
+        msg = self.refusal()["error"]["message"]
+        for words in ("carries none", "Authorization: Bearer <key>", "x-api-key", "~/.config/qwen38/api-key", "cockpit"):
+            self.assertIn(words, msg)
+
+    def test_the_right_key_in_a_wrong_header(self):
+        for header in (f'Authorization: Bearer "{KEY}"', f"Authorization: Bearer '{KEY}'", f"Authorization: Bearer  {KEY}",
+                       f"Authorization: {KEY}", f"Authorization: Bearer {KEY}\\n", f"Authorization: Bearer\t{KEY}",
+                       f"Authorization: Bearer <{KEY}>", f'x-api-key: "{KEY}"', f"x-api-key: Bearer {KEY}"):
+            with self.subTest(header=header):
+                self.assertIn("the key is this box's, but the header around it is not", self.refusal(header)["error"]["message"])
+
+    def test_a_header_of_another_form(self):
+        for header in ("Authorization: Token abcdef", "Authorization: Basic dXNlcjpwYXNz", "Authorization: Bearer",
+                       "Authorization: Bearer a b"):
+            with self.subTest(header=header):
+                msg = self.refusal(header)["error"]["message"]
+                self.assertIn("not of the form Bearer <key>", msg)
+                self.assertNotIn("abcdef", msg)
+                self.assertNotIn("dXNlcjpwYXNz", msg)
+
+    def test_another_key(self):
+        for header in ("Authorization: Bearer sk-some-other", "x-api-key: sk-some-other"):
+            msg = self.refusal(header)["error"]["message"]
+            self.assertIn("not this box's", msg)
+            self.assertNotIn("sk-some-other", msg)
+
+    def test_each_dialect_reads_it(self):
+        openai = self.refusal()["error"]
+        self.assertEqual((openai["type"], openai["code"], openai["param"]), ("invalid_request_error", "invalid_api_key", None))
+        for path in ("/v1/messages", "/v1/messages/count_tokens"):
+            doc = self.refusal(path=path)
+            self.assertEqual((doc["type"], doc["error"]["type"]), ("error", "authentication_error"))
+            self.assertIn("carries none", doc["error"]["message"])
+        detail = self.refusal(path="/v1/systemone")["detail"]
+        self.assertEqual(detail["error_type"], "engine_error")
+        self.assertIn("carries none", detail["message"])
+
+
 if __name__ == "__main__":
     unittest.main()
