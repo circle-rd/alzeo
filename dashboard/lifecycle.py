@@ -705,6 +705,37 @@ def eta_for(history: dict, unit: str, target: str | None = None) -> float | None
     return statistics.median(vals) if vals else None
 
 
+# The boot each lane took on the reference box, for a box that has recorded none of its own: the page's READY_DEFAULT,
+# which a test holds to these.
+REFERENCE_BOOT_S = {"qwen38-sglang.service": 540.0, "qwen38-flash.service": 780.0, "qwen38-flash-local.service": 1020.0,
+                    "qwen38-kolibri.service": 600.0, "qwen38-nemotron.service": 450.0,
+                    "qwen38-nemotron-super.service": 660.0, "qwen38-ornith-122b.service": 420.0,
+                    "qwen38-flash-unsloth.service": 420.0, "qwen38-image.service": 70.0,
+                    "qwen38-image-h3.service": 451.0, "qwen38-video.service": 720.0, "qwen38-transcribe.service": 15.0,
+                    "qwen38-lfm25.service": 290.0, "qwen38-lfm3.service": 160.0, "qwen38-inkling.service": 240.0}
+
+
+def boot_usual(history: dict, unit: str, target: str | None = None) -> dict:
+    """What a start of this lane usually takes: {"s": the median, "n": of how many starts recorded here, "long": the
+    seconds past which it is longer than usual}. n is 0 on a box that has recorded none: s is then the reference box's
+    time, and twice that is long (two minutes more at the least), as a first start reads a cold disk, compiles and tunes
+    what the next ones load (377 s then 232 on the Inkling 2 Mini lane, 359 then 151 on Ornith).
+
+    Long is a quarter more than the median, half a minute more on a short start, and more than every start but the
+    slowest, a tenth over: the spread counts (27B 208 to 230 s, flash 733 to 963, image 72 to 171), and one start that
+    went wrong must not hide the next (Inkling's 377, LFM3's 172 under NVIDIA driver 615.71.09). Replayed on the 733
+    starts of the reference box's timeline that served (2026-08-29 to 2026-11-29), each against the 12 before it: 26 were
+    long, the flash lane's 1,480 s where 830 was usual, the image lane's 190 for 77, LFM3's 171 for 97. Twice the median,
+    the rule before it, missed the last one, and said nothing of Inkling's until 7 min 44 s."""
+    vals = sorted(boots_for(history, unit, target))
+    if not vals:
+        s = REFERENCE_BOOT_S.get(unit, 600.0)
+        return {"s": s, "n": 0, "long": max(2 * s, s + 120.0)}
+    s = statistics.median(vals)
+    others = vals[:-1] if len(vals) >= 4 else vals
+    return {"s": s, "n": len(vals), "long": round(max(1.25 * s, s + 30.0, 1.1 * others[-1]), 1)}
+
+
 def record_boot(history: dict, unit: str, seconds: float, keep: int = 12,
                 target: str | None = None) -> dict:
     """One boot, in the unit's series and, when its target is known, in the target's."""
@@ -868,6 +899,269 @@ def zombie_plan(*, state: str, scheduler_alive: bool | None, since: float | None
     left = max(0.0, after_s - (now - since))
     restart = bool(enabled and left == 0.0 and cooldown_ok and not job_running)
     return {"zombie": True, "since": since, "restart": restart, "in": left}
+
+
+# ── a start, watched: what moves, and when it barely does (pure) ────────────────────────────────────────
+# On 2026-11-29, under NVIDIA driver 615.71.09, the Inkling 2 Mini lane sat in its weights for 7 min 33 s, then for
+# 6 min 41 s, where 232 s is usual: no log line, 3 MiB/s of memory, the GPU at 942 MHz and 5 W, nothing read from the
+# disk (sysstat, the second start), and the page said "about 0 s left". While a lane starts, the cockpit reads every 2 s
+# what moves when weights load, all of it in files already there: the lane's own disk bytes and memory (its container's
+# cgroup, or its unit's), the box's available memory, and, from the GPU panel's own reading, the GPU's memory, use and
+# power; and the last line of its log.
+# A lane barely moves once none of them did for STILL_S while it loads its weights: under STILL_B of disk, of its own
+# memory and of GPU memory (4 MiB/s), under STILL_BOX_B of the box's, no log line, the GPU at rest. Only then: a compile,
+# a graph capture, a warm-up and a tuning are silent and still for minutes in a good boot, and the guard's wait for memory
+# is said as one. Only when each of them was read: what cannot be read (another cgroup driver, nvidia-smi silent) is never
+# taken for still. And only with a fault beside it (the GPU's clock held low, an Xid) or past what the lane's starts take
+# (boot_usual): weights already in the page cache go to memory taken at once, and the Unsloth lane's 77 GB did for 46 s
+# with the box's memory moving by 8 MiB/s and nothing else (2026-11-30). Measured:
+# - both starts under 615: the box's memory moved by 211 to 671 MiB in any minute, where a good load of the same lane
+#   moved 7,863 at the least, at 155 MiB/s, on 595 with its clock held low as without;
+# - the 27B's weights, read live on 2026-11-30: 168 MB/s of its own memory, 0 from the disk (the page cache had them), one
+#   core busy, the GPU at 2 % and 14 W throughout;
+# - 472 starts of 15 lanes with their telemetry (2026-10-31 to 2026-11-30): good loads of the flash, FP4-Local, Unsloth,
+#   Bolt, Ornith and H3-Image lanes move under 1 GiB of the box's memory for minutes, their weights coming from the disk
+#   (the flash lane's on 2026-11-22: 248.7 MB/s) into memory taken at once. Their disk, or a shard line, tells them.
+STILL_S = 60.0
+STILL_HOLE_S = 20.0               # reads further apart than this (the cockpit stood still) prove nothing of the lane
+STILL_B = 256 * 2 ** 20
+STILL_BOX_B = 2 ** 30
+STILL_USE_PCT, STILL_W = 10, 25.0  # the GPU at rest: the cockpit's GPU_REST_W
+STILL_STATES = ("loading-weights", "loading-draft")
+RATE_S = 20.0                     # a rate is said over this long
+_ACCESS_LINE = re.compile(r'"(?:GET|POST|HEAD|OPTIONS) \S+ HTTP/[\d.]+"')
+
+
+def last_log_line(lines: list[str], limit: int = 200) -> str:
+    """The last of these log lines that says something: no escape bytes, no carriage return, not blank, not a request the
+    cockpit's own probes write (a server that answers /health while it warms up writes one every 2 s). Cut to limit."""
+    for ln in reversed(lines):
+        txt = _ANSI.sub("", ln).replace("\r", "\n").rstrip().split("\n")[-1].strip()
+        if txt and not _ACCESS_LINE.search(txt) and any(c.isalnum() for c in txt):
+            return txt[:limit]
+    return ""
+
+
+def boot_window(samples: list[dict], now: float, span: float = STILL_S) -> list[dict]:
+    """The samples of the last span seconds, [] when they do not cover them: the first is older than that, none is
+    further from the next than STILL_HOLE_S."""
+    first = next((i for i in range(len(samples) - 1, -1, -1) if samples[i]["t"] <= now - span), None)
+    if first is None:
+        return []
+    win = samples[first:]
+    times = [s["t"] for s in win] + [now]
+    return win if all(b - a <= STILL_HOLE_S for a, b in zip(times, times[1:])) else []
+
+
+def _span(win: list[dict], key: str):
+    """The most this moved over the window, None when a sample does not have it."""
+    vals = [s.get(key) for s in win]
+    return max(vals) - min(vals) if vals and all(v is not None for v in vals) else None
+
+
+def boot_moved(win: list[dict]) -> dict:
+    """What moved over a window, each None when it could not be read all along: disk (bytes read and written by the
+    lane), own (its memory), gpu_mem, box (the box's available memory), gpu ("rest" or "work"), line (whether its log's
+    last line changed)."""
+    out = {"disk": None, "own": _span(win, "own"), "gpu_mem": _span(win, "gpu_mem"), "box": _span(win, "avail"),
+           "gpu": None, "line": None}
+    if not win:
+        return out
+    a, b = win[0], win[-1]
+    if None not in (a.get("read"), a.get("written"), b.get("read"), b.get("written")):
+        disk = b["read"] + b["written"] - a["read"] - a["written"]
+        out["disk"] = disk if disk >= 0 else None          # counters that went back are another life's
+    gpu = [(s.get("use"), s.get("watts")) for s in win]
+    known = [g for g in gpu if None not in g]
+    if any((u or 0) > STILL_USE_PCT or (w or 0) >= STILL_W for u, w in gpu):
+        out["gpu"] = "work"
+    elif len(known) == len(win):
+        out["gpu"] = "rest"
+    if a.get("line") is not None:
+        out["line"] = any(s.get("line") != a["line"] for s in win)
+    return out
+
+
+def boot_still(moved: dict, box: bool = True) -> bool:
+    """True when nothing of what boot_moved reads moved, and all of it was read. box=False leaves the box's memory out,
+    which other programs move too: a lane found still stays so until something of its own moves."""
+    return (None not in (moved["disk"], moved["own"], moved["gpu_mem"], moved["box"]) and moved["line"] is False
+            and moved["gpu"] == "rest" and max(moved["disk"], moved["own"], moved["gpu_mem"]) < STILL_B
+            and (not box or moved["box"] < STILL_BOX_B))
+
+
+def boot_rates(samples: list[dict], now: float) -> dict:
+    """What the lane reads from the disk and takes in memory now, in bytes a second over the last RATE_S: {"read",
+    "memory"}, each None when it cannot be said. Memory is the lane's own, what it gained (its loader fills a shard's
+    buffer and gives it back), the box's when its own is unknown."""
+    win = boot_window(samples, now, RATE_S)
+    out = {"read": None, "memory": None}
+    if len(win) < 2 or win[-1]["t"] <= win[0]["t"]:
+        return out
+    dt = win[-1]["t"] - win[0]["t"]
+    if None not in (win[0].get("read"), win[-1].get("read")) and win[-1]["read"] >= win[0]["read"]:
+        out["read"] = (win[-1]["read"] - win[0]["read"]) / dt
+    for key, sign in (("own", 1), ("avail", -1)):
+        vals = [s.get(key) for s in win]
+        if all(v is not None for v in vals):
+            out["memory"] = sum(max(0, sign * (b - a)) for a, b in zip(vals, vals[1:])) / dt
+            break
+    return out
+
+
+def boot_watch(watch: dict, sample: dict, *, state: str, elapsed: float | None, usual: dict, fault: bool = False,
+               held: bool = False) -> dict:
+    """Fold one sample into watch, which the cockpit keeps for one activation, and say what it means: {"level":
+    "normal", "long" past the usual (boot_usual), "still" when it barely moves; "still_s": for how long; "moved":
+    boot_moved over the last STILL_S; "rates"}. fault: something is wrong beside it (the GPU's clock held low, an Xid).
+    held: the start guard waits for memory. The samples kept are those of the state the lane is in: what moved before it
+    loaded its weights says nothing of whether they load."""
+    now = sample["t"]
+    if watch.get("state") != state:
+        watch.update(state=state, state_at=now, samples=[], still_at=None)
+    samples = watch["samples"]
+    samples.append(sample)
+    while len(samples) > 2 and samples[1]["t"] < now - STILL_S - STILL_HOLE_S:
+        samples.pop(0)
+    past = elapsed is not None and elapsed > usual["long"] and not held
+    moved = boot_moved(boot_window(samples, now)) if state in STILL_STATES and not held else boot_moved([])
+    was = watch["still_at"]
+    if boot_still(moved, box=was is None) and (was is not None or fault or past):
+        watch["still_at"] = was if was is not None else now - STILL_S
+    else:
+        watch["still_at"] = None
+    level = "still" if watch["still_at"] is not None else "long" if past else "normal"
+    return {"level": level, "still_s": round(now - watch["still_at"]) if watch["still_at"] is not None else None,
+            "moved": moved, "rates": boot_rates(samples, now)}
+
+
+def boot_pace(rates: dict, size) -> int | None:
+    """The seconds the whole checkpoint takes at the pace of now, the faster of what is read from the disk and what the
+    lane's memory takes: said of a start that is long or barely moves, as what it is, a pace. None when there is no pace
+    (under 0.5 MB/s) or no size to say it of."""
+    rate = max(rates.get("read") or 0, rates.get("memory") or 0)
+    return round(size / rate) if size and rate >= 5e5 else None
+
+
+# ── the GPU's clock: what the driver says limits it, and when it is held low (pure) ───────────────────────────
+# clocks_event_reasons.active is a mask: NVML's names for its bits (nvml.h), the last two since NVML 13.5 (CUDA 13.5,
+# 2026-11; NVIDIA/go-nvml's nvml.h and the NVML reference of 2026-11-11). The reference box's driver 615.71.09 set the
+# reliability bit for the whole day of 2026-11-29, the GPU at 942 MHz at most; nvidia-smi 595 prints it and has no name
+# for it. A bit no name is known for is said by its number.
+CLOCK_REASONS = ((0x1, "idle"), (0x2, "applications clocks setting"), (0x4, "software power cap"),
+                 (0x8, "hardware slowdown"), (0x10, "sync boost"), (0x20, "software thermal slowdown"),
+                 (0x40, "hardware thermal slowdown"), (0x80, "hardware power brake"), (0x100, "display clock setting"),
+                 (0x200, "board limit policy"), (0x400, "reliability policy"))
+# A GB10 whose lane loads or serves reads 1,989 MHz at the least (its cap of 2,000) and 2,411 with none, the GPU at 1 %
+# as at 96: no read was under 1,200 in 306 loads and 16 days of serving (2026-10-31 to 2026-11-28, a line every 2 s),
+# and all were in the four starts of 2026-11-29 whose clock was held, at 942 MHz: under 615.71.09, which gave a reason,
+# and under 595.99.02 after it, which gave none. Below 40 % of its maximum (3,003 MHz) for half a minute, it is held.
+GPU_LOW = 0.4
+GPU_LOW_MHZ = 1200                 # when nvidia-smi gives no maximum
+GPU_LOW_S = 30.0
+GPU_LOW_USE_PCT, GPU_LOW_W = 50, 7.0   # serving: a GPU at work (LFM3 under 615: 910 to 929 MHz, 7 to 17 W, 2 min 38)
+
+
+def clock_reasons(mask) -> list[str]:
+    """The names of what limits the GPU's clock, from the mask, each with its bit when nvidia-smi may have no name for it."""
+    if not isinstance(mask, int) or mask <= 0:
+        return []
+    out = [name + (f" (0x{bit:x})" if bit >= 0x200 else "") for bit, name in CLOCK_REASONS if mask & bit]
+    rest = mask & ~sum(bit for bit, _ in CLOCK_REASONS)
+    return out + ([f"a reason with no name known (0x{rest:x})"] if rest else [])
+
+
+def clock_limits(mask, resting: bool) -> list[str]:
+    """What limits the clock, as the Machine view says it: at rest, a GPU that drops its clocks says idle or a software
+    power cap (a GB10 at 208 MHz and 4 W), which is no limit to anything."""
+    if resting and isinstance(mask, int):
+        mask &= ~(0x1 | 0x4)
+    return clock_reasons(mask)
+
+
+def gpu_held(reads: list[dict], now: float, *, busy: str | None, since: float | None) -> dict | None:
+    """The GPU's clock held low while a lane loads or serves: {"mhz" (the most it read), "max_mhz", "watts", "reasons"}
+    over the last GPU_LOW_S, or None. busy is "loading" (its weights or past them: a container that starts has no CUDA
+    context yet, and the GPU is at rest at 208 MHz), "serving" (then only a GPU at work counts) or None; since, when
+    that began. reads: {"t", "mhz", "max_mhz", "watts", "use", "reasons"}, every 3 s."""
+    if busy is None or since is None or now - since < GPU_LOW_S:
+        return None
+    win = boot_window(reads, now, GPU_LOW_S)
+    if len(win) < 2 or any(r.get("mhz") is None for r in win):
+        return None
+    top = next((r["max_mhz"] for r in reversed(win) if r.get("max_mhz")), None)
+    if any(r["mhz"] >= (GPU_LOW * top if top else GPU_LOW_MHZ) for r in win):
+        return None
+    if busy == "serving" and any((r.get("use") or 0) < GPU_LOW_USE_PCT or (r.get("watts") or 0) < GPU_LOW_W for r in win):
+        return None
+    watts = [r["watts"] for r in win if r.get("watts") is not None]
+    mask = 0
+    for r in win:
+        mask |= r.get("reasons") or 0
+    return {"mhz": max(r["mhz"] for r in win), "max_mhz": top, "watts": max(watts) if watts else None, "reasons": mask}
+
+
+# ── why a start may not move, in facts, and what to do (pure) ────────────────────────────────────────────────
+def dur_words(s) -> str:
+    """Seconds in words, as the page writes them, with their unit: 41 s, 7 min 33 s, 1 h 05."""
+    r = max(0, round(s))
+    return f"{r} s" if r < 90 else f"{r // 60} min {r % 60:02d} s" if r < 3600 else f"{r // 3600} h {r % 3600 // 60:02d}"
+
+
+def _gb(b) -> str:
+    return f"{b / 1e9:.1f} GB"
+
+
+def held_words(held: dict, doing: str) -> str:
+    """The clock held low, in a sentence."""
+    why = clock_reasons(held["reasons"])
+    return (f"The GPU's clock is held at {held['mhz']:,} MHz" + (f" of {held['max_mhz']:,}" if held.get("max_mhz") else "")
+            + (f", {held['watts']:.0f} W," if held.get("watts") is not None else "") + f" while {doing}; the driver "
+            + (f"says what limits it: {', '.join(why)}" if why else "gives no reason") + ".")
+
+
+def boot_causes(*, held: dict | None, driver: str | None, kernel: str | None, last: dict | None, smi: str | None,
+                foreign: list[dict], xid: dict | None, refused: int, disk: dict | None) -> list[str]:
+    """What is known to be unlike a start that served, a sentence each, the most telling first: the GPU's clock held low,
+    an Xid or allocations the driver refused since this start, a driver or a kernel that is not the one this lane last
+    started under, GPU memory another program holds, nvidia-smi that does not answer, a disk that gives little. Facts
+    the cockpit read, never a guess at the one that matters."""
+    out = []
+    if held:
+        out.append(held_words(held, "this lane loads"))
+    if xid and xid.get("n"):
+        out.append(f"The GPU driver logged {xid['n']} Xid error{'s' if xid['n'] > 1 else ''} since this start, the last: "
+                   f"{xid['last']}.")
+    if refused:
+        out.append(f"The GPU driver refused {refused} allocation{'s' if refused > 1 else ''} since this start "
+                   "(NV_ERR_NO_MEMORY in the kernel log).")
+    if last:
+        for what, now_is, was in (("NVIDIA driver", driver, last.get("driver")), ("kernel", kernel, last.get("kernel"))):
+            if now_is and was and now_is != was:
+                out.append(f"The {what} is {now_is}; this lane last started under {was}, on {last['day']}.")
+    for p in foreign:
+        out.append(f"{p['name'] or 'A program'} (pid {p['pid']}) holds {_gb(p['bytes'])} of GPU memory and is not this lane's.")
+    if smi:
+        out.append(f"nvidia-smi does not answer: {smi}.")
+    if disk:
+        out.append(f"The disk gives it {disk['rate'] / 1e6:.1f} MB/s: {_gb(disk['read'])} read of a checkpoint of "
+                   f"{_gb(disk['size'])}.")
+    return out
+
+
+def boot_todo(*, held: dict | None, driver: str | None, kernel: str | None, last: dict | None) -> list[str]:
+    """What to do about a start that barely moves: the two buttons first, then what the facts point at."""
+    out = ["Read its journal, then stop it."]
+    was = (last or {}).get("driver")
+    if driver and was and driver != was:
+        same = not (kernel and last.get("kernel")) or kernel == last["kernel"]
+        out.append(f"If it happens again, go back to NVIDIA driver {was}: "
+                   + ("the one thing read here that changed since it last started." if same
+                      else "it and the kernel are what changed since it last started."))
+    if held:
+        out.append("If the clock stays low after the stop, shut the box down and cut its power for a minute (on the "
+                   "reference box, a change of driver and reboots did not bring it back).")
+    return out
 
 
 def decide_mem_floor(*, avail_gib: float | None, floor_gib: float, num_reqs: int,
