@@ -1889,7 +1889,8 @@ class TheBootLaneIsSaidOnlyWhenOneIs(unittest.TestCase):
     showView('lanes');
     const atBoot = [...document.querySelectorAll('#view-lanes dt')].filter(d => d.textContent === 'At boot').map(d => d.nextSibling.textContent);
     const notes = [...BAYS.values()].map(b => b.note.textContent);
-    report({sub: txt('serving-sub'), facts: txt('act-facts'), steps, atBoot, notes});
+    const noteOf = Object.fromEntries([...BAYS].map(([u, b]) => [u, b.note.textContent]));
+    report({sub: txt('serving-sub'), facts: txt('act-facts'), steps, atBoot, notes, noteOf});
     """
 
     def page(self, enabled):
@@ -1910,9 +1911,8 @@ class TheBootLaneIsSaidOnlyWhenOneIs(unittest.TestCase):
         self.assertEqual(r["sub"], "load a lane from Lanes", r)
         self.assertIn("Boot laneunknown", r["facts"])
         self.assertTrue(r["atBoot"] and all(a == "unknown" for a in r["atBoot"]), r["atBoot"])
-        # the text lanes say nothing of the boot; the diffusion lanes, which this lifecycle
-        # does not list, say how to install them
-        self.assertEqual(r["notes"][:2], ["", ""], r["notes"])
+        # the two lanes this lifecycle lists say nothing of the boot; the others say how to install them
+        self.assertEqual([r["noteOf"][u] for u in ("qwen38-sglang.service", "qwen38-flash.service")], ["", ""], r["noteOf"])
         self.assertNotIn("manual start", r["notes"], r["notes"])
 
     def test_the_lane_enabled_at_boot_is_named_and_not_switched_to_again(self):
@@ -2996,11 +2996,34 @@ class EveryVersionOfALaneIsInSight(unittest.TestCase):
         self.assertEqual(missing, [], "a version declared halfway reads its long name on its segment and '. .' under it")
 
 
+class TheLanesGoFromTheMostCapableDown(unittest.TestCase):
+    """Hasan, 2026-11-30: in Now and in Lanes, the models in an order that makes sense, the most capable first
+    ("Inkling 2 Mini est supérieur ou égal à Qwen3.8 27B"). It was the order the lanes came in: Inkling last of
+    the text lanes, after a 1.7B model."""
+
+    def test_the_same_order_in_both_views_every_lane_in_it(self):
+        r = run(self, r"""
+        feed({config: CONFIG, units: UNITS, lifecycle: life({})});
+        report({rack: [...document.querySelectorAll('#rack .bay')].filter(b => !b.classList.contains('soon')).map(b => b.querySelector('h3').firstChild.textContent.trim()),
+                lanes: [...$('lanes-list').children].map(c => c.querySelector('h2, h3')).filter(Boolean).map(h => h.textContent.trim()),
+                titles: LANE_UNITS.map(u => LANE_META[u].title), units: LANE_UNITS, kinds: Object.keys(LANE_META)});
+        """)
+        self.assertEqual(len(r["units"]), len(set(r["units"])))
+        self.assertEqual(len(r["rack"]), len(r["units"]))
+        for seen in (r["rack"], r["lanes"]):
+            at = [next(i for i, s in enumerate(seen) if s.startswith(t)) for t in r["titles"]]
+            self.assertEqual(at, sorted(at), seen)
+        text = [u.removeprefix("qwen38-").removesuffix(".service") for u in r["units"]]
+        self.assertEqual(text[:11], ["flash-local", "flash", "flash-unsloth", "inkling", "sglang", "ornith-122b",
+                                     "nemotron-super", "kolibri", "nemotron", "lfm25", "lfm3"])
+        self.assertEqual(text[11:], ["image", "image-h3", "video", "transcribe"])
+
+
 class ALaneToComeOpensTheRack(unittest.TestCase):
     """Hasan, 2026-10-25: a card says Qwen4 27B is coming. Since 2026-11-06 (Hasan: "en tout premier,
-    avant qwen3.8 27b") it opens the rack, once, before the 27B it will follow however often the rack
-    renders, says no date and no architecture (Qwen published neither), and loads nothing: a click only
-    says it is not out."""
+    avant qwen3.8 27b") it opens the rack, once, before every lane however often the rack renders, says
+    no date and no architecture (Qwen published neither), and loads nothing: a click only says it is
+    not out."""
 
     def test_the_card_opens_the_rack_and_loads_nothing(self):
         r = run(self, r"""
@@ -3019,7 +3042,7 @@ class ALaneToComeOpensTheRack(unittest.TestCase):
         """)
         self.assertEqual(r["n"], 1)
         self.assertEqual(r["at"], 0)
-        self.assertTrue(r["next"].startswith("Qwen3.8 27B"), r["next"])
+        self.assertTrue(r["next"].startswith("Qwen3.8 Flash-Next FP4-Local"), r["next"])
         self.assertEqual(r["bays"], 16)   # the fifteen lanes and this card
         self.assertEqual((r["title"], r["cap"], r["lamp"]), ("Qwen4 27B", "coming soon", 0))
         self.assertIn("not released yet", r["text"])
@@ -3055,10 +3078,10 @@ class EachLaneWearsItsMakersMark(unittest.TestCase):
                 hidden: [...document.querySelectorAll('#rack .mark, #lanes-list .mark')].map(m => m.getAttribute('aria-hidden')),
                 none, flash, video});
         """)
-        lanes = ["qwen.svg", "qwen.svg", "nvidia.svg", "unsloth.svg", "ornith.svg", "alephalpha.svg", "nvidia.svg", "nvidia.svg",
-                 "liquid.svg", "liquid.svg", "thinkingmachines.svg", "qwen.svg", "minimax.svg", "minimax.svg",
-                 "nvidia.svg"]   # 27B, flash, Flash FP4-Local, Unsloth GGUF, Ornith, Kolibri, the Nemotron lanes, Liquid AI's
-        # LFM2.5 and LFM3, Inkling 2 Mini, the two image lanes (Qwen-Image 2.1, MiniMax-H3-Image), video, and NVIDIA's
+        lanes = ["nvidia.svg", "qwen.svg", "unsloth.svg", "thinkingmachines.svg", "qwen.svg", "ornith.svg", "nvidia.svg",
+                 "alephalpha.svg", "nvidia.svg", "liquid.svg", "liquid.svg", "qwen.svg", "minimax.svg", "minimax.svg",
+                 "nvidia.svg"]   # Flash FP4-Local, flash, Unsloth GGUF, Inkling 2 Mini, the 27B, Ornith, Super VL, Kolibri,
+        # Bolt, Liquid AI's LFM2.5 and LFM3, the two image lanes (Qwen-Image 2.1, MiniMax-H3-Image), video, and NVIDIA's
         # speech recognizer (NVIDIA Nemotron Transcribe)
         self.assertEqual(r["bays"], lanes)
         self.assertEqual(r["cards"], lanes)
