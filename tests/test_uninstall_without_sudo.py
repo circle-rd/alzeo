@@ -129,6 +129,28 @@ class TheSpeechLane(unittest.TestCase):
         self.assertIn(f"weights   {lane}/models", out)
 
 
+class WhereOneItemIsDeleted(unittest.TestCase):
+    """Library, in the cockpit, deletes one model, image, runtime or cache since v1.51.0, and nothing here said so:
+    "uninstall.sh gives me a list, but there is no option to uninstall a single image" (discussion 78, 2026-11-30)."""
+
+    def test_the_list_names_library_where_the_cockpit_is_installed(self):
+        rc, out, calls = Box(units=("qwen38-sglang.service", "qwen38-dashboard.service")).run("--list")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("To delete one item and keep the rest: Library, in the cockpit", out)
+        self.assertLess(out.index("Inventory only: nothing was changed."), out.index("Library, in the cockpit"))
+        self.assertNotIn("sudo", calls)
+
+    def test_a_box_without_the_cockpit_is_not_sent_to_it(self):
+        rc, out, _ = Box(units=("qwen38-sglang.service",)).run("--list")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("Library", out)
+
+    def test_a_removal_takes_the_cockpit_with_it_and_names_no_view_of_it(self):
+        rc, out, _ = Box(units=("qwen38-sglang.service", "qwen38-dashboard.service")).run("--yes")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("Library", out)
+
+
 class EveryCacheTheLanesUse(unittest.TestCase):
     def test_weights_on_a_mounted_cache_are_listed(self):
         cache = pathlib.Path(tempfile.mkdtemp(prefix="uninst-hf-"))

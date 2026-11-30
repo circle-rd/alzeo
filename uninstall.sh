@@ -10,6 +10,8 @@
 #                            data (images, checkpoints, PLE file) is never deleted,
 #                            the exact reclaim command for each present item is printed
 #   ./uninstall.sh --yes     same, config removed without asking
+#
+# One model, engine image, runtime or cache, the rest kept: the cockpit's Library view (docs/cockpit.md, Storage).
 set -euo pipefail
 # One spelling of the home, without a trailing slash, as install.sh says why: the cockpit's
 # exact-argv sudoers is rendered from it and has to match the cockpit's own calls (2026-10-22).
@@ -63,7 +65,7 @@ for arg in "${@:-}"; do
     --list|-l) LIST_ONLY=1 ;;
     --yes|-y) PURGE_CONFIG=1 ;;
     "") ;;
-    -h|--help) echo "Usage: ./uninstall.sh [--list] [--yes]   (--list = inventory only; --yes also deletes ~/.config/qwen38 without asking)"; exit 0 ;;
+    -h|--help) echo "Usage: ./uninstall.sh [--list] [--yes]   (--list = inventory only; --yes also deletes ~/.config/qwen38 without asking; one item alone: the cockpit's Library view)"; exit 0 ;;
     *) echo "Unknown flag: $arg (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -210,8 +212,11 @@ for f in "${OC_USER_CFGS[@]}"; do
 done
 inventory_images
 for entry in ${FOUND_IMAGES[@]+"${FOUND_IMAGES[@]}"}; do
-  IFS='|' read -r ref size _ <<< "$entry"
-  echo "  image     $ref ($size)"
+  IFS='|' read -r ref size refs <<< "$entry"
+  # Every name of it, on the one line: docker rmi of one name only takes that name away, and the image stayed on the
+  # disk under the others (discussion 78, 2026-11-30: the 27B's image has three here).
+  refs="${refs% }"
+  echo "  image     ${refs:-$ref} ($size)"
 done
 while IFS= read -r cache; do
   for repo in $HF_REPOS; do
@@ -233,7 +238,12 @@ echo "──"
 
 if [ "$LIST_ONLY" -eq 1 ]; then
   echo "Inventory only: nothing was changed. Remove services+config with ./uninstall.sh;"
-  echo "data (images, weights, PLE file) always stays until you run the printed commands."
+  echo "data (images, weights, PLE file) always stays until you run the commands it prints."
+  # one item and not the stack: the cockpit's Library, whose Delete nothing here named (discussion 78)
+  if [ -f "$SYSTEMD_DIR/qwen38-dashboard.service" ]; then
+    echo "To delete one item and keep the rest: Library, in the cockpit, has a Delete on each model, engine image, runtime and"
+    echo "cache. It says first what it frees and what brings it back, and refuses what a lane uses."
+  fi
   exit 0
 fi
 
