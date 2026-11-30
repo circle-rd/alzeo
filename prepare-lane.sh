@@ -190,7 +190,8 @@ prepare_27b(){
         fp8|"$FP8_REPO") _w="$FP8_REPO" ;;
         uncensored-fp8|"$UNCFP8_REPO") _w="$UNCFP8_REPO" ;;
         arete|"$ARETE_REPO") _w="$ARETE_REPO" ;;
-        *) die "$TARGET is not a 27B lane target (stock, uncensored, fp8, uncensored-fp8 or arete)" ;;
+        daisyrose|"$DAISYROSE_REPO") _w="$DAISYROSE_REPO" ;;
+        *) die "$TARGET is not a 27B lane target (stock, uncensored, fp8, uncensored-fp8, arete or daisyrose)" ;;
       esac
       [ "$_w" = "$(arg_of "$CONFIG_DIR/pending/qwen38-sglang.service" --model-path)" ] || pend=""
       unset _w

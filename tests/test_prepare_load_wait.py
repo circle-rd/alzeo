@@ -26,10 +26,19 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(REPO), str(REPO / "dashboard")]
+import lane_registry  # noqa: E402
+import registry as rg  # noqa: E402
+
+# the pin of each text target, as the cockpit names it (cockpit.TARGET_PIN)
+TARGET_PIN = {"stock": "STOCK_REV", "uncensored": "UNC_REV", "fp8": "FP8_REV", "uncensored-fp8": "UNCFP8_REV",
+              "arete": "ARETE_REV", "daisyrose": "DAISYROSE_REV", "flash": "FLASH_REV", "flash-nvda": "FLASH_NVDA_REV",
+              "flash-uncensored": "FLASH_UNC_REV"}
 _INSTALL = (REPO / "install.sh").read_text()
 PINS = dict(re.findall(r'^([A-Z0-9_]+(?:_REPO|_REV))="([^"$]+)"', _INSTALL, re.M))
 PINS["IMAGE"] = re.search(r'^IMAGE="\$\{IMAGE:-([^}]+)\}"', _INSTALL, re.M).group(1)
@@ -219,6 +228,26 @@ class ThePrepareLeavesThePatchToThePose(unittest.TestCase):
         tc = b.config().get("text_config", {})
         self.assertEqual(tc.get("max_position_embeddings"), 262144, out)
         self.assertFalse((b.cfg / "chat-template-sglang.jinja").exists(), out)
+
+
+class EveryTargetOfALaneIsTaken(unittest.TestCase):
+    """prepare-lane.sh reads its target twice: first against the update that waits, then for the fetch. The first reading's
+    list had no DaisyRose (v1.57.0): at the next change of the 27B's image or draft, its Load stopped on "daisyrose is not a
+    27B lane target" (found in an audit, 2026-11-30). Each target of the registry, given by its name and by its
+    repository, with an update waiting and with none."""
+
+    def test_with_an_update_waiting_and_with_none(self):
+        for target, lane in lane_registry.targets().items():
+            if lane not in ("27b", "flash"):
+                continue
+            repo = next(repo for var, repo in rg.PIN_MODELS.items() if TARGET_PIN[target] == var)
+            for waits in (True, False):
+                for word in (target, repo):
+                    with self.subTest(target=word, update_waiting=waits):
+                        b = Box(lane, target, pending=waits)
+                        rc, out, calls, _ = b.run(lane, word)
+                        self.assertEqual(rc, 0, out)
+                        self.assertIn(f"switch-model.sh {target} --fetch", calls)
 
 
 class ThePrepareFetchesTheRevisionTheWaitingUnitNames(unittest.TestCase):
