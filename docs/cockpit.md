@@ -13,12 +13,18 @@ prints its URL as the last thing it says. You do not run anything else:
 ```bash
 curl -fsSL https://get.alzeo.ai | bash
 # ... ends with:  ▶ OPEN THE COCKPIT:  http://<address>:30090
+#                 on this box's own screen: http://localhost:30090
 # the login is the API key from ~/.config/qwen38/api-key
 ```
 
 On a first install it binds the box's **tailnet address** when there is one, so
 the page opens from your laptop or your phone over a private network, and
-`127.0.0.1` otherwise. A re-run never changes that: `install-dashboard.sh`
+`127.0.0.1` otherwise. Since v1.59.1 it answers on the box's own `127.0.0.1`
+whatever that address is, so `http://localhost:30090` opens it on the box's own
+screen and through an SSH tunnel, and an address that is not there yet (Tailscale
+slower than the cockpit at boot) no longer ends it: the box is served at once, the
+address as soon as it exists, and a banner says which one does not answer.
+A re-run never changes the bind: `install-dashboard.sh`
 converges on the installed unit, so an upgrade cannot flip a reachable cockpit
 back to loopback. Install it alone, or change the bind, with the same script:
 
@@ -49,6 +55,18 @@ That moves the page only. The Agent view's relay keeps its own address,
 `COCKPIT_AGENT_BIND`, which a re-run of `dashboard/install-agent.sh` keeps too: set it in
 the same drop-in (`Environment=COCKPIT_AGENT_BIND=tailscale`, or an address), or re-run
 that script with `AGENT_BIND=`.
+
+From a computer that is on neither the tailnet nor an address the cockpit answers on, an SSH
+tunnel carries both ports, the cockpit's and the agent relay's:
+
+```bash
+ssh -N -L 30090:127.0.0.1:30090 -L 30091:127.0.0.1:30091 <you>@<the box>   # then http://localhost:30090
+```
+
+When these ports are taken on that computer (another box's tunnel), any two that follow each
+other do: `-L 31090:127.0.0.1:30090 -L 31091:127.0.0.1:30091`, then `http://localhost:31090`. In
+NVIDIA Sync, which keeps a port's number on both sides, it is two custom entries (Settings, Custom,
+Add New), port 30090, opened in the browser, and port 30091.
 
 The cockpit talks to the engine and to the proxy where the proxy's unit says they answer, read at
 its start with the unit's drop-ins: `PORT=` and `PROXY_PORT=` of the installer, and a certificate
@@ -620,12 +638,14 @@ Two pieces land, and the shape is the security model:
   `~/.config/qwen38/opencode-web.env` (mode 0600). Nothing else ever reaches it,
   and the password never leaves the box. The unit carries your PATH and the same
   output-token cap as the `oc` launcher, so long thinking is not cut at 32,000.
-- **The relay** inside the cockpit process listens on ONE address (port
-  `AGENT_PORT=30091`). Installed without `AGENT_BIND=`, that is the tailnet address
-  when the cockpit binds every interface or the tailnet, loopback when the cockpit
+- **The relay** inside the cockpit process listens on the box's own `127.0.0.1` and on ONE
+  address (port `AGENT_PORT=30091`). Installed without `AGENT_BIND=`, that address is the tailnet's
+  when the cockpit binds every interface or the tailnet, none beside the loopback when the cockpit
   is on loopback, and the cockpit's own address otherwise, so a cockpit bound to a
-  LAN address puts the relay on the LAN too; `AGENT_BIND=` sets any other.
-  It answers a request only with a valid cockpit session cookie, refuses any
+  LAN address puts the relay on the LAN too; `AGENT_BIND=` sets any other. Each address has a
+  state of its own: the loopback answers while Tailscale is down, and a tailnet address that
+  comes, goes or changes is followed.
+  The relay answers a request only with a valid cockpit session cookie, refuses any
   foreign `Origin` and shows opencode its own in place of the browser's (opencode
   gives its terminal only to a page of its own host or of loopback), strips the
   cookie before forwarding, adds the credentials, and streams everything back:
@@ -635,12 +655,30 @@ Two pieces land, and the shape is the security model:
 
 The browser therefore sees one host for the cockpit and the relay (cookies ignore
 ports): the Agent view frames the interface with no second login and no Basic-auth
-prompt, which Chrome would block inside a cross-origin frame anyway. That is also
-the one rule: open the cockpit through the address the relay binds. With the
-cockpit on `0.0.0.0` or on the tailnet address, that is
-`http://<tailnet address>:30090/#agent`; the view says so when you arrive by
-another name. A cockpit bound to `127.0.0.1` gets a loopback relay, usable on the
-box itself.
+prompt, which Chrome would block inside a cross-origin frame anyway. The one rule is that the
+host the cockpit was opened by leads to the relay too:
+
+| You open the cockpit by | The Agent view |
+|---|---|
+| `localhost` or `127.0.0.1` on the box's own screen | opens |
+| the tailnet address, or the box's MagicDNS name | opens |
+| an SSH tunnel or NVIDIA Sync | opens when the tunnel carries port 30091 too, on 30091 or on the port after the cockpit's |
+| a proxy that speaks TLS (`tailscale serve`, Caddy, nginx) | opens when it carries the relay too, over https, on port 30091 or on the port after the page's (444 after 443) |
+| the LAN address or the `.local` name, with the relay on the tailnet | says so, with what opens it: the tailnet address, the SSH command, the box's own screen |
+| an IPv6 literal | nothing: the cockpit and the relay serve IPv4 only (`localhost` falls back to it) |
+
+Since v1.59.1 the view frames nothing it has not reached: it asks the relay who it is
+(`GET /__cockpit/relay`, an answer the cockpit's own pages alone can read), first without the session, and
+frames it when it is this cockpit's. Before, it framed a grey screen by `localhost` on the box's own display, and
+through a tunnel whatever program held that port on the computer, with the session. Out of reach, it says why and
+what opens it, and opens by itself within 5 s once that is done.
+
+The relay is not opened on a LAN by default, the agent behind it running commands as you over plain HTTP:
+`AGENT_BIND=<the box's LAN address> dashboard/install-agent.sh` puts it there in place of the tailnet,
+on a LAN you trust.
+
+A proxy in front has to pass WebSocket and the `Host` header as it came (nginx: `proxy_set_header Host $http_host;`):
+the relay refuses an `Origin` that is not its own host, and lets a page frame it on the host the cockpit was opened by.
 
 What the view shows: the state of the server and the relay, the served opencode
 version and, after `opencode upgrade`, that a newer binary is installed with a

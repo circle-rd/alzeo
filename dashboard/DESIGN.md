@@ -58,7 +58,8 @@ GET for the fallback path. Actions are POST with JSON, CSRF-protected.**
   per-address limit on failed logins; there is no other rate limit, and no
   idempotency key.
 - Agent relay (v1.7.0): opencode's web server stays on loopback with a generated
-  Basic password (0600, never leaves the box). The relay binds one address (the
+  Basic password (0600, never leaves the box). The relay binds the box's loopback
+  (v1.59.1) and one address (the
   tailnet address by default), requires the cockpit session cookie, refuses any
   foreign Origin, never forwards the cookie, adds the credentials, and sets
   `frame-ancestors` to the cockpit. One host for cockpit and relay: the frame

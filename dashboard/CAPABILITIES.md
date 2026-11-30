@@ -52,8 +52,9 @@ Nothing shells out free-form; every action is a fixed argv template.
 | capability | shell today | UI |
 |---|---|---|
 | opencode from the laptop | `oc` in a terminal on the box | Agent view: opencode's web interface framed from the relay, behind the cockpit login (no second login, no Basic prompt) |
-| Server state | `systemctl status opencode-web`, `journalctl -u opencode-web` | chip (ready, starting, stopped, relay waiting), served version, installed binary if newer, Logs view source |
+| Server state | `systemctl status opencode-web`, `journalctl -u opencode-web` | chip (ready, out of reach, starting, stopped, relay waiting), served version, installed binary if newer, Logs view source |
 | Restart after `opencode upgrade` | `sudo systemctl restart opencode-web` | Restart server button (exact-argv sudoers lines, confirmed like every action) |
+| Out of reach from where the cockpit was opened | `ss -ltn`, guess the address | the view says why and what opens it: a link, the SSH command, the proxy's line (v1.59.1) |
 | Reach it on its own | none | Open in a tab (same relay, same session); Fullscreen inside the cockpit (corner button or Escape to come back, remembered) |
 | Autonomy (no approval clicks, and opencode's defaults already run shell commands unasked, [agents-and-network](../docs/agents-and-network.md)) | `oc` runs with `--auto` (OpenCode 2; `--yolo` with `./install.sh --opencode 1`) | `AGENT_AUTO=1` at install (unit sets `OPENCODE_PERMISSION`, this repo's deny rules after its `*`); the view shows the mode the running server applies |
 

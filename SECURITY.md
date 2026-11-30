@@ -160,7 +160,22 @@ only thing that reaches `opencode serve`: it requires a valid cockpit session
 cookie, refuses foreign origins, strips caller headers the relay owns, and
 forwards over HTTP with Basic credentials that never leave the machine
 (opencode binds 127.0.0.1). Its boundary properties (origin gate, cookie
-names, header hygiene) are property-tested.
+names, header hygiene, which pages frame it) are property-tested.
+
+**Where the cockpit and the relay listen.** On the address each is given and, since
+v1.59.1, on the box's own 127.0.0.1 beside it: no other address of the network, and a
+test reads the sockets of a started cockpit to hold it. The loopback gives no one a way
+in they had not: a program or a browser on the box reached the box's tailnet address
+already, and the same gates stand, the API key for a session and the session for
+everything else. The session cookie is the Host check too: it is kept for the host name
+the person signed in by, `HttpOnly`, `SameSite=Strict`, so a name rebound to 127.0.0.1
+(DNS rebinding) carries none and gets a 401, and a mutating POST needs a CSRF token no
+other origin can read. One answer of the relay needs no session, `GET /__cockpit/relay`:
+a random name its process took at start and whether the request carried a valid
+session. A page reads it only from an origin the cockpit answered a signed-in browser
+at, on the same host name; the same origins, and no other port of that host, may frame
+the relay. The page asks it without the session first, so that the session goes to no
+other program on that port.
 
 **The pair port (`keepalive-proxy.py`, :30002, only while the box is paired)**
 is the proxy itself, for the other box of a pair (`pair.py`, docs/pair.md). It

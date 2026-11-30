@@ -288,8 +288,8 @@ Everything below is optional and combinable. Variables ride on the `bash` side o
 | Ports | `PORT=`, `PROXY_PORT=` | 30000, 30001 | agent clients use the proxy port |
 | Storage | `HF_CACHE=`, `PLE_DIR=`, `FLASH_LOCAL_PLE_DIR=` | `~/.cache/huggingface`, `~/flashnext-ple`, `~/flash-local-ple` when the cache is on another disk | checkpoints, the 52 GB flash PLE backing file, and the copies of the Qwen3.8 Flash-Next FP4-Local lane's n-gram table (32 GB, none with `none`, which reads it where the cache is), and each choice holds for the runs after |
 | Clone location | `DIR=` (one-liner only) | `~/dgx-spark-qwen38` | must be a clone of this repo, on `stable` or `main` |
-| Cockpit dashboard | default, or `--no-cockpit` | installed and enabled; bound to the tailnet address when the box has one, else loopback | installed by `install.sh` since v1.12, and its URL is the last thing the installer prints. `DASH_PORT=`/`DASH_BIND=` on `dashboard/install-dashboard.sh` change port and bind; a re-run keeps them. Installs a sudoers allowlist, see [the cockpit tour](docs/cockpit.md) |
-| Agent view (opencode in the cockpit) | default (the installer puts the pinned opencode in place when there is none, 2.3.2 since v1.56.0, see [docs/opencode.md](docs/opencode.md)), or `--no-cockpit` | installed with the cockpit; relay on the tailnet address | skipped with a note when opencode is missing, which costs one view and never the install; `dashboard/install-agent.sh` with `AGENT_PORT=`, `AGENT_BIND=`, `OPENCODE_PORT=` to retune. opencode itself stays on loopback, see [the Agent view](docs/cockpit.md) |
+| Cockpit dashboard | default, or `--no-cockpit` | installed and enabled; on the tailnet address when the box has one, and on the box's own loopback | installed by `install.sh` since v1.12, and its URL is the last thing the installer prints. `DASH_PORT=`/`DASH_BIND=` on `dashboard/install-dashboard.sh` change port and bind; a re-run keeps them. Installs a sudoers allowlist, see [the cockpit tour](docs/cockpit.md) |
+| Agent view (opencode in the cockpit) | default (the installer puts the pinned opencode in place when there is none, 2.3.2 since v1.56.0, see [docs/opencode.md](docs/opencode.md)), or `--no-cockpit` | installed with the cockpit; relay on the tailnet address and the box's own loopback | skipped with a note when opencode is missing, which costs one view and never the install; `dashboard/install-agent.sh` with `AGENT_PORT=`, `AGENT_BIND=`, `OPENCODE_PORT=` to retune. opencode itself stays on loopback, see [the Agent view](docs/cockpit.md) |
 
 Combinations that make sense:
 
@@ -1109,11 +1109,13 @@ generation, and prints its URL as the last thing it says:
 ```bash
 curl -fsSL https://get.alzeo.ai | bash
 # ... ends with:  ▶ OPEN THE COCKPIT:  http://<address>:30090
+#                 on this box's own screen: http://localhost:30090
 # the login is the API key from ~/.config/qwen38/api-key
 ```
 
 On a first install it binds the box's **tailnet address** when there is one, so the page opens
-from a laptop or a phone over a private network, and `127.0.0.1` otherwise. A re-run never changes
+from a laptop or a phone over a private network, and `127.0.0.1` otherwise. `http://localhost:30090`
+opens it on the box's own screen, and through an SSH tunnel, whatever it binds. A re-run never changes
 that. The login is the same API key over plain HTTP, so this belongs on a tailnet or a LAN you
 trust and never on the open internet.
 
