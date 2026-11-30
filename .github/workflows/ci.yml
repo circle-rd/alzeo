@@ -1794,6 +1794,13 @@ jobs:
           # green tests (found 2026-11-30). The microphone is Chrome's own fake device: no sound card.
           node dashboard/tests/record-check.mjs
 
+      - name: Nothing on the cockpit page moves as its values change (headless browser, a cockpit of its own)
+        run: |
+          # A capsule sized to its text moved the whole head with each percent, and a banner pushed what was being read
+          # by 122 to 418 px (Hasan, 2026-11-30). This one feeds the page the life of a box and reads its boxes after
+          # each snapshot, at four widths and in the three themes: none may move by more than half a pixel.
+          node dashboard/tests/stability-check.mjs
+
       - name: The Agent tab against a real opencode (headless browser, a cockpit and an opencode of its own)
         timeout-minutes: 15
         run: |

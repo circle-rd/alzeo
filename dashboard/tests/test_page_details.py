@@ -349,9 +349,11 @@ class ThePageFitsEveryScreen(unittest.TestCase):
 
     def test_its_lists_take_more_columns_on_a_wide_screen(self):
         cols = lambda n: f"grid-template-columns:repeat({n},minmax(0,1fr))"
-        self.assertIn(cols(4), self.rules(".rack", "@media (min-width:1900px)")[0])
+        # the rack shares its row with the column of Activity since 2026-11-30: its columns wait for a wider screen
+        self.assertIn(cols(4), self.rules(".rack", "@media (min-width:2300px)")[0])
+        self.assertIn(cols(2), self.rules("#lanes-list", "@media (min-width:1700px)")[0])
         self.assertIn(cols(2), self.rules("#lanes-list", "@media (min-width:2300px)")[0])
-        self.assertIn(cols(5), self.rules(".rack", "@media (min-width:2600px)")[0])
+        self.assertIn(cols(5), self.rules(".rack", "@media (min-width:2800px)")[0])
         self.assertIn(cols(4), self.rules(".wide4", "@media (min-width:3000px)")[0])
         self.assertIn('<div class="grid g2 wide4">', (pagejs.STATIC / "index.html").read_text(), "the Machine view's four panels")
 

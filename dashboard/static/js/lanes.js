@@ -6,15 +6,19 @@
 const LCARDS = new Map();
 function laneCard(unit){
   let c = LCARDS.get(unit); if (c) return c;
-  const root = el('section', 'panel lane-panel'); root.dataset.src = 'lifecycle,units';
+  // a short card, whose box no state changes (Hasan, 2026-11-30): the name and what the lane is for, a slot that says the
+  // boot or what is wrong in the description's own place, three facts at one pitch, the versions, one action; the rest of
+  // the facts, its boots and its other actions are a press away
+  const root = el('section', 'panel lane-panel'); root.dataset.src = 'lifecycle,units'; root.dataset.kind = laneSort(unit);
   const head = el('header'); const h = el('h2'); const state = el('span', 'cap');
-  const who = el('div', 'who'); who.append(makerMark(unit), h); head.append(who, state);
-  const grid = el('div', 'grid g-7-5');
-  const left = el('div', 'stack'); left.style.gap = 'var(--s-3)';
-  const desc = el('p', 'muted');
-  const boot = el('div', 'stack'); boot.style.gap = '8px'; boot.hidden = true;
+  const who = el('div', 'who'), names = el('div', 'names'), kind = el('p', 'kind'); names.append(h, kind); who.append(makerMark(unit), names); head.append(who, state);
+  const grid = el('div', 'lane-body');
+  const left = el('div', 'lane-left'), slot = el('div', 'lane-slot');
+  const desc = el('p', 'muted desc');
+  const boot = el('div', 'stack boot'); boot.style.gap = '8px'; boot.hidden = true;
   const why = el('p', 'why-off'); why.hidden = true;
-  const actions = el('div', 'btn-row');
+  slot.append(desc, boot, why);
+  const actions = el('div', 'btn-row lane-acts');
   // The versions a lane can load, all in sight: one button each, the chosen one lit. A select
   // hid them behind one line, and nobody could tell there was a choice (2026-10-11). The choice
   // is the card's own value (c.target).
@@ -42,18 +46,23 @@ function laneCard(unit){
   const stop = el('button', 'btn danger'); stop.type = 'button';
   const start = el('button', 'btn'); start.type = 'button';
   const logs = el('button', 'btn ghost', 'Journal'); logs.type = 'button';
+  const more = el('button', 'btn ghost more', 'More'); more.type = 'button'; more.setAttribute('aria-expanded', 'false');
+  more.setAttribute('aria-label', `More about ${LANE_NAME[unit]}`);
   // takes a lane out of the boot and back. A lane of the GPU's turn takes the boot by its switch (boot_off, switch); a lane
   // beside every lane starts with the box once loaded, and has the systemd verbs the server takes for it alone (code review
   // of v1.60.0: nothing on the page took the embeddings lane out of the boot)
   const boot_ = el('button', 'btn ghost'); boot_.type = 'button';
-  actions.append(load, start, stop, boot_, logs);
-  if (LANE_TARGETS[unit].length > 1) left.append(desc, pickBox, boot, actions, why);
-  else left.append(desc, boot, actions, why);
-  const right = el('dl', 'facts');
-  grid.append(left, right);
-  const hist = el('div'); hist.style.marginTop = 'var(--s-4)';
-  root.append(head, grid, hist);
-  c = {root, h, state, desc, boot, why, target: LANE_TARGETS[unit][0], pickBox, opts, pickLine, load, stop, start, atBoot: boot_, logs, right, hist, touched: false};
+  [[load, 'l-load'], [start, 'l-start'], [stop, 'l-stop'], [boot_, 'l-boot'], [logs, 'l-logs'], [more, 'l-more']].forEach(([b, k]) => b.classList.add(k));
+  actions.append(load, start, stop, boot_, logs, more);
+  left.append(slot);
+  const main = el('dl', 'facts main'), right = el('dl', 'facts');
+  grid.append(left, main);
+  const hist = el('div'), rest = el('div', 'lane-more'); rest.hidden = true;
+  const watch = el('div', 'stack watch'); watch.style.gap = '8px'; rest.append(el('p', 'muted whole'), watch, right, hist);
+  more.addEventListener('click', () => { const open = rest.hidden; rest.hidden = !open; root.classList.toggle('open', open);
+    more.setAttribute('aria-expanded', String(open)); setText(more, open ? 'Less' : 'More'); });
+  root.append(head, grid); if (LANE_TARGETS[unit].length > 1) root.append(pickBox); root.append(actions, rest);
+  c = {root, kind, main, more, rest, watch, h, state, desc, boot, why, target: LANE_TARGETS[unit][0], pickBox, opts, pickLine, load, stop, start, atBoot: boot_, logs, right, hist, touched: false};
   // a choice holds the selector until the lane serves it; a journey not gone through
   // gives the selector back to the lane
   load.addEventListener('click', () => askJourney(c.target || LANE_TARGETS[unit][0],
@@ -101,7 +110,8 @@ function renderLanes(){
     const st = e ? e.state : null, here = seated(unit);
     setText(c.h, LANE_META[unit].title + (here && (st === 'ready' || st === 'degraded') ? ', serving' : ''));
     cap(c.state, !has ? 'not installed' : stateLabel(e) || 'unknown', has ? startKind(e) || stateKind(st) : '', has ? stateLive(st) : false);
-    setText(c.desc, LANE_META[unit].desc + ' ' + laneKind(unit) + '.');
+    setText(c.kind, laneKind(unit)); setText(c.desc, LANE_META[unit].desc);
+    setText(c.rest.firstChild, LANE_META[unit].desc);
     const served = laneTarget(unit);
     if (c.touched && served && served === c.target && (engines()[unit] || {}).state === 'ready') c.touched = false;
     if (!c.touched && served && c.target !== served) c.target = served;
@@ -186,8 +196,11 @@ function renderLanes(){
         : `${STATE_LABEL[st]}${e.detail && e.detail !== 'ready' ? ' (' + e.detail + ')' : ''}, ${e.elapsed ? fmtDur(e.elapsed) + ' elapsed' : 'just started'}`
           + (startLevel(e) === 'normal' && e.elapsed ? ', ' + startLeft(unit, e) : '')));
       if (startLevel(e) !== 'normal') c.boot.append(el('p', 'help ' + (startKind(e) === 'err' ? 'err-t' : 'warn-t'), `${sentence(startLeft(unit, e))}. ${startPace(w)}`.trim()));
-      if (!e.held){ const dl = el('dl', 'facts start-facts'); facts(dl, startFacts(e).map(([k, v]) => [k, v, 'wrap'])); if (dl.firstChild) c.boot.append(dl); }
-      (w.causes || []).forEach(t => c.boot.append(el('p', 'help', t)));
+      // what it has done and why it waits, whole: under More, whose card keeps its height while the start talks; three of the
+      // facts take the place of the lane's own three meanwhile (below)
+      clear(c.watch);
+      if (!e.held){ const dl = el('dl', 'facts start-facts'); facts(dl, startFacts(e).map(([k, v]) => [k, v, 'wrap'])); if (dl.firstChild) c.watch.append(dl); }
+      (w.causes || []).forEach(t => c.watch.append(el('p', 'help', t)));
     } else if (e && st === 'stopping'){
       c.boot.hidden = false; clear(c.boot);
       const m = el('div', 'meter indet'); m.append(el('i')); c.boot.append(m);
@@ -215,9 +228,44 @@ function renderLanes(){
       ['Runtime', has && SIDE_LANE[unit] && (F.lanesReady || {})[SIDE_LANE[unit]] === false ? `built at its first Load: ${LANE_RUNTIME[SIDE_LANE[unit]]}` : null],
       ['Up for', here && e && e.elapsed && (st === 'ready' || st === 'degraded') ? fmtDur(e.elapsed) : null],
       !has && !laneFits(unit) ? ['Install', NEEDS_128] : ['Install', !has ? LANE_INSTALL[unit] : null, 'code']]);
+    const booting = !!e && TRANSITIONAL.has(st), doing = booting && !e.held ? startFacts(e).slice(0, 3) : [];
+    if (!booting) clear(c.watch);
+    facts(c.main, doing.length ? doing : !has ? [['Engine', engineLabel(unit) || 'not read'], [laneFits(unit) ? 'Installs with' : 'This box', laneFits(unit) ? LANE_INSTALL[unit] : NEEDS_128.replace('needs', 'too small:'), 'code'], ['Boot takes', 'not installed']]
+      : [['Engine', engineLabel(unit) || 'not read'], ['Boot takes', readyIn(unit)], ['At boot', en === 'enabled' ? 'starts' : en === '?' ? 'unknown' : 'manual start']]);
     c.root.classList.toggle('seated-card', here);
-    c.root.style.borderColor = here && (st === 'ready' || st === 'degraded') ? 'color-mix(in srgb, var(--ok) 45%, transparent)' : '';
+    c.root.classList.toggle('serves', live); c.root.classList.toggle('moves', here && !live);
+    c.root.classList.toggle('broken', st === 'failed' || st === 'orphan'); c.root.dataset.here = String(has);
     if (e) bootChart(c.hist, e, unit); else clear(c.hist);
+  });
+}
+// ── what is where: the kinds of lane, the installed ones, and the one that serves ─────
+const laneSort = unit => isImageLane(unit) ? 'image' : unit === VIDEO_UNIT ? 'video' : unit === TRANSCRIBE_UNIT ? 'voice' : 'text';
+const LSHOW = {kind: 'all', here: false};
+function renderLanesBar(){
+  const bar = $('lanes-kinds'); if (!bar) return;
+  // the Speech card counts with the voice lanes: it is one, on the CPU
+  const speech = $('speech-box').firstElementChild ? 1 : 0, all = LANE_UNITS.length + speech;
+  const here = LANE_UNITS.filter(installed).length + (speech && (F.speech || {}).installed ? 1 : 0);
+  [...bar.children].forEach(b => {
+    const k = b.dataset.kind, n = k === 'all' ? all : LANE_UNITS.filter(u => laneSort(u) === k).length + (k === 'voice' ? speech : 0);
+    setText(b, `${({all: 'All', text: 'Text', image: 'Images', video: 'Video', voice: 'Voice'})[k]} ${n}`);
+    b.setAttribute('aria-pressed', String(k === LSHOW.kind));
+  });
+  setText('lanes-here-lab', `Installed only, ${here} of ${all}`);
+  LCARDS.forEach((c, unit) => { c.root.hidden = (LSHOW.kind !== 'all' && laneSort(unit) !== LSHOW.kind) || (LSHOW.here && !installed(unit)); });
+  $('speech-box').hidden = (LSHOW.kind !== 'all' && LSHOW.kind !== 'voice') || (LSHOW.here && !(F.speech || {}).installed);
+  const s = servingEngine(), j = $('lanes-jump');
+  j.disabled = !s; setText('lanes-jump-txt', s ? `To ${LANE_NAME[s[0]]}` : 'No lane serves');
+  $('lanes-jump-lamp').className = 'lamp' + (s ? ' ' + stateKind(s[1].state) : '');
+}
+function wireLanes(){
+  $('lanes-kinds').addEventListener('click', e => { const b = e.target.closest('button'); if (b){ LSHOW.kind = b.dataset.kind; renderLanesBar(); } });
+  $('lanes-here').addEventListener('change', () => { LSHOW.here = $('lanes-here').checked; renderLanesBar(); });
+  // to the card of the lane that holds the box, whatever the list shows
+  $('lanes-jump').addEventListener('click', () => {
+    const s = servingEngine(), c = s && LCARDS.get(s[0]); if (!c) return;
+    if (c.root.hidden){ LSHOW.kind = 'all'; LSHOW.here = $('lanes-here').checked = false; renderLanesBar(); }
+    c.root.scrollIntoView({block: 'center'}); c.more.focus({preventScroll: true});
   });
 }
 function renderEngineFacts(){
@@ -298,10 +346,10 @@ function speechCard(){
   if (SPEECH_CARD) return SPEECH_CARD;
   const root = el('section', 'panel lane-panel'); root.dataset.src = 'speech'; root.id = 'speech-panel';
   const head = el('header'); const h = el('h2', null, 'Speech'); const state = el('span', 'cap');
-  const who = el('div', 'who'); who.append(h); head.append(who, state);
-  const grid = el('div', 'grid g-7-5');
-  const left = el('div', 'stack'); left.style.gap = 'var(--s-3)';
-  const desc = el('p', 'muted', 'Speech recognition (Qwen3-ASR, 30 languages) and voices (Kokoro, 41 voices in seven languages) behind OpenAI-style audio routes (/v1/audio/transcriptions, /v1/audio/speech, /v1/voices), on the CPU alone: no GPU memory, so it runs beside whichever lane serves. Another machine reaches it through an SSH tunnel.');
+  const who = el('div', 'who'), names = el('div', 'names'); names.append(h, el('p', 'kind', 'Voice, on the CPU beside whichever lane serves')); who.append(names); head.append(who, state);
+  const grid = el('div', 'lane-body');
+  const left = el('div', 'lane-left');
+  const desc = el('p', 'muted desc', 'Speech recognition (Qwen3-ASR, 30 languages) and voices (Kokoro, 41 voices in seven languages) behind OpenAI-style audio routes (/v1/audio/transcriptions, /v1/audio/speech, /v1/voices), on the CPU alone: no GPU memory, so it runs beside whichever lane serves. Another machine reaches it through an SSH tunnel.');
   const why = el('p', 'why-off'); why.hidden = true;
   const actions = el('div', 'btn-row');
   const start = el('button', 'btn primary', 'Start Speech'); start.type = 'button';
@@ -309,9 +357,9 @@ function speechCard(){
   const boot = el('button', 'btn'); boot.type = 'button';
   const logs = el('button', 'btn ghost', 'Journal'); logs.type = 'button';
   actions.append(start, stop, boot, logs);
-  left.append(desc, actions, why);
+  actions.className += ' lane-acts'; left.append(desc, why);
   const right = el('dl', 'facts');
-  grid.append(left, right); root.append(head, grid);
+  grid.append(left, right); root.append(head, grid, actions);
   start.addEventListener('click', () => askAction('unit', {verb: 'start', unit: SPEECH_UNIT}, []));
   stop.addEventListener('click', () => askAction('unit', {verb: 'stop', unit: SPEECH_UNIT},
     ['A transcription or a sentence being made right now is lost.']));
@@ -344,5 +392,5 @@ function renderSpeech(){
     ['Install', !has ? './install-speech.sh' : null, 'code']]);
 }
 on('speech', d => { F.speech = d; renderSpeech(); });
-afterApply(() => { renderLanes(); renderEngineFacts(); renderProxy(); renderSpeech(); });
+afterApply(() => { renderLanes(); renderEngineFacts(); renderProxy(); renderSpeech(); renderLanesBar(); });
 on('busy', () => { if (LCARDS.size) renderLanes(); });

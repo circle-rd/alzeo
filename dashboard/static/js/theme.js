@@ -3,7 +3,7 @@
    data-theme on <html> is the only switch. The default is indigo, so a missing
    or unreadable preference never changes the page. */
 const COCKPIT_THEME_KEY = 'cockpit.theme';
-const COCKPIT_THEME_COLOR = Object.freeze({indigo: '#170b38', graphite: '#09090b', paper: '#f6f7fb'});
+const COCKPIT_THEME_COLOR = Object.freeze({indigo: '#130d28', graphite: '#09090b', paper: '#f6f7fb'});
 const cockpitTheme = name => Object.prototype.hasOwnProperty.call(COCKPIT_THEME_COLOR, name);
 
 function themeName(){

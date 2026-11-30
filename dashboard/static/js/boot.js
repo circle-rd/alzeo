@@ -1,6 +1,7 @@
 "use strict";
 /* Boot: wire every view, open the one the address asks for, start the transport. */
 wireShell();
+wireLanes();
 wireOps();
 wireAgent();
 wireDecide();

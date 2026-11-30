@@ -134,7 +134,8 @@ try {
   // review, 2026-10-21)
   const BEHIND = { installed: 'v1.15.0', latest: 'v1.99.0', behind: true };
   const onBehind = body => evalJs(`(async () => { const keep = HANDLERS.update; HANDLERS.update = [];
-    try { F.update = ${JSON.stringify(BEHIND)}; renderBanners(lastState || {}, lastErrors || {});
+    // the banners are a press away, over the page, since 2026-11-30: opened, as a person who reads one does
+    try { F.update = ${JSON.stringify(BEHIND)}; renderBanners(lastState || {}, lastErrors || {}); renderNotices(); setNotices(true);
       const b = [...document.querySelectorAll('#banners .banner')].find(e => /is out; this box runs/.test(e.textContent));
       ${body} } finally { HANDLERS.update = keep; } })()`);
   // the command apart from the sentence, with a copy icon that names it (2026-11-12)
@@ -218,7 +219,7 @@ try {
   ok('and is no secure context: the browser gives it no clipboard API', ctx === JSON.stringify({ secure: false, api: false }), ctx);
   // the page's own stream keeps its hands off the state put in for the click
   const at = JSON.parse(await evalJs(`(() => { HANDLERS.update = []; F.update = { installed: 'v1.15.0', latest: 'v1.99.0', behind: true };
-    renderBanners(lastState || {}, lastErrors || {});
+    renderBanners(lastState || {}, lastErrors || {}); renderNotices(); setNotices(true);
     const b = [...document.querySelectorAll('#banners .banner')].find(e => /is out; this box runs/.test(e.textContent));
     const btn = b && b.querySelector('.bcmd button');
     if (!btn) return '{}';

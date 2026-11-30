@@ -53,8 +53,8 @@ void main(){
   const uSa = gl.getUniformLocation(prog, 'uSa'), uSb = gl.getUniformLocation(prog, 'uSb');
   // indigo's shader values, used when the stylesheet has not given the tokens (a test harness,
   // or a page whose CSS has not loaded): the fallback is the theme the cockpit shipped with.
-  const FALLBACK_GROUND = [0.090, 0.043, 0.220];
-  const FALLBACK_A = [0.46, 0.20, 0.92, 0.50], FALLBACK_B = [0.40, 0.17, 0.80, 0.26];
+  const FALLBACK_GROUND = [0.075, 0.051, 0.157];
+  const FALLBACK_A = [0.41, 0.28, 0.77, 0.26], FALLBACK_B = [0.36, 0.25, 0.67, 0.16];
   function colour(value, fallback){
     const s = (value || '').trim();
     let m = /^#([0-9a-f]{6})$/i.exec(s);

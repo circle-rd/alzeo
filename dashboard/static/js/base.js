@@ -577,7 +577,7 @@ function showView(name, push = true){
   });
   if (push && location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
   setRailOpen(false);
-  if (was !== name) window.scrollTo({top: 0});
+  if (was !== name){ setNotices(false); window.scrollTo({top: 0}); }
   (ON_SHOW[name] || []).forEach(fn => { try { fn(); } catch(e){ warnOnce('show ' + name, e.message); } });
 }
 function setRailOpen(open){
@@ -1673,6 +1673,31 @@ function renderBanners(state, errors){
 }
 afterApply(renderBanners);
 
+// ── the notices line: one line of the page, always there, for what the banners say ──
+// A banner in the page's flow pushed everything under it by 120 to 420 px as it came and went (Hasan, 2026-11-30). The
+// line has the gravest one's words and their number; a press, the keyboard included, opens the whole of each over the page.
+const NOTICE_RANK = ['err', 'warn', 'orange', 'info'];
+const noticeKind = b => NOTICE_RANK.find(k => b.classList.contains(k)) || 'info';
+function renderNotices(){
+  const box = $('notices'), bar = $('notice'); if (!box) return;
+  const all = [...$('banners').children];
+  const top = all.slice().sort((a, b) => NOTICE_RANK.indexOf(noticeKind(a)) - NOTICE_RANK.indexOf(noticeKind(b)))[0];
+  if (!top) setNotices(false);
+  NOTICE_RANK.forEach(k => box.classList.toggle(k, !!top && noticeKind(top) === k));
+  box.classList.toggle('quiet', !top); bar.disabled = !top;
+  $('notice-lamp').className = 'lamp' + (top ? ' ' + noticeKind(top) : '');
+  const strong = top ? top.querySelector('b').textContent.trim() : 'Nothing to report.';
+  setText('notice-strong', strong); setText('notice-sub', top ? top.querySelector('.t').textContent : boxName() || '');
+  setText('notice-n', all.length > 1 ? `${all.length} notices` : all.length ? 'Read' : '');
+  bar.setAttribute('aria-label', top ? `${strong} ${all.length > 1 ? all.length + ' notices' : 'One notice'}: read ${all.length > 1 ? 'them' : 'it'}` : strong);
+  setText('notice-say', top ? strong : '');
+}
+function setNotices(open){
+  const was = $('notices').classList.contains('open'); if (was === open) return;
+  $('notices').classList.toggle('open', open); $('notice').setAttribute('aria-expanded', String(open));
+}
+afterApply(renderNotices);
+
 // ── sparklines: canvas, bounded series, device resolution ─────────────────────
 const SERIES = {};
 function push(name, v, max = 180){ (SERIES[name] = SERIES[name] || []).push(v); if (SERIES[name].length > max) SERIES[name].shift(); }
@@ -1786,6 +1811,16 @@ function wireShell(){
   try { setRailMin(localStorage.getItem('cockpit.rail') === 'min'); } catch { setRailMin(false); }
   $('railbtn').addEventListener('click', () => setRailMin(!document.body.classList.contains('railmin')));
   $('serving').addEventListener('click', () => showView('lanes'));
+  $('lanebtn').addEventListener('click', () => showView('lanes'));
+  $('notice').addEventListener('click', () => setNotices(!$('notices').classList.contains('open')));
+  document.addEventListener('click', e => { if (!e.target.closest('#notices')) setNotices(false); });
+  // a text cut by its box says the whole of itself under the mouse, whatever the box: read when the pointer comes, so
+  // that a value that changes is never an old one
+  document.addEventListener('pointerover', e => {
+    const b = e.target && e.target.closest && e.target.closest('.facts dd, .cut, .cap, .vital .s, .panel > header h2, .panel > header .aside, .bay h3, .bay .kind, .bay .faint, .timeline .m, .notice-txt');
+    if (!b || b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1){ if (b && b.dataset.cut != null){ b.removeAttribute('title'); delete b.dataset.cut; } return; }
+    if (!b.title || b.dataset.cut != null){ b.title = b.textContent.trim(); b.dataset.cut = ''; }
+  });
   $('jobpip').addEventListener('click', () => {
     const cur = (F.job || {}).current;
     if (loadAway() && (!cur || cur.id === SHEET.jobId) && reopenJourney()) return;
@@ -1833,9 +1868,11 @@ function wireShell(){
       }
       return;
     }
+    if (e.key === 'Escape' && $('notices').classList.contains('open')){ setNotices(false); $('notice').focus(); return; }
     if (e.key === 'Escape' && document.body.classList.contains('railopen')){ setRailOpen(false); $('menubtn').focus(); }
   });
   // the dock
+  ['diag_bundle', 'Write a diagnostics bundle', 'Logs, state and versions in a tarball in your home, key masked.'],
   $('dock-log').addEventListener('click', () => {
     const pre = $('dock-pre'), open = pre.hidden; pre.hidden = !open; dockPinned = open;
     $('dock-log').setAttribute('aria-expanded', String(open)); setText($('dock-log'), open ? 'Hide log' : 'Log');
@@ -1872,7 +1909,6 @@ const MENU_ITEMS = [
   ['smoke', 'Run a smoke generation', 'One real generation through the proxy, the way a client uses it.'],
   ['flush_cache', 'Flush the engine cache', 'Empties the radix cache; harmless, refused while requests run.'],
   ['abort_all', 'Abort every generation', 'Every running or queued generation ends now.'],
-  ['diag_bundle', 'Write a diagnostics bundle', 'Logs, state and versions in a tarball in your home, key masked.'],
   ['fit_opencode', 'Fit the opencode limits', 'Match opencode to the pool this boot got.']];
 function openMenu(){
   const box = $('menu-list'); clear(box);

@@ -79,6 +79,10 @@ function renderPool(){
   item('var(--steel)', 'Page cache', fmtGiB(p.cache));
   item('color-mix(in srgb, var(--ok) 45%, transparent)', 'Free', fmtGiB(p.free));
   if (p.swap > 0.05 * GIB) item('var(--warn)', 'Swap in use', fmtGiB(p.swap));
+  // the head's other gauge, the GPU's
+  const gu = F.gpu || {}, gt = gu.temp_c;
+  setText('minigpu-v', F.gpu ? `${gu.use_pct != null ? gu.use_pct + ' %' : 'n/a'}${gt != null ? `, ${gt.toFixed(0)} °C` : ''}` : '…');
+  $('mg-use').style.width = (gu.use_pct || 0) + '%';
   // the spine's gauge
   setText('minipool-v', `${(p.avail / GIB).toFixed(1)} GiB available`);
   $('mp-used').style.width = (100 * p.inUse / p.total).toFixed(1) + '%';
@@ -100,7 +104,7 @@ function bay(unit){
   const line = el('div', 'facts-line');
   const foot = el('div', 'foot'); const act = el('span', 'act'); const note = el('span', 'faint'); note.style.fontSize = '12px';
   foot.append(note, act);
-  root.append(top, h, kind, desc, boot, line, foot);
+  root.append(top, h, kind, desc, boot, line, foot); root.title = LANE_META[unit].desc;
   b = {root, state, h, kind, desc, boot, line, act, note, sig: ''};
   root.addEventListener('click', () => {
     const e = engines()[unit];
@@ -183,13 +187,22 @@ function soonBay(){
   if (b27 && rack.firstChild !== SOON_BAY) rack.insertBefore(SOON_BAY, rack.firstChild);
 }
 
-// ── the spine's serving capsule ───────────────────────────────────────────────
+// ── the spine's serving capsule, and its line of light ────────────────────────
+// the line at the foot of the head: the lane's hue while it serves, filling as it loads, amber as it stops, red when broken
+function beam(kind, pct, lane){
+  const b = $('beam'); if (!b) return;
+  b.className = 'beam ' + kind; b.firstChild.style.width = pct.toFixed(1) + '%';
+  b.style.setProperty('--hue', lane ? `var(--lane-${lane})` : 'transparent');
+}
 function renderServing(){
   const s = servingEngine();
   if (!s){
     $('serving-lamp').className = 'lamp';
     $('serving-mark').hidden = true;
-    setText('serving-name', 'Nothing is serving');
+    if ($('serving-name').textContent !== 'Nothing is serving'){ clear($('serving-name')); $('serving-name').append(el('span', 'fam', 'Nothing is serving')); }
+    $('serving-name').className = ''; $('serving').title = ''; beam('', 0);
+    setText('lanebtn', 'Load a lane'); $('lanebtn').classList.add('primary');
+    if (document.title !== 'Alzeo cockpit') document.title = 'Alzeo cockpit';
     const u = bootUnit();
     setText('serving-sub', !F.units || !Object.keys(F.units).length ? '' : u ? `${LANE_NAME[u]} starts at boot; load a lane from Lanes`
       : bootKnown() ? 'no lane starts at boot; load one from Lanes' : 'load a lane from Lanes');
@@ -204,8 +217,15 @@ function renderServing(){
   mark.hidden = false;
   const [fam, rest] = nameParts(laneLabel(unit), unit), nm = $('serving-name');
   if (nm.textContent !== `${fam}${rest ? ' ' + rest : ''}, ${stateLabel(e)}`){
-    clear(nm); nm.append(fam); if (rest) nm.append(el('span', 'ver', ' ' + rest)); nm.append(`, ${stateLabel(e)}`);
+    // three parts: a name too long for its place is cut, its state never is
+    clear(nm); nm.append(el('span', 'fam', fam)); if (rest) nm.append(el('span', 'ver', ' ' + rest)); nm.append(el('span', 'sep', ', '), el('span', 'st', stateLabel(e)));
   }
+  nm.className = startKind(e) || stateKind(st);
+  setText('lanebtn', 'Change lane'); $('lanebtn').classList.remove('primary');
+  // the browser's tab says it too: several boxes are several tabs
+  const tab = `${fam}, ${stateLabel(e)} · Alzeo`; if (document.title !== tab) document.title = tab;
+  beam(TRANSITIONAL.has(st) ? (startKind(e) === 'err' ? 'err' : 'load') : st === 'stopping' ? 'stop' : stateKind(st), TRANSITIONAL.has(st)
+    ? startPct(unit, e) ?? 2 : 100, LANE_META[unit].lane);
   let sub = '';
   const l = F.load || {};
   if ((st === 'ready' || st === 'degraded') && unit === VIDEO_UNIT) sub = VID_NOW.label || 'idle, one video at a time';
@@ -218,6 +238,7 @@ function renderServing(){
   else if (st === 'stopping') sub = `${e.state_elapsed != null ? fmtDur(e.state_elapsed) : ''} elapsed`;
   // the engine first, what it does after: « SGLang 0.5.22 · idle, KV pool 3 %, up 2 h » (decision 1178)
   setText('serving-sub', [engineLabel(unit), sub].filter(Boolean).join(' · '));
+  const whole = `${nm.textContent}\n${$('serving-sub').textContent}`; if ($('serving').title !== whole) $('serving').title = whole;
   sayOnce('lane', `${laneLabel(unit)}: ${stateLabel(e)}`);
 }
 

@@ -13,6 +13,8 @@ on('engine_fast', d => {
   if (none){ SERIES.req = []; } else push('req', runningReqs(l));
   drawSpark($('tr-spark'), 'req', cssVar('--brand'), Math.max(4, F.maxRun || 4), {empty: none ? 'no text engine' : 'quiet so far'});
 });
+// a readout that holds words ("none", "no draft model") is no figure: it wears the words' size, in the same box
+afterApply(() => document.querySelectorAll('.readout .v').forEach(v => v.classList.toggle('word', /[a-z]{4}/.test(v.textContent))));
 // said after the whole payload: which lane serves is the lifecycle's, read after this one
 afterApply(() => {
   const none = F.noEngine || !textReady(), n = loadWords(F.load || {});
