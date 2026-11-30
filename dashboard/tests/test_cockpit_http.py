@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
@@ -861,6 +862,47 @@ class ReadRoutes(Base):
         time.sleep(0.2)
         st, _, _ = self.req("GET", "/api/health")
         self.assertEqual(st, 200, "the server did not survive a client leaving the stream")
+
+
+    def test_the_page_is_sent_what_changed_and_every_other_reader_the_whole_state(self):
+        """2.6 whole frames a second were 77 KB/s for each open tab (found in the audit of 2026-11-30)."""
+        import http.client
+        cookie = self.login()
+
+        def frames(path, n):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            c.request("GET", path, None, {"Cookie": cookie})
+            r = c.getresponse()
+            out = []
+            while len(out) < n:
+                line = r.fp.readline()
+                if line.startswith(b"data: "):
+                    out.append(json.loads(line[6:]))
+                    # between two frames: "a" read again with the same data, "b" with another, "big" not read
+                    with self.cp.STATE_LOCK:
+                        self.cp.STATE["a"] = {"data": {"v": 1}, "ts": time.time()}
+                        self.cp.STATE["b"] = {"data": {"v": len(out)}, "ts": time.time()}
+                    with self.cp.EVENT:
+                        self.cp.EVENT.notify_all()
+            c.close()
+            return out
+        with mock.patch.dict(self.cp.STATE, {"big": {"data": {"x": "y" * 20000}, "ts": 1.0}, "a": {"data": {"v": 1}, "ts": 1.0},
+                                             "b": {"data": {"v": 0}, "ts": 1.0}}, clear=True):
+            first, second = frames("/api/stream?changes=1", 2)
+            self.assertEqual(set(first), {"big", "a", "b"})
+            self.assertEqual(set(second), {"a", "b"})
+            self.assertEqual(set(second["a"]), {"ts"})
+            self.assertGreater(second["a"]["ts"], 1.0)
+            self.assertEqual(second["b"]["data"], {"v": 1})
+            for frame in frames("/api/stream", 2):          # a page an update has not reloaded yet
+                self.assertEqual(set(frame), {"big", "a", "b"})
+                self.assertIn("data", frame["a"])
+
+    def test_a_collector_that_hands_the_same_object_changed_is_sent(self):
+        obj, sent = {"v": 1}, {}
+        self.assertIn("data", self.cp.state_changes({"c": {"data": obj, "ts": 1}}, sent)["c"])
+        obj["v"] = 2
+        self.assertEqual(self.cp.state_changes({"c": {"data": obj, "ts": 2}}, sent)["c"], {"data": {"v": 2}, "ts": 2})
 
 
 class ActionRegistry(Base):

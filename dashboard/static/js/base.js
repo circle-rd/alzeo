@@ -447,10 +447,17 @@ function connect(){
   lastSseTry = Date.now();
   if (es){ try { es.close(); } catch { /* already gone */ } }   // never two streams at once
   // handlers hold their OWN stream: a late event from a replaced one must not flip the state
-  const src = new EventSource('/api/stream');
+  // the first frame has every collector, the next ones those read since: with their data, or their time alone when it is the same
+  const src = new EventSource('/api/stream?changes=1'), whole = {};
   es = src;
   src.onopen = () => { if (es !== src) return; sseUp = true; setConn(true, 'live'); if (pollTimer){ clearInterval(pollTimer); pollTimer = null; } };
-  src.onmessage = ev => { if (es !== src) return; try { apply(JSON.parse(ev.data)); setConn(true, 'live'); } catch(e){ console.warn('bad frame', e.message); } };
+  src.onmessage = ev => {
+    if (es !== src) return;
+    try {
+      for (const [name, w] of Object.entries(JSON.parse(ev.data))) whole[name] = 'data' in w ? w : {...whole[name], ts: w.ts};
+      apply({...whole}); setConn(true, 'live');
+    } catch(e){ console.warn('bad frame', e.message); }
+  };
   src.onerror = () => {
     if (es !== src){ try { src.close(); } catch { /* gone */ } return; }
     sseUp = false; setConn(false, 'reconnecting'); src.close(); startPolling(); setTimeout(connect, 3000);

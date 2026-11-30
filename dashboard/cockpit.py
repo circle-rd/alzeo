@@ -4381,6 +4381,21 @@ def sampler(period: float, collectors: dict):
         time.sleep(max(0.2, period - (time.time() - t0)))
 
 
+def state_changes(state: dict, sent: dict) -> dict:
+    """The collectors read since a page's last frame: each one's data and time, its time alone when its data is the same.
+    `sent` is that page's, and says afterwards what it has. The whole state was sent 2.6 times a second, 77 KB/s a tab
+    left open (found in the audit of 2026-11-30)."""
+    out = {}
+    for name, wrap in state.items():
+        was = sent.get(name)
+        if was and was[0] is wrap:
+            continue
+        data = json.dumps(wrap["data"])     # as text: a collector may hand the same object again, changed
+        out[name] = {"ts": wrap["ts"]} if was and was[1] == data else wrap
+        sent[name] = (wrap, data)
+    return out
+
+
 # ── Actions: fixed argv registry + supervised jobs ───────────────────────────
 # Every mutating capability is a registry entry with a FIXED argv (or an argv
 # template whose every parameter is validated against a closed enum). The UI
@@ -8230,7 +8245,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"error": "no such video"}, code)
             return self.send_bytes(body, ctype or "video/mp4")
         if path == "/api/stream":
-            return self.stream()
+            return self.stream(urllib.parse.parse_qs(query).get("changes") == ["1"])
         return self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
@@ -8395,18 +8410,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def stream(self):
+    def stream(self, changes=False):
+        """The state, at each sample: whole, or what changed since this connection's last frame (?changes=1)."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "keep-alive")
         self.end_headers()
+        sent: dict = {}
         try:
             while True:
                 with EVENT:
                     EVENT.wait(timeout=2.0)
                 with STATE_LOCK:
-                    payload = json.dumps(STATE)
+                    payload = json.dumps(state_changes(STATE, sent) if changes else STATE)
                 self.wfile.write(b"data: " + payload.encode() + b"\n\n")
                 self.wfile.flush()
         except OSError:
