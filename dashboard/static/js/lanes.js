@@ -90,8 +90,8 @@ function renderLanes(){
   LANE_UNITS.forEach(unit => {
     const c = laneCard(unit), e = engines()[unit], has = installed(unit);
     const st = e ? e.state : null, seated = !!(s && s[0] === unit);
-    setText(c.h, LANE_META[unit].title + (seated ? ', serving' : ''));
-    cap(c.state, !has ? 'not installed' : stateLabel(e) || 'unknown', has ? stateKind(st) : '', has ? stateLive(st) : false);
+    setText(c.h, LANE_META[unit].title + (seated && (st === 'ready' || st === 'degraded') ? ', serving' : ''));
+    cap(c.state, !has ? 'not installed' : stateLabel(e) || 'unknown', has ? startKind(e) || stateKind(st) : '', has ? stateLive(st) : false);
     setText(c.desc, LANE_META[unit].desc + ' ' + laneKind(unit) + '.');
     const served = laneTarget(unit);
     if (c.touched && served && served === c.target && (engines()[unit] || {}).state === 'ready') c.touched = false;
@@ -164,13 +164,15 @@ function renderLanes(){
     if (e && TRANSITIONAL.has(st)){
       c.boot.hidden = false; clear(c.boot);
       const stages = e.stages && e.stages.length ? e.stages : ALL_STAGES, done = (e.stage_done || []).length;
-      const eta = e.eta || READY_DEFAULT[unit], pct = eta && e.elapsed ? Math.min(97, 100 * e.elapsed / eta) : 8 + done * 80 / stages.length;
-      const m = el('div', 'meter'); const i = el('i'); i.style.width = pct.toFixed(1) + '%'; m.append(i); c.boot.append(m);
+      const pct = startPct(unit, e) ?? 8 + done * 80 / stages.length, w = e.watch || {};
+      const m = el('div', 'meter ' + startKind(e)); const i = el('i'); i.style.width = pct.toFixed(1) + '%'; m.append(i); c.boot.append(m);
       const ph = el('div', 'phases'); stages.forEach((sg, k) => ph.append(el('span', k < done ? 'done' : k === done ? 'now' : '', STAGE_LABEL[sg] || sg))); c.boot.append(ph);
       c.boot.append(el('p', 'help', e.held ? `Waiting for GPU memory: ${e.held}. It starts by itself once that memory is back.`
-        : `${STATE_LABEL[st]}${e.detail && e.detail !== 'ready' ? ' (' + e.detail + ')' : ''}, ${fmtDur(e.elapsed)} elapsed, ` +
-        (e.elapsed && eta ? `about ${fmtDur(Math.max(0, eta - e.elapsed))} left` : 'learning the duration') + (e.eta ? ` (median of ${(e.boots || []).length} boots)` : ' (reference box)')));
-      if (e.overdue) c.boot.append(el('p', 'help warn-t', 'This boot takes more than twice the usual time: read its journal.'));
+        : `${STATE_LABEL[st]}${e.detail && e.detail !== 'ready' ? ' (' + e.detail + ')' : ''}, ${e.elapsed ? fmtDur(e.elapsed) + ' elapsed' : 'just started'}`
+          + (startLevel(e) === 'normal' && e.elapsed ? ', ' + startLeft(unit, e) : '')));
+      if (startLevel(e) !== 'normal') c.boot.append(el('p', 'help ' + (startKind(e) === 'err' ? 'err-t' : 'warn-t'), `${sentence(startLeft(unit, e))}. ${startPace(w)}`.trim()));
+      if (!e.held){ const dl = el('dl', 'facts start-facts'); facts(dl, startFacts(e).map(([k, v]) => [k, v, 'wrap'])); if (dl.firstChild) c.boot.append(dl); }
+      (w.causes || []).forEach(t => c.boot.append(el('p', 'help', t)));
     } else if (e && st === 'stopping'){
       c.boot.hidden = false; clear(c.boot);
       const m = el('div', 'meter indet'); m.append(el('i')); c.boot.append(m);
@@ -192,6 +194,8 @@ function renderLanes(){
       ['Next start loads', pending ? TARGET_NAME[e.target] : null],
       ['At boot', has ? (en === 'enabled' ? 'starts' : en === '?' ? 'unknown' : 'manual start') : null],
       ['Boot takes', has ? readyIn(unit) : null],
+      // a start that ended before it was ready, until one serves
+      ['Last start', has && e && e.cut ? e.cut : null, 'wrap warn-t'],
       // installed on demand: its runtime is built at its first Load (LANE_RUNTIME says what)
       ['Runtime', has && SIDE_LANE[unit] && (F.lanesReady || {})[SIDE_LANE[unit]] === false ? `built at its first Load: ${LANE_RUNTIME[SIDE_LANE[unit]]}` : null],
       ['Up for', seated && e && e.elapsed && (st === 'ready' || st === 'degraded') ? fmtDur(e.elapsed) : null],

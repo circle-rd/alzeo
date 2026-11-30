@@ -83,7 +83,7 @@ const STATE_LABEL = {
 // held by the guard read "starting", one it refused "failed" (engine-preflight.sh, issue #26),
 // a flash lane on a GPU outside its ATS mode is no matter of memory (issue #54), and neither is the
 // Qwen3.8 Flash-Next FP4-Local lane missing a file it reads (its unit's guard)
-const stateLabel = e => !e ? '' : e.held ? 'waiting for GPU memory' : e.refused ? 'not starting: GPU memory held'
+const stateLabel = e => !e ? '' : startLevel(e) === 'still' ? 'barely moving' : e.held ? 'waiting for GPU memory' : e.refused ? 'not starting: GPU memory held'
   : e.cannot ? 'cannot start on this GPU' : e.lacks ? 'cannot start: a file is missing' : e.zombie ? 'lost its scheduler' : e.state === 'failed' && e.crashed_serving ? 'restarting after a crash'
   : (STATE_LABEL[e.state] || e.state);
 const sentence = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
@@ -307,6 +307,44 @@ function bootSeconds(unit){
   return n ? (n % 2 ? b[(n - 1) / 2] : Math.round((b[n / 2 - 1] + b[n / 2]) / 2)) : (READY_DEFAULT[unit] || 540);
 }
 const readyIn = unit => 'about ' + fmtDur(bootSeconds(unit));
+// ── a start under way, in the words every place that shows one shares ─────────────────────────
+// What is usual and whether it moves are the server's (lifecycle.py, boot_usual and boot_watch): the median of the starts
+// this box recorded (the reference box's time for a lane with none), past `long` it is longer than usual, and it barely
+// moves once nothing of it did. From the median on, every place said "about 0 s left", for 5 min 21 s of a start that
+// never got past its weights (2026-11-29).
+const startLevel = e => (e && TRANSITIONAL.has(e.state) && e.watch && e.watch.level) || 'normal';
+const startKind = e => ({still: 'err', long: 'warn'})[startLevel(e)] || '';
+const startUsual = (unit, e) => e.usual || {s: e.eta || READY_DEFAULT[unit] || 540, n: e.eta ? (e.boots || []).length : 0};
+const startFrom = u => !u.n ? 'the reference box' : u.n === 1 ? 'the one start recorded here' : `median of ${u.n} starts`;
+const startPct = (unit, e) => { const u = startUsual(unit, e); return u.s && e.elapsed ? Math.min(97, 100 * e.elapsed / u.s) : null; };
+function startLeft(unit, e){
+  const u = startUsual(unit, e), level = startLevel(e);
+  if (level === 'still') return `barely moving for ${fmtDur(e.watch.still_s)}`;
+  if (e.elapsed == null || !u.s) return '';
+  if (level === 'long') return `longer than usual: ${fmtDur(u.s)} (${startFrom(u)})`;
+  const left = Math.round(u.s - e.elapsed);
+  return left > 0 ? `about ${fmtDur(left)} left (${startFrom(u)})` : `at its usual time, ${fmtDur(u.s)} (${startFrom(u)})`;
+}
+const fmtGB = b => (b / 1e9).toFixed(1) + ' GB';
+const fmtRate = b => (b >= 1e7 ? Math.round(b / 1e6) : (b / 1e6).toFixed(1)) + ' MB/s';
+// what it has done so far, in facts the cockpit read: [name, words] each
+function startFacts(e){
+  const w = e.watch, out = [];
+  if (!w) return out;
+  const weights = e.state === 'loading-weights' || e.state === 'loading-draft';
+  const gbOf = w.size && w.read <= w.size ? ` of ${fmtGB(w.size)}` : '';
+  if (weights && w.read != null) out.push(['Disk', w.read < 5e7 ? `nothing read${gbOf && ` of its ${fmtGB(w.size)} checkpoint`}`
+    : `${gbOf ? (w.read / 1e9).toFixed(1) : fmtGB(w.read)}${gbOf} read` + (w.read_rate != null ? `, ${fmtRate(w.read_rate)}` : '')]);
+  const grows = !weights || w.mem_rate == null ? '' : w.mem_rate >= 1e6 ? `+${fmtRate(w.mem_rate)}` : 'still';
+  const taken = w.taken == null ? '' : `${fmtGiB(Math.max(0, w.taken))} taken${w.took > 0 ? ` (${fmtGiB(w.took)} last time, once ready)` : ''}`;
+  if (taken || grows) out.push(['Memory', [taken, grows].filter(Boolean).join(', ')]);
+  if (w.gpu_w != null || w.gpu_use != null) out.push(['GPU', [w.gpu_use != null ? `${w.gpu_use} %` : null, w.gpu_w != null ? `${w.gpu_w.toFixed(0)} W` : null].filter(Boolean).join(', ')]);
+  // its own stamp goes: its age is said
+  const line = (w.line || '').replace(/^\[[^\]]*\]\s*/, '');
+  if (line) out.push(['Last log line', `${w.line_least ? 'at least ' : ''}${fmtDur(w.line_age)} ago: ${line.length > 110 ? line.slice(0, 109) + '…' : line}`]);
+  return out;
+}
+const startPace = w => w && w.pace_s ? `At this pace its ${fmtGB(w.size)} take ${fmtMin(w.pace_s)}.` : '';
 // the text engine's served target, when it is one of this unit's
 const ownTarget = unit => F.target && TARGET_UNIT(F.target) === unit ? F.target : null;
 // What the serving engine itself says it serves, only from a read taken after this engine
@@ -1322,12 +1360,19 @@ function renderBanners(state, errors){
   // cmd: a command the banner asks to run, shown apart with its copy icon (Hasan, 2026-10-21:
   // selecting it by hand out of a sentence was the only way)
   // list: lines a banner shows one under the other, between its title and its sentence (the commits of the clone)
-  const add = (kind, strong, text, cmd, list) => want.push([kind, strong, text, cmd, list]);
+  // acts: what can be done about it from here, a button each ([words, what it does])
+  const add = (kind, strong, text, cmd, list, acts) => want.push([kind, strong, text, cmd, list, acts]);
   const otherUp = n => Object.entries(engines()).some(([m, x]) => m !== n && (!UNIT_DOWN.has(x.state) || x.restarting));
   if (offline) add('err', 'Connection lost.', `No data from the cockpit for ${fmtDur((Date.now() - lastMsgAt) / 1000)}: what is on screen is frozen and actions wait.`);
   if (F.config && F.config.dry_run) add('info', 'Dry run.', 'Every action is confirmed, logged and audited as usual, but nothing is executed. This instance exists for tests.');
   Object.entries(engines()).forEach(([n, e]) => {
     const name = LANE_NAME[n] || n;
+    // a start that barely moves: what did not, what is unlike a start that served, what to do. In minutes: a banner whose
+    // text moves every 2 s is read out again each time
+    if (startLevel(e) === 'still') add('err', `${name} barely moves.`,
+      `${fmtMin(Math.floor(e.watch.still_s / 60) * 60)} of ${STATE_LABEL[e.state]} with no log line, next to no disk and memory, the GPU at rest. `
+      + `${startPace(e.watch)} ${(e.watch.todo || []).join(' ')}`.trim(), null, e.watch.causes,
+      [['Read its journal', () => { LOGS_WANT.src = n; showView('logs'); }], [`Stop ${name}`, () => askAction('unit', {verb: 'stop', unit: n}, [])]]);
     if (e.state === 'wedged') add('err', `${name} is wedged.`, `It answers health checks but generates nothing. ${wedgeNext()}. The Logs view has the scheduler forensics.`);
     // the start guard holds a start while the last engine's GPU memory is not back, and refuses
     // it if it stays held: that is no crash, and saying "keeps crashing" sent people after one
@@ -1362,6 +1407,12 @@ function renderBanners(state, errors){
   // An update rewrote what the serving engine starts with (its unit, a file it reads at its
   // start, its image) and left it serving, as an update does: only the installer's output
   // said a restart was owed (found 2026-10-16: Bolt's prefix cache settings, v1.35.0).
+  // the GPU's clock held low while a lane loads or serves (lifecycle.py, gpu_held), unless the banner above says it
+  const gh = (F.gpu || {}).held;
+  if (gh && !(engines()[gh.unit] && startLevel(engines()[gh.unit]) === 'still'))
+    add('warn', 'The GPU’s clock is held low.', `It reads ${fmtN(gh.mhz)} MHz at most${gh.max_mhz ? ` of ${fmtN(gh.max_mhz)}` : ''} while ${LANE_NAME[gh.unit] || gh.unit} ${gh.doing === 'loading' ? 'loads' : 'answers'}; `
+      + `the driver ${(gh.limits || []).length ? 'says what limits it: ' + gh.limits.join(', ') : 'gives no reason'}${F.gpu.driver ? ` (NVIDIA driver ${F.gpu.driver})` : ''}. `
+      + 'If it outlasts the lane, shut the box down and cut its power for a minute (on the reference box, a change of driver and reboots did not bring it back).');
   const upd0 = sv && updateOwed(sv[0]);
   if (upd0) add('warn', `${laneLabel(sv[0])} runs what it started with, not what the update installed.`,
     `${upd0}. It applies at its next start: Restart ${LANE_NAME[sv[0]]} to apply the update, on its card in Lanes (it answers again in ${readyIn(sv[0])}).`);
@@ -1467,7 +1518,7 @@ function renderBanners(state, errors){
     `The container ${o.container} serves, but its unit is not running, so no other engine may start and a reboot will not bring it back. Start it from Lanes to replace it, or remove it:`, `docker rm -f ${o.container}`));
   if (errors.lifecycle) add('warn', 'Engine state unknown.', 'The lifecycle collector failed: ' + String(errors.lifecycle).slice(0, 120));
   // drawn only when it changed: a live region re-read twice a second is noise
-  const sig = JSON.stringify(want.map(w => [w[0], w[1], !!w[3], w[4] || null]));
+  const sig = JSON.stringify(want.map(w => [w[0], w[1], !!w[3], w[4] || null, (w[5] || []).map(a => a[0])]));
   if (box.dataset.sig === sig){
     [...box.children].forEach((b, i) => {
       const t = b.querySelector('.t'); if (t) setText(t, want[i][2]);
@@ -1476,7 +1527,7 @@ function renderBanners(state, errors){
     return;
   }
   box.dataset.sig = sig; clear(box);
-  want.forEach(([kind, strong, text, cmd, list]) => {
+  want.forEach(([kind, strong, text, cmd, list, acts]) => {
     const b = el('div', 'banner ' + kind);
     b.append(el('span', 'lamp ' + (kind === 'err' ? 'err' : kind === 'warn' ? 'warn' : kind === 'orange' ? 'orange' : '')));
     const p = el('div'); p.append(el('b', null, strong + ' '));
@@ -1486,6 +1537,11 @@ function renderBanners(state, errors){
       const pre = el('pre', 'cmd', cmd), btn = el('button', 'icon-btn copy-icon'), c = el('div', 'copy-field bcmd');
       btn.type = 'button'; wireCopyButton(btn, () => pre.textContent, 'Copy the command');
       c.append(pre, btn); p.append(c);
+    }
+    if (acts && acts.length){
+      const row = el('div', 'btn-row bacts');
+      acts.forEach(([words, run]) => { const x = el('button', 'btn sm', words); x.type = 'button'; x.addEventListener('click', run); row.append(x); });
+      p.append(row);
     }
     b.append(p); box.append(b);
   });

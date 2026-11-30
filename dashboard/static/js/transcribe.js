@@ -78,9 +78,10 @@ function trRenderLane(){
   }
   if (box.dataset.sig !== sig){ box.dataset.sig = sig; clear(box); build(); }
   if (sig === 'boot'){
-    const card = box.firstChild, eta = e.eta || READY_DEFAULT[TRANSCRIBE_UNIT], pct = eta && e.elapsed ? Math.min(97, 100 * e.elapsed / eta) : 6;
-    card.querySelector('.meter i').style.width = pct.toFixed(1) + '%';
-    setText(card.querySelector('.eta'), e.elapsed && eta ? `about ${fmtDur(Math.max(0, eta - e.elapsed))} left` : '');
+    const card = box.firstChild;
+    card.querySelector('.meter').className = 'meter ' + startKind(e);
+    card.querySelector('.meter i').style.width = (startPct(TRANSCRIBE_UNIT, e) ?? 6).toFixed(1) + '%';
+    setText(card.querySelector('.eta'), startLeft(TRANSCRIBE_UNIT, e));
     setText(card.querySelector('.help'), `${STATE_LABEL[e.state]}${e.detail && e.detail !== 'ready' ? ', ' + e.detail : ''}, ${fmtDur(e.elapsed)} elapsed`);
   }
   cap('tcr-cap', !e ? 'not installed' : ready ? (TRS.busy || TRS.inflight ? 'transcribing' : 'ready') : STATE_LABEL[e.state] || e.state,

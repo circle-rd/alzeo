@@ -422,6 +422,9 @@ img,svg,video,canvas{display:block; max-width:100%}
 /* lines a banner shows one under the other (the clone's commits), between its title and its sentence */
 .banner .blist{margin:var(--s-1) 0 var(--s-2); padding-left:var(--s-4)}
 .banner .blist li{overflow-wrap:anywhere}
+.banner .bacts{margin-top:var(--s-2)}
+.start-facts{margin:0}
+.lane-panel .grid > .facts{align-content:start}
 .banner.err{border-color:color-mix(in srgb, var(--bad) 50%, transparent); background:color-mix(in srgb, var(--bad) 10%, var(--ink-1))}
 .banner.info{border-color:var(--rule-2); background:var(--pip-bg); color:var(--fg-2)}
 .banner.orange{border-color:color-mix(in srgb, var(--orange) 50%, transparent); background:color-mix(in srgb, var(--orange) 10%, var(--ink-1))}

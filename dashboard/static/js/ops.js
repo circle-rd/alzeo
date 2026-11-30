@@ -311,6 +311,12 @@ on('gpu', d => {
   setText('gpu-pow', d.power_w != null ? d.power_w.toFixed(1) + ' W' : 'n/a');
   setText('gpu-temp', t != null ? t.toFixed(0) + ' °C' : 'n/a');
   cap('gpu-cap', t != null ? t.toFixed(0) + ' °C' : 'n/a', t == null ? '' : t > 85 ? 'err' : t > 75 ? 'warn' : 'ok');
+  // the driver, what it says limits the clock (nothing at rest: lifecycle.py, clock_limits), and the clock held low
+  setText('gpu-drv', d.driver ? `NVIDIA ${d.driver}, Linux ${d.kernel}` : d.smi ? `nvidia-smi does not answer: ${d.smi}` : 'n/a');
+  const gl = d.limits;
+  setText('gpu-lim', d.held ? `held at ${fmtN(d.held.mhz)} MHz${d.held.max_mhz ? ` of ${fmtN(d.held.max_mhz)}` : ''}: ${(d.held.limits || []).join(', ') || 'the driver gives no reason'}`
+    : gl == null ? 'n/a' : gl.length ? gl.join(', ') : 'nothing');
+  $('gpu-lim').className = 'wrap' + (d.held ? ' err-t' : '');
   if (d.power_w != null) push('pow', d.power_w);
   drawSpark($('gpu-spark'), 'pow', cssVar('--warn'), undefined, {empty: d.power_w == null ? 'no reading' : 'collecting…'});
   const tb = $('gpu-procs').tBodies[0]; clear(tb);

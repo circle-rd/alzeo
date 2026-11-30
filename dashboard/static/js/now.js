@@ -121,7 +121,7 @@ function renderRack(){
     const st = e ? e.state : 'absent';
     b.root.className = 'bay' + (seated && (st === 'ready' || st === 'degraded') ? ' seated' : '') + (TRANSITIONAL.has(st) || st === 'stopping' ? ' booting' : '')
       + (st === 'failed' || st === 'wedged' || st === 'orphan' ? ' broken' : '') + (!has ? ' absent' : '');
-    cap(b.state, !has ? 'not installed' : stateLabel(e), !has ? '' : stateKind(st), !has ? false : stateLive(st));
+    cap(b.state, !has ? 'not installed' : stateLabel(e), !has ? '' : startKind(e) || stateKind(st), !has ? false : stateLive(st));
     const t = laneTarget(unit);
     // its version's official name once the lane says which it loads, the lane's own title before (decision 1180):
     // the title and a short version after it read "Nemotron 3.5 Bolt Bolt", and named the 27B's default by its id
@@ -131,9 +131,9 @@ function renderRack(){
     // the boot bar, when it boots
     if (e && TRANSITIONAL.has(st)){
       b.boot.hidden = false; clear(b.boot);
-      const eta = e.eta || READY_DEFAULT[unit], pct = eta && e.elapsed ? Math.min(97, 100 * e.elapsed / eta) : 8;
-      const m = el('div', 'meter'); const i = el('i'); i.style.width = pct.toFixed(1) + '%'; m.append(i); b.boot.append(m);
-      b.boot.append(el('span', 'faint', e.held ? `waiting for GPU memory: ${e.held}` : `${STATE_LABEL[st]}${e.detail && e.detail !== 'ready' ? ', ' + e.detail : ''}, ${fmtDur(e.elapsed)} of about ${fmtDur(eta)}`));
+      const m = el('div', 'meter ' + startKind(e)); const i = el('i'); i.style.width = (startPct(unit, e) ?? 8).toFixed(1) + '%'; m.append(i); b.boot.append(m);
+      b.boot.append(el('span', 'faint', e.held ? `waiting for GPU memory: ${e.held}` : `${STATE_LABEL[st]}${e.detail && e.detail !== 'ready' ? ', ' + e.detail : ''}`
+        + (e.elapsed ? `, ${fmtDur(e.elapsed)} elapsed, ${startLeft(unit, e)}` : '')));
     } else if (e && st === 'stopping'){
       b.boot.hidden = false; clear(b.boot);
       const m = el('div', 'meter indet'); m.append(el('i')); b.boot.append(m);
@@ -200,7 +200,7 @@ function renderServing(){
     return;
   }
   const [unit, e] = s, st = e.state;
-  $('serving-lamp').className = 'lamp ' + (stateKind(st) || '') + (stateLive(st) === 'live' ? ' live' : '');
+  $('serving-lamp').className = 'lamp ' + (startKind(e) || stateKind(st) || '') + (stateLive(st) === 'live' ? ' live' : '');
   // the maker's mark of what serves
   const mark = $('serving-mark'), src = `/static/img/logos/${LANE_META[unit].maker}.svg`;
   if (mark.firstChild.getAttribute('src') !== src) mark.firstChild.setAttribute('src', src);
@@ -217,7 +217,7 @@ function renderServing(){
   // (its unit's Conflicts= keep it beside no text lane, so the text port is closed) (review of v1.53.0, 2026-11-19)
   else if ((st === 'ready' || st === 'degraded') && unit === TRANSCRIBE_UNIT) sub = 'speech to text, on its own port' + (e.elapsed ? `, up ${fmtDur(e.elapsed)}` : '');
   else if (st === 'ready' || st === 'degraded') sub = (loadWords(l) || 'idle') + (F.pool ? `, KV pool ${Math.round(100 * physTokens(l) / F.pool)} %` : '') + (e.elapsed ? `, up ${fmtDur(e.elapsed)}` : '');
-  else if (TRANSITIONAL.has(st)){ const eta = e.eta || READY_DEFAULT[unit]; sub = `${fmtDur(e.elapsed)} elapsed` + (eta && e.elapsed ? `, about ${fmtDur(Math.max(0, eta - e.elapsed))} left` : ''); }
+  else if (TRANSITIONAL.has(st)) sub = [e.elapsed ? `${fmtDur(e.elapsed)} elapsed` : '', startLeft(unit, e)].filter(Boolean).join(', ');
   else if (st === 'stopping') sub = `${e.state_elapsed != null ? fmtDur(e.state_elapsed) : ''} elapsed`;
   // the engine first, what it does after: « SGLang 0.5.22 · idle, KV pool 3 %, up 2 h » (decision 1178)
   setText('serving-sub', [engineLabel(unit), sub].filter(Boolean).join(' · '));
@@ -320,13 +320,12 @@ function renderActivity(){
   }
   const [unit, e] = s;
   if (TRANSITIONAL.has(e.state)){
-    const eta = e.eta || READY_DEFAULT[unit], pct = eta && e.elapsed ? Math.min(97, Math.round(100 * e.elapsed / eta)) : null;
-    setText('act-title', `Booting ${laneLabel(unit)}`); setText('act-v', pct != null ? pct + ' %' : '…'); setText('act-k', STATE_LABEL[e.state] + (e.detail && e.detail !== 'ready' ? `, ${e.detail}` : ''));
+    const pct = startPct(unit, e), level = startLevel(e);
+    setText('act-title', `Booting ${laneLabel(unit)}`); setText('act-v', level === 'still' ? 'Barely moving' : level === 'long' ? 'Longer than usual' : pct != null ? Math.round(pct) + ' %' : '…'); setText('act-k', STATE_LABEL[e.state] + (e.detail && e.detail !== 'ready' ? `, ${e.detail}` : ''));
     const stages = e.stages && e.stages.length ? e.stages : ALL_STAGES;
-    facts(fx, [['Stages done', `${(e.stage_done || []).length} of ${stages.length}`], ['Elapsed', fmtDur(e.elapsed)],
-               ['Left, about', eta && e.elapsed ? fmtDur(Math.max(0, eta - e.elapsed)) : 'first boot, learning'],
-               ['Timed from', e.eta ? `the median of ${(e.boots || []).length} boots here` : 'the reference box'],
-               e.overdue ? ['Note', 'over twice the usual time: read Logs', 'warn-t'] : [null, null]]);
+    facts(fx, [['Stages done', `${(e.stage_done || []).length} of ${stages.length}`], ['Elapsed', e.elapsed ? fmtDur(e.elapsed) : 'just started'],
+               ['Usually', startLeft(unit, e) || null, 'wrap' + (level === 'normal' ? '' : startKind(e) === 'err' ? ' err-t' : ' warn-t')]]
+      .concat(e.held ? [] : startFacts(e).map(([k, v]) => [k, v, 'wrap'])));
     return;
   }
   if (unit === VIDEO_UNIT){
@@ -386,7 +385,7 @@ on('canary', d => {
 });
 
 // ── the timeline: events, a row kept once drawn ───────────────────────────────
-const EVT_KIND = {state: 'gold', job: 'cool', kernel: 'ember', guard: 'ember', belt: 'clay', error: 'clay'};
+const EVT_KIND = {boot: 'clay', state: 'gold', job: 'cool', kernel: 'ember', guard: 'ember', belt: 'clay', error: 'clay'};
 function evtDot(ev){
   if (/failed|wedged|crash|killed/.test(ev.msg)) return 'clay';
   if (/→ ready|ready$/.test(ev.msg)) return 'ok';

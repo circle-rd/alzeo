@@ -354,8 +354,8 @@ function imgRenderLane(){
         b.addEventListener('click', () => askJourney(laneTarget(u) || LANE_TARGETS[u][0])); d.append(b); });
       card.append(d); box.append(card); }
   }
-  if (st === 'boot'){ const card = box.firstChild, eta = e.eta || READY_DEFAULT[unit], pct = eta && e.elapsed ? Math.min(97, 100 * e.elapsed / eta) : 6;
-    card.querySelector('.meter i').style.width = pct.toFixed(1) + '%'; setText(card.querySelector('.eta'), e.elapsed && eta ? `about ${fmtDur(Math.max(0, eta - e.elapsed))} left` : ''); }
+  if (st === 'boot'){ const card = box.firstChild; card.querySelector('.meter').className = 'meter ' + startKind(e);
+    card.querySelector('.meter i').style.width = (startPct(unit, e) ?? 6).toFixed(1) + '%'; setText(card.querySelector('.eta'), startLeft(unit, e)); }
   cap('img-cap', !e ? 'not installed' : ready ? (IS.busy || IS.inflight ? 'making an image' : 'ready') : STATE_LABEL[e.state] || e.state,
       !e ? '' : ready ? (IS.busy || IS.inflight ? 'warn' : 'ok') : stateKind(e.state), ready && (IS.busy || IS.inflight) ? 'live' : e ? stateLive(e.state) : false);
   badge('image', IS.inflight || IS.busy ? '●' : '', 'live');

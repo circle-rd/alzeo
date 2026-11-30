@@ -186,9 +186,10 @@ function vidRenderLane(){
   }
   if (box.dataset.sig !== sig){ box.dataset.sig = sig; clear(box); build(); }
   if (sig === 'boot'){
-    const card = box.firstChild, eta = e.eta || READY_DEFAULT[VIDEO_UNIT], pct = eta && e.elapsed ? Math.min(97, 100 * e.elapsed / eta) : 6;
-    card.querySelector('.meter i').style.width = pct.toFixed(1) + '%';
-    setText(card.querySelector('.eta'), e.elapsed && eta ? `about ${fmtDur(Math.max(0, eta - e.elapsed))} left` : '');
+    const card = box.firstChild;
+    card.querySelector('.meter').className = 'meter ' + startKind(e);
+    card.querySelector('.meter i').style.width = (startPct(VIDEO_UNIT, e) ?? 6).toFixed(1) + '%';
+    setText(card.querySelector('.eta'), startLeft(VIDEO_UNIT, e));
     setText(card.querySelector('.help'), `${STATE_LABEL[e.state]}${e.detail && e.detail !== 'ready' ? ', ' + e.detail : ''}, ${fmtDur(e.elapsed)} elapsed`);
   }
   cap('vid-cap', !e ? 'not installed' : ready ? (VS.busy || VS.inflight ? 'making a video' : 'ready') : STATE_LABEL[e.state] || e.state,
