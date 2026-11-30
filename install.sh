@@ -4880,7 +4880,7 @@ except Exception as e:
         TS_IP4="$(tailscale ip -4 2>/dev/null | head -1 || true)"
         if [ -n "$TS_IP4" ]; then
           DASH_ENV=(DASH_BIND="$TS_IP4")
-          echo "first cockpit install: binding the tailnet address $TS_IP4 (the API key is the only gate)"
+          echo "first cockpit install: binding the tailnet address $TS_IP4, and this box's own 127.0.0.1 (the API key is the only gate)"
         else
           echo "first cockpit install: no tailnet address on this box, binding 127.0.0.1."
           echo "  to reach it from another machine: DASH_BIND=0.0.0.0 ./dashboard/install-dashboard.sh"
@@ -5151,6 +5151,10 @@ except Exception as e:
     printf '\n\033[1;32m✅ Installed, verified, and enabled at boot.\033[0m\n'
     if [ -n "$COCKPIT_URL" ]; then
       printf '\n\033[1;36m  ▶ OPEN THE COCKPIT:  %s\033[0m\n' "$COCKPIT_URL"
+      case "$COCKPIT_URL" in
+        http://127.0.0.1:*) echo "    (this box's own screen; elsewhere, through SSH: ssh -N -L ${CK_PORT:-30090}:127.0.0.1:${CK_PORT:-30090} $(id -un)@<this box>)" ;;
+        *) echo "    on this box's own screen: http://localhost:${CK_PORT:-30090}" ;;
+      esac
       echo "    log in with the API key in $CONFIG_DIR/api-key"
       echo
       echo "    Start, stop and switch the served model, watch every live request,"

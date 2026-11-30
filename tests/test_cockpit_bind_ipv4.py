@@ -12,7 +12,7 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[1]
 TEXT = (REPO / "dashboard" / "install-dashboard.sh").read_text()
 START = TEXT.index("installed(){")
-BLOCK = TEXT[START:TEXT.index("\nesac\n", TEXT.index("# The health probe below needs an address", START)) + 6]
+BLOCK = TEXT[START:TEXT.index("\n\n", TEXT.index("PROBE=127.0.0.1", START))]
 
 
 def run(**env):
@@ -26,8 +26,10 @@ def run(**env):
 
 class OnlyIPv4(unittest.TestCase):
     def test_ipv4_binds_pass(self):
+        # probed on the loopback, where the cockpit answers whatever its address (v1.59.1): on the tailnet address
+        # it was given, with Tailscale down, the installer said that a cockpit serving the box had not come up
         self.assertIn("BIND=0.0.0.0 PROBE=127.0.0.1", run(DASH_BIND="0.0.0.0"))
-        self.assertIn("BIND=100.64.0.7 PROBE=100.64.0.7", run(DASH_BIND="100.64.0.7"))
+        self.assertIn("BIND=100.64.0.7 PROBE=127.0.0.1", run(DASH_BIND="100.64.0.7"))
         self.assertIn("BIND=127.0.0.1", run())
 
     def test_ipv6_and_nonsense_are_refused(self):

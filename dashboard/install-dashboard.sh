@@ -9,7 +9,8 @@
 # from another machine, e.g. DASH_BIND=0.0.0.0 (every interface) or
 # DASH_BIND=<tailscale ip> (that interface only). The API key is the only gate, so
 # keep it on a private network: a Tailscale tailnet or a LAN you trust, never the
-# open internet.
+# open internet. Whatever it is, the cockpit and the agent relay answer on the box's own
+# 127.0.0.1 too (its screen, an SSH tunnel), since v1.59.1.
 # A re-run keeps what the installed unit says (bind, port, agent relay) unless the
 # variable is set again: an upgrade must never flip a cockpit back to loopback.
 # The Agent tab's relay (DASH_AGENT_PORT, DASH_AGENT_BIND, DASH_AGENT_UPSTREAM) is
@@ -53,11 +54,9 @@ ipv4 "$BIND" || die "DASH_BIND takes an IPv4 address, 0.0.0.0 for every interfac
 [ "$AGENT_BIND" = "tailscale" ] || ipv4 "$AGENT_BIND" \
   || die "DASH_AGENT_BIND takes an IPv4 address or 'tailscale' (got '$AGENT_BIND'): the relay does not serve IPv6"
 
-# The health probe below needs an address to dial, and 0.0.0.0 is not one.
-case "$BIND" in
-  0.0.0.0) PROBE=127.0.0.1 ;;
-  *) PROBE="$BIND" ;;
-esac
+# The health probe below dials the box's own loopback, where the cockpit always answers: its
+# configured address may not be there yet (Tailscale down), and the cockpit takes it when it is.
+PROBE=127.0.0.1
 
 command -v python3 >/dev/null || die "python3 required"
 for f in cockpit.py agent_relay.py; do
@@ -131,14 +130,19 @@ curl -s -m 2 "http://$PROBE:$PORT/api/health" >/dev/null 2>&1 \
 # the relay, and the whole summary came out twice at the end of every install. The relay
 # line and the key warning are the news; the rest was just printed.
 QUIET="${DASH_QUIET:-0}"
-[ "$QUIET" = "1" ] || echo "Alzeo cockpit: http://$PROBE:$PORT (login = the API key)"
+case "$BIND" in
+  0.0.0.0|127.0.0.1) [ "$QUIET" = "1" ] || echo "Alzeo cockpit: http://$PROBE:$PORT (login = the API key)" ;;
+  *) [ "$QUIET" = "1" ] || echo "Alzeo cockpit: http://$BIND:$PORT, and http://localhost:$PORT on the box's own screen (login = the API key)"
+     curl -s -m 2 "http://$BIND:$PORT/api/health" >/dev/null 2>&1 \
+       || echo "NOTE: it does not answer on $BIND yet, and takes that address as soon as the box has it (Tailscale up?): journalctl -u $UNIT -n 5" ;;
+esac
 if [ "$BIND" != "127.0.0.1" ] && [ "$BIND" != "localhost" ] && [ "$BIND" != "::1" ]; then
   [ "$QUIET" = "1" ] || echo "Bound to $BIND: reachable from other machines. The API key is the only gate."
   [ -s "$HOME/.config/qwen38/api-key" ] \
     || echo "WARNING: $HOME/.config/qwen38/api-key is missing or empty, so nobody can log in."
 fi
 if [ "$AGENT_PORT" != "0" ]; then
-  echo "Agent relay: $AGENT_BIND:$AGENT_PORT -> $AGENT_UPSTREAM (Agent view; a cockpit session is required)"
+  echo "Agent relay: $AGENT_BIND:$AGENT_PORT and this box's 127.0.0.1 -> $AGENT_UPSTREAM (Agent view; a cockpit session is required)"
 fi
 # A GPU clock cap the cockpit keeps (its Machine view) is lifted once the cockpit is stopped and before its
 # sudoers lines go: left, it held until the next reboot, with nothing left to say it. The line looks for the

@@ -8,16 +8,17 @@
 #                             4096), as you, with Basic credentials generated once
 #                             into ~/.config/qwen38/opencode-web.env (mode 0600).
 #                             Nothing but the relay below ever reaches it.
-#   qwen38-dashboard.service  re-installed with the agent relay on
-#                             AGENT_BIND:AGENT_PORT (default: the tailnet address,
-#                             port 30091). The relay accepts a request only with a
+#   qwen38-dashboard.service  re-installed with the agent relay on the box's own
+#                             127.0.0.1 and on AGENT_BIND, port AGENT_PORT (default:
+#                             the tailnet address, port 30091). The relay accepts a
+#                             request only with a
 #                             valid cockpit session cookie and adds the credentials.
 #                             The cockpit's own bind and port are kept as they are.
 #
 # The browser has to reach the cockpit and the relay under ONE host name (the
-# session cookie is per host, ports do not matter): with the cockpit on 0.0.0.0
-# or on the tailnet address, open it through the tailnet address. A cockpit bound
-# to 127.0.0.1 only gets a loopback relay, usable on the box itself.
+# session cookie is per host, ports do not matter): localhost on the box's own
+# screen or through a tunnel of both ports, the tailnet address elsewhere. Where
+# it cannot, the view says why and what opens it (docs/cockpit.md).
 #
 # Requires: the cockpit installed (dashboard/install-dashboard.sh, or any plain
 # install.sh run) and opencode on your PATH: install.sh puts the pinned one there when there is none
@@ -118,8 +119,8 @@ if [ -z "${AGENT_BIND:-}" ]; then
   case "$COCKPIT_BIND" in
     127.0.0.1|localhost|::1)
       AGENT_BIND=127.0.0.1
-      note "the cockpit listens on loopback only, so the relay does too: the Agent view works on this box."
-      note "to use it from your laptop: DASH_BIND=0.0.0.0 dashboard/install-dashboard.sh (or DASH_BIND=\$(tailscale ip -4)), then re-run this script." ;;
+      note "the cockpit listens on loopback only, so the relay does too: the Agent view works on this box, and through an SSH tunnel of both ports."
+      note "to use it from your laptop without one: DASH_BIND=0.0.0.0 dashboard/install-dashboard.sh (or DASH_BIND=\$(tailscale ip -4)), then re-run this script." ;;
     0.0.0.0|tailscale|"$TS_IP")
       AGENT_BIND=tailscale ;;
     *)
@@ -128,7 +129,7 @@ if [ -z "${AGENT_BIND:-}" ]; then
   esac
 fi
 if [ "$AGENT_BIND" = "tailscale" ] && [ -z "$TS_IP" ]; then
-  note "no tailnet address right now; the cockpit binds the relay as soon as tailscale is up."
+  note "no tailnet address right now: the relay answers on this box's 127.0.0.1, and on the tailnet as soon as tailscale is up."
 fi
 case "$AGENT_BIND" in *'|'*|*' '*) die "AGENT_BIND must be an address or 'tailscale'" ;; esac
 
@@ -364,20 +365,33 @@ echo "opencode-web.service: opencode ${OC_VERSION:-?} serving on 127.0.0.1:$OPEN
 DASH_AGENT_PORT="$AGENT_PORT" DASH_AGENT_BIND="$AGENT_BIND" DASH_QUIET=1 \
   DASH_AGENT_UPSTREAM="http://127.0.0.1:$OPENCODE_PORT" "$HERE/install-dashboard.sh"
 
-# ── the relay refuses a request without a session (that is the proof it is up)
-RELAY_HOST="$AGENT_BIND"; [ "$RELAY_HOST" = "tailscale" ] && RELAY_HOST="$TS_IP"
-if [ -n "$RELAY_HOST" ]; then
-  code=""
+# ── the relay refuses a request without a session (that is the proof it is up) ──
+relay_up(){
+  local code=""
   for _ in $(seq 1 20); do
-    code="$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://$RELAY_HOST:$AGENT_PORT/global/health" || true)"
-    [ "$code" = "401" ] && break
+    code="$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://$1:$AGENT_PORT/global/health" || true)"
+    [ "$code" = "401" ] && { echo "agent relay: http://$1:$AGENT_PORT refuses without a cockpit session (401), as it should"; return 0; }
     sleep 1
   done
-  [ "$code" = "401" ] || die "the relay did not come up on $RELAY_HOST:$AGENT_PORT (got '$code'; journalctl -u qwen38-dashboard -n 30)"
-  echo "agent relay: http://$RELAY_HOST:$AGENT_PORT refuses without a cockpit session (401), as it should"
-  echo
-  echo "Agent view: http://$RELAY_HOST:$COCKPIT_PORT/#agent   (log in with the API key; the view needs no second login)"
-else
-  echo "agent relay: binds the tailnet address when tailscale is up; then open http://<tailnet address>:$COCKPIT_PORT/#agent"
-fi
+  RELAY_GOT="$code"
+  return 1
+}
+RELAY_GOT=""; RELAY_ANSWERS=0
+relay_up 127.0.0.1 && RELAY_ANSWERS=1 \
+  || note "the relay does not answer on this box's 127.0.0.1:$AGENT_PORT (got '$RELAY_GOT'): sudo ss -ltnp 'sport = :$AGENT_PORT' names another program on that port"
+RELAY_HOST="$AGENT_BIND"; [ "$RELAY_HOST" = "tailscale" ] && RELAY_HOST="$TS_IP"
+case "$RELAY_HOST" in
+  ""|0.0.0.0|127.0.0.1|localhost) ;;
+  *) relay_up "$RELAY_HOST" && RELAY_ANSWERS=1 \
+       || note "the relay does not answer on $RELAY_HOST:$AGENT_PORT yet (got '$RELAY_GOT'), and tries again by itself: journalctl -u qwen38-dashboard -n 30" ;;
+esac
+[ "$RELAY_ANSWERS" = 1 ] || die "the relay did not come up on any address (journalctl -u qwen38-dashboard -n 30)"
+echo
+echo "Agent view: http://localhost:$COCKPIT_PORT/#agent on the box's own screen   (log in with the API key; the view needs no second login)"
+case "$RELAY_HOST" in
+  "") echo "            http://<tailnet address>:$COCKPIT_PORT/#agent elsewhere, once tailscale is up" ;;
+  0.0.0.0|127.0.0.1|localhost) ;;
+  *) [ "$COCKPIT_BIND" != "0.0.0.0" ] && [ "$COCKPIT_BIND" != "$RELAY_HOST" ] || echo "            http://$RELAY_HOST:$COCKPIT_PORT/#agent elsewhere" ;;
+esac
+echo "            another computer, through SSH: ssh -N -L $COCKPIT_PORT:127.0.0.1:$COCKPIT_PORT -L $AGENT_PORT:127.0.0.1:$AGENT_PORT $(id -un)@<this box>"
 echo "Remove with: sudo systemctl disable --now $UNIT; sudo rm -f /etc/systemd/system/$UNIT; DASH_AGENT_PORT=0 dashboard/install-dashboard.sh"
