@@ -23,6 +23,16 @@ lane of the reference box (Qwen-Image 2.1, 512x512): on v1.59.0 two tries with a
 generation and on an edit; now they differ, and the seed the answer says makes the first one again, byte for byte.
 Reported by EmilianoAndres.
 
+**The cockpit and the Agent view open on the box's own screen, through an SSH tunnel, and without Tailscale.** The agent's
+relay listened on the tailnet address alone, and so does the cockpit of a first install: opened by localhost on the box's own
+display, the Agent view was grey, and with Tailscale down neither answered at all. Both listen on the box's own 127.0.0.1 too,
+and on no other address than before; an address that is not there yet (Tailscale slower than the cockpit at boot) no longer
+ends the process, and is taken when it comes or changes. Nothing is framed before this cockpit's own relay has answered this
+browser, asked without the session first: a port another program held at the end of a tunnel was framed in opencode's place
+and given the session. Out of reach, the view says why (a tunnel that carries one port, https, a firewall, another address) and
+gives the link or the command that opens it. Proved with two machines of a bench, real ssh, Chrome 158 and opencode 2.3.2.
+Reported by Hasan.
+
 **A start that takes longer than usual, or barely moves, is said, with the facts beside it.** On 2026-11-29, under NVIDIA
 driver 615.71.09, the Inkling 2 Mini lane sat in its weights for 7 min 33 s, then for 6 min 41 s, where 4 min is usual, and
 the page said "about 0 s left". The cockpit now follows a start every 2 s, by files already there: the lane's own disk bytes
