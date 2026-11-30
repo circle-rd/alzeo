@@ -560,6 +560,30 @@ async function askDeleteImage(id, b){
   }catch(e){ toast('Could not plan the delete: ' + e.message, 'err'); }
   finally{ b.disabled = false; setText(b, was); }
 }
+// Library's Delete of a runtime or of the caches: the server's plan first (what it frees on which disk, what uses it
+// now, what brings it back), then the sheet, as for a repository and an image. Its sheet opened at once, and what used
+// it was said by the job that refused (2026-11-30).
+function deleteRuntimeButton(item){
+  const b = el('button', 'btn sm ghost', 'Delete'); b.type = 'button';
+  b.setAttribute('aria-label', `Delete the ${RUNTIME_NAME[item] || item}`);
+  b.addEventListener('click', () => askDeleteRuntime(item, b));
+  return b;
+}
+async function askDeleteRuntime(item, b){
+  const was = b.textContent, name = cap1(RUNTIME_NAME[item] || item); b.disabled = true; setText(b, 'Checking…');
+  try{
+    const r = await fetch('/api/registry/runtime-plan?item=' + encodeURIComponent(item)); if (r.status === 401) return login();
+    const d = await r.json();
+    const users = (d.users || []).concat(d.mounted || []);
+    if (users.length) return toast(`${name}: used now by ${users.join('; ')}. Stop that first.`, 'warn');
+    if (d.refused) return toast(`${name}, kept: ${d.refused}.`, 'warn');
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    REG_DELETE.runtime = d;
+    const warns = (d.boot || []).map(u => `${LANE_NAME[u] || laneLabel(u)} starts with this box: it will not start again until its Load.`);
+    askAction('delete_runtime', {item}, warns, {danger: true});
+  }catch(e){ toast('Could not plan the delete: ' + e.message, 'err'); }
+  finally{ b.disabled = false; setText(b, was); }
+}
 // fresh: Scan reads the cache again; opening the view shows the server's own read, which the
 // recipes' load has just refreshed
 async function scanRegistry(fresh = true){
@@ -622,7 +646,7 @@ async function scanRegistry(fresh = true){
     labelCells($('reg-images'));
     // the lanes' runtimes and the diffusion runtime's caches: what each holds, on which disk, and its Delete
     const tr2 = $('reg-runtimes').tBodies[0]; clear(tr2);
-    (d.runtimes || []).forEach(rt => { const tr = tr2.insertRow(); const n = tr.insertCell(); n.textContent = RUNTIME_NAME[rt.item] || rt.item; n.append(' ', el('span', 'muted', `on ${rt.mount}`)); const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtGiB(rt.bytes); const x = tr.insertCell(); const b5 = el('button', 'btn sm ghost', 'Delete'); b5.type = 'button'; b5.setAttribute('aria-label', `Delete the ${RUNTIME_NAME[rt.item] || rt.item}`); b5.addEventListener('click', () => { REG_DELETE.runtime = rt; askAction('delete_runtime', {item: rt.item}, [], {danger: true}); }); x.append(b5); });
+    (d.runtimes || []).forEach(rt => { const tr = tr2.insertRow(); const n = tr.insertCell(); n.textContent = RUNTIME_NAME[rt.item] || rt.item; n.append(' ', el('span', 'muted', `on ${rt.mount}`)); const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtGiB(rt.bytes); tr.insertCell().append(deleteRuntimeButton(rt.item)); });
     if (!tr2.rows.length) emptyRow(tr2, 3, 'None on this box.');
     labelCells($('reg-runtimes'));
     const to = $('reg-other').tBodies[0]; clear(to);

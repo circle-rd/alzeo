@@ -76,7 +76,7 @@ class DeleteRepo(unittest.TestCase):
         self.files = {"config.json": b"{}", "w.safetensors": b"x" * 10}
         self.repo = fake_repo(self.hub, {self.rev: self.files}, name="models--RadixArk--Qwen3.8-27B-DSpark")
         self.cache = str(self.tmp / ".cache" / "huggingface")
-        self.active = set()
+        self.active, self.enabled = set(), set()
         self.cp.run = self.fake_run
         self.hub_files = {DSPARK: [sibling(k, v) for k, v in self.files.items()]}
         self.cp._get_json = self.fake_hub
@@ -84,6 +84,8 @@ class DeleteRepo(unittest.TestCase):
     def fake_run(self, argv, timeout=5.0, merge_err=False, errors="strict"):
         if argv[:2] == ["systemctl", "is-active"]:
             return "active\n" if argv[2] in self.active else "inactive\n"
+        if argv[:2] == ["systemctl", "is-enabled"]:
+            return "enabled\n" if argv[2] in self.enabled else "disabled\n"
         return ""
 
     def fake_hub(self, url, timeout=5.0):
@@ -262,6 +264,69 @@ class DeleteRepo(unittest.TestCase):
         self.assertEqual((d / "work" / "notes.txt").read_text(), "mine")
         self.assertEqual((d / "outputs" / "cat.png").read_bytes(), b"png")
         self.assertTrue(any("next Load builds it again" in ln for ln in body["lines"]), body["lines"])
+
+    def image_runtime(self):
+        d = self.tmp / ".local" / "share" / "qwen38-image"
+        shutil.rmtree(d, ignore_errors=True)
+        (d / "venv" / "bin").mkdir(parents=True)
+        (d / "venv" / "bin" / "python").write_bytes(b"p" * 5000)
+        return d
+
+    def test_a_runtimes_plan_says_what_goes_what_uses_it_and_what_brings_it_back(self):
+        # the sheet opened with the scan's row, and what used the runtime was said by the job that refused (2026-11-30)
+        d = self.image_runtime()
+        plan = self.cp.runtime_plan("image")
+        self.assertEqual(plan["paths"], [str(d / "venv")])
+        self.assertEqual((plan["bytes"], plan["mount"]), (self.cp.tree_bytes([d / "venv"]), self.cp.rg.mount_of(d)))
+        self.assertEqual((plan["users"], plan["mounted"], plan["boot"]), ([], [], []))
+        self.assertIn("next Load builds it again", plan["back"])
+        self.assertNotIn("refused", plan)
+        # its lane serves; and starts with the box, which the page says
+        self.active.add(self.unit.name)
+        self.enabled.add(self.unit.name)
+        plan = self.cp.runtime_plan("image")
+        self.assertEqual(plan["users"], [f"{self.unit.name}, which serves or starts"])
+        self.assertEqual(plan["boot"], [self.unit.name])
+        # nothing of it here: nothing to remove, and nothing asked
+        shutil.rmtree(d)
+        self.assertEqual(self.cp.runtime_plan("image")["paths"], [])
+
+    def test_a_lane_started_while_its_runtime_is_counted_keeps_it(self):
+        d = self.image_runtime()
+        real = self.cp.bytes_by_mount
+
+        def counts_then_the_lane_starts(paths):
+            out = real(paths)
+            self.active.add(self.unit.name)
+            return out
+        self.cp.bytes_by_mount = counts_then_the_lane_starts
+        self.addCleanup(setattr, self.cp, "bytes_by_mount", real)
+        code, body = self.runtime("image")
+        self.assertEqual(body["status"], "failed", body)
+        self.assertTrue((d / "venv").exists())
+        self.assertTrue(any("used by" in ln and self.unit.name in ln for ln in body["lines"]), body["lines"])
+
+    def test_a_systemd_that_does_not_answer_keeps_the_runtime(self):
+        # a systemctl that ran to no end read as a lane that does not run
+        d = self.image_runtime()
+
+        def hung(argv, timeout=5.0, merge_err=False, errors="strict"):
+            return self.silent() if argv[:1] == ["systemctl"] else self.fake_run(argv, timeout, merge_err, errors)
+        self.cp.run = hung
+        code, body = self.runtime("image")
+        self.assertEqual(body["status"], "failed", body)
+        self.assertTrue((d / "venv").exists())
+        self.assertTrue(any("systemd did not say whether it runs" in ln for ln in body["lines"]), body["lines"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root may change any folder")
+    def test_a_folder_this_user_may_not_change_is_said_in_the_plan(self):
+        d = self.image_runtime()
+        (d / "venv" / "bin").chmod(0o555)
+        self.addCleanup(lambda: (d / "venv" / "bin").chmod(0o755))
+        self.assertIn(f"this user may not change {d / 'venv' / 'bin'}", self.cp.runtime_plan("image")["refused"])
+        code, body = self.runtime("image")
+        self.assertEqual(body["status"], "failed", body)
+        self.assertTrue((d / "venv" / "bin" / "python").exists())
 
     def test_the_diffusion_caches_wait_for_every_diffusion_lane_to_stop(self):
         spill = self.tmp / ".cache" / "sglang" / "diffusion" / "host_spill"

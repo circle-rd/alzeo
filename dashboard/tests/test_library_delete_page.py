@@ -142,6 +142,53 @@ class LibrarySaysEachDisk(unittest.TestCase):
         self.assertEqual(r["runtimes"], [["MiniMax-H3-Image runtime on /", "16.0 GiB", "Delete"]])
 
 
+RPLAN = {"item": "image-h3", "paths": ["/h/venv", "/h/sglang"], "bytes": 16 * 2**30, "mount": "/", "users": [],
+         "mounted": [], "boot": [], "back": "The image-h3 lane's next Load builds it again, as the user."}
+
+
+def click_runtime(test, plan, status=200):
+    reg = dict(REG, runtimes=[{"item": "image-h3", "bytes": 16 * 2**30, "mount": "/", "paths": ["/h/venv"]}])
+    return run(test, r"""
+    __fetch = async (url, init) => url.startsWith('/api/recipes') ? __response(200, {builtin: [], custom: [], custom_dir: ''})
+      : url.startsWith('/api/registry/runtime-plan') ? __response(%d, %s)
+      : url.startsWith('/api/registry') ? __response(200, %s) : new Promise(() => {});
+    feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-sglang.service': eng('ready')})});
+    showView('library'); await __settle(); await __settle();
+    $('reg-runtimes').tBodies[0].rows[0].querySelector('button').click(); await __settle(); await __settle();
+    report({open: !$('scrim').hidden, title: txt('sh-title'), lede: txt('sh-lede'), warns: txt('sh-warns'), go: txt('sh-go'),
+            toast: toastText(), asked: __fetches.map(f => f.url).filter(u => u.startsWith('/api/registry/runtime-plan'))});
+    """ % (status, json.dumps(plan), json.dumps(reg)))
+
+
+class LibraryDeletesARuntime(unittest.TestCase):
+    """Its sheet opened at once, with the scan's row, and what used the runtime was said by the job that refused: it asks
+    the server's plan first, as a repository's and an image's do (2026-11-30)."""
+
+    def test_its_plan_is_asked_first_and_shown_in_the_sheet(self):
+        r = click_runtime(self, RPLAN)
+        self.assertEqual(r["asked"], ["/api/registry/runtime-plan?item=image-h3"])
+        self.assertTrue(r["open"], r)
+        self.assertEqual((r["title"], r["go"], r["warns"]), ("Delete the MiniMax-H3-Image runtime", "Delete it", ""))
+        self.assertIn("Removes /h/venv, /h/sglang: 16.0 GiB freed on /. The image-h3 lane's next Load builds it again",
+                      r["lede"])
+
+    def test_a_lane_that_starts_with_the_box_is_said(self):
+        r = click_runtime(self, dict(RPLAN, boot=["qwen38-image-h3.service"]))
+        self.assertIn("MiniMax-H3-Image starts with this box: it will not start again until its Load.", r["warns"])
+
+    def test_what_uses_it_now_gets_no_sheet(self):
+        r = click_runtime(self, dict(RPLAN, users=["qwen38-image-h3.service, which serves or starts"],
+                                     mounted=["the container gta-diff"]))
+        self.assertFalse(r["open"])
+        self.assertIn("MiniMax-H3-Image runtime: used now by qwen38-image-h3.service, which serves or starts; the container "
+                      "gta-diff. Stop that first.", r["toast"])
+
+    def test_a_refusal_of_the_server_gets_no_sheet(self):
+        r = click_runtime(self, dict(RPLAN, refused="this user may not change /h/venv (another user's, root's?)"), 409)
+        self.assertFalse(r["open"])
+        self.assertIn("this user may not change /h/venv", r["toast"])
+
+
 class LibraryShowsWhatAnotherProjectKeeps(unittest.TestCase):
     def test_a_kept_repository_and_image_say_who_keeps_them_and_offer_no_delete(self):
         reg = dict(REG, models=[dict(REG["models"][0], keep="GTA, brouillon de gta-vlm")],

@@ -772,10 +772,8 @@ EXPLAIN.delete_image = p => {
 };
 EXPLAIN.delete_runtime = p => {
   const d = REG_DELETE.runtime || {};
-  return `Removes ${(d.paths || []).join(', ')}: ${fmtGiB(d.bytes)} freed on ${d.mount || 'its disk'}. `
-    + (p.item === 'diffusion-caches' ? 'The diffusion runtime writes them again at the next start of an image or video lane, which then takes longer. '
-      : `The lane's next Load builds it again, as the user (prepare-lane.sh). What the lane made, in its outputs folder, stays. `)
-    + 'Refused while a lane that runs it serves or starts.';
+  return `Removes ${(d.paths || []).join(', ')}: ${fmtGiB(d.bytes)} freed on ${d.mount || 'its disk'}. ${d.back || ''} `
+    + 'No lane, container or process uses it now. The cockpit plans it again when you confirm, and deletes only then.';
 };
 const TITLE = {unit: p => `${cap1(p.verb)} ${laneLabel(p.unit)}`,
   speech_boot: p => p.verb === 'enable' ? 'Start the speech lane with the box' : 'No longer start the speech lane with the box', switch: p => `Point the boot at ${TARGET_NAME[p.target] || p.target}`,

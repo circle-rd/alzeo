@@ -731,6 +731,18 @@ class ReadRoutes(Base):
             self.assertIn(st, (200, 500), path)
             self.assertIsInstance(body, dict, path)
 
+    def test_the_plan_of_a_runtimes_delete_takes_a_known_item_alone(self):
+        """What Library shows before a runtime's Delete is confirmed: an item of a closed list, never a path, asked by
+        a signed-in browser alone."""
+        path = "/api/registry/runtime-plan?item="
+        self.assertEqual(self.req("GET", path + "image")[0], 401)
+        cookie = self.login()
+        for item in ("", "../../etc", "/etc", "image/../../x", "qwen38-image"):
+            st, body = self.get(path + item, cookie)
+            self.assertEqual((st, list(body)), (409, ["refused"]), item)
+        st, body = self.get(path + "image", cookie)
+        self.assertEqual((st, body["item"], body["paths"]), (200, "image", []))
+
     def test_the_inventory_is_parsed_into_typed_rows(self):
         """What uninstall.sh --list prints, read into rows. The listing is canned: the
         real script reads /etc, docker and the HF caches of the box it runs on."""

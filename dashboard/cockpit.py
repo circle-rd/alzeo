@@ -276,7 +276,7 @@ def job_phrase(action: str, params: dict) -> str:
     if action == "speech_boot":
         return "start the speech lane with the box" if p.get("verb") == "enable" else "no longer start the speech lane with the box"
     if action == "delete_runtime":
-        return f"delete the {p.get('item', '')} runtime"
+        return f"delete the {RUNTIME_LABEL.get(p.get('item'), p.get('item', ''))}"
     if action == "delete_image":
         return f"delete the engine image {p.get('image', '')}"
     if action == "delete_repo":
@@ -7286,13 +7286,25 @@ ACTIONS["delete_image"] = {
 # others) can be shared with other work, and removing the rest of it took that work with it (found in review,
 # 2026-09-24; code review of v1.51.0). What a lane made stays: its outputs/ (the images and videos generated).
 RUNTIME_ENTRIES = ("venv", "sglang", "sglang-wheel", "sglang-source", "runtime-changed")
+DIFFUSION_UNITS = ("qwen38-image.service", "qwen38-image-h3.service", "qwen38-video.service")
+# each item in a job's line and in the feed (the page has its own names, base.js RUNTIME_NAME)
+RUNTIME_LABEL = {"image": "image runtime", "image-h3": "image-h3 runtime", "video": "video runtime",
+                 "diffusion-caches": "diffusion caches"}
+RUNTIME_ITEMS = tuple(RUNTIME_LABEL)
+# what brings each back, said by its plan and by its job
+RUNTIME_BACK = {i: f"The {i} lane's next Load builds it again, as the user (prepare-lane.sh). What the lane made, in its "
+                   "outputs folder, stays." for i in ("image", "image-h3", "video")}
+RUNTIME_BACK["diffusion-caches"] = ("The diffusion runtime writes them again at the next start of an image or video lane, "
+                                    "which then takes longer.")
+# the items without which their lane does not start, until its Load: said when that lane starts with the box
+RUNTIME_STOPS_ITS_LANE = ("image", "image-h3", "video")
 
 
-def runtime_paths(item: str) -> tuple[list, str | None]:
-    """(the paths a Delete of item removes, the unit that must not serve meanwhile or None for the caches)."""
+def runtime_paths(item: str) -> tuple[list, tuple]:
+    """(the paths a Delete of item removes, the units that must not run meanwhile)."""
     if item == "diffusion-caches":
         home = Path.home()
-        return [home / ".cache/sglang/diffusion/host_spill", home / ".cache/sgl_diffusion/decode_dtype_store"], None
+        return [home / ".cache/sglang/diffusion/host_spill", home / ".cache/sgl_diffusion/decode_dtype_store"], DIFFUSION_UNITS
     unit = {"image": IMAGE_UNIT_PATH, "image-h3": IMAGE_H3_UNIT_PATH, "video": VIDEO_UNIT_PATH}[item]
     d = Path.home() / ".local/share" / f"qwen38-{item}"
     try:
@@ -7300,7 +7312,7 @@ def runtime_paths(item: str) -> tuple[list, str | None]:
         d = Path(m.group(1).strip()) if m else d
     except OSError:
         pass
-    return [d / e for e in RUNTIME_ENTRIES], unit.name
+    return [d / e for e in RUNTIME_ENTRIES], (unit.name,)
 
 
 def tree_bytes(paths) -> int:
@@ -7325,7 +7337,12 @@ def tree_bytes(paths) -> int:
     return n
 
 
-RUNTIME_ITEMS = ("image", "image-h3", "video", "diffusion-caches")
+def bytes_by_mount(paths) -> dict:
+    """{mount: bytes} of these paths, each on the disk it is on (a link: the link's, as only the link goes)."""
+    out: dict = {}
+    for p in paths:
+        out.setdefault(rg.mount_of(p.parent if p.is_symlink() else p), []).append(p)
+    return {mount: tree_bytes(ps) for mount, ps in out.items()}
 
 
 def disk_rows(caches: list, runtimes: list) -> list[dict]:
@@ -7350,7 +7367,8 @@ def disk_rows(caches: list, runtimes: list) -> list[dict]:
         if row.get("Type") == "Images" and root:
             add(rg.mount_of(root), "docker", rg.parse_docker_size(row.get("Size", "")) or 0)
     for r in runtimes:
-        add(r["mount"], "runtimes", r["bytes"])
+        for mount, n in r["by_mount"].items():
+            add(mount, "runtimes", n)
     for d in disks.values():
         try:
             st = os.statvfs(d["mount"])
@@ -7360,7 +7378,6 @@ def disk_rows(caches: list, runtimes: list) -> list[dict]:
     return sorted(disks.values(), key=lambda d: d["mount"])
 
 
-DIFFUSION_UNITS = ("qwen38-image.service", "qwen38-image-h3.service", "qwen38-video.service")
 # The kinds of row uninstall.sh --list prints, for "What this repo installed" (GET /api/inventory). Nine were named of
 # its twenty-one: the runtimes, the tables and the diffusion caches, what takes the most room after the weights, showed
 # nowhere in a panel that says it is the inventory (found with discussion 78, 2026-11-30).
@@ -7398,60 +7415,102 @@ def registry_view(fresh: bool) -> dict:
 
 
 def runtime_rows() -> list[dict]:
-    """Library's runtimes and caches: each item's bytes and disk, for its table."""
+    """Library's runtimes and caches, the largest first: each item's bytes and disk, for its table."""
     rows = []
     for item in RUNTIME_ITEMS:
-        paths, _unit = runtime_paths(item)
-        paths = [p for p in paths if os.path.lexists(p)]
+        paths = [p for p in runtime_paths(item)[0] if os.path.lexists(p)]
         if paths:
-            rows.append({"item": item, "bytes": tree_bytes(paths), "mount": rg.mount_of(paths[0]),
+            disks = bytes_by_mount(paths)
+            rows.append({"item": item, "bytes": sum(disks.values()), "mount": ", ".join(disks), "by_mount": disks,
                          "paths": [str(p) for p in paths]})
-    return rows
+    return sorted(rows, key=lambda r: -r["bytes"])
+
+
+def units_running(units) -> list[str]:
+    """Those of these units that run or start, said. A unit systemd does not answer for is among them: whether it runs is
+    then not known, and what it reads stays (a hung systemd read as a stopped lane)."""
+    out = []
+    for u in units:
+        state = run(["systemctl", "is-active", u]).strip()
+        if state not in ("inactive", "failed", "unknown"):
+            out.append(f"{u}, which serves or starts" if state else f"{u} (systemd did not say whether it runs)")
+    return out
+
+
+def runtime_users(paths, units) -> tuple[list, list]:
+    """What uses these paths now, each a refusal: (the units that run and the processes that run from them or read them, a
+    lane started by hand from its venv included (code review of v1.51.0); the containers that mount them, another
+    project's too, whatever their user may read of /proc (revue of v1.51.0, 2026-11-19))."""
+    under = [re.compile(re.escape(str(p)) + r"(?=/|\s|$)") for p in paths]
+    return (units_running(units) + processes_reading(lambda s: any(u.search(s) for u in under)),
+            containers_mounting(paths))
+
+
+def runtime_plan(item: str) -> dict:
+    """What Library's Delete of a runtime or of the caches does, as the page shows it before and the job does it after: the
+    paths it removes and the bytes that frees on which disk, what uses them now (users, mounted: each a refusal), what
+    brings them back, and the lanes that start with the box and would not without them (boot). {"refused": why} when
+    this user may not remove them: a deletion that met a folder of root's half way would leave a runtime broken."""
+    paths, units = runtime_paths(item)
+    paths = [p for p in paths if os.path.lexists(p)]
+    out = {"item": item, "paths": [str(p) for p in paths], "bytes": 0, "mount": "", "by_mount": {}, "users": [],
+           "mounted": [], "back": RUNTIME_BACK[item], "boot": []}
+    if not paths:
+        return out
+    out["users"], out["mounted"] = runtime_users(paths, units)
+    folder = rg.unwritable(paths)
+    if folder:
+        out["refused"] = f"this user may not change {folder} (another user's, root's?)"
+    disks = bytes_by_mount(paths)
+    out.update(bytes=sum(disks.values()), mount=", ".join(disks), by_mount=disks)
+    if item in RUNTIME_STOPS_ITS_LANE:
+        out["boot"] = [u for u in units if run(["systemctl", "is-enabled", u]).strip() == "enabled"]
+    return out
+
+
+def runtime_kept(plan: dict) -> str | None:
+    """Why a runtime_plan removes nothing, None when it may."""
+    if plan["users"]:
+        return "used by " + "; ".join(plan["users"])
+    if plan["mounted"]:
+        return "mounted by " + "; ".join(plan["mounted"])
+    return plan.get("refused")
 
 
 def job_delete_runtime(job: Job):
-    """Library's Delete of a lane's runtime (its outputs/ kept) or of the diffusion runtime's caches: refused while a
-    lane that runs it serves or starts."""
+    """Library's Delete of a lane's runtime (its outputs/ kept) or of the diffusion runtime's caches, planned again now:
+    refused while a lane that runs it serves or starts, a process reads it or a container mounts it."""
     item = job.params["item"]
-    paths, unit = runtime_paths(item)
-    users = [u for u in ((unit,) if unit else DIFFUSION_UNITS)
-             if run(["systemctl", "is-active", u]).strip() in ("active", "activating", "reloading", "deactivating")]
-    if users:
-        return False, [f"kept the {item} runtime: {', '.join(users)} serves or starts"], {"ok": False}
-    paths = [p for p in paths if os.path.lexists(p)]
+    label = RUNTIME_LABEL[item]
+    plan = runtime_plan(item)
+    paths = [Path(p) for p in plan["paths"]]
     if not paths:
-        return True, [f"nothing of the {item} runtime is on this box"], {"ok": True, "bytes": 0}
-    # and no process runs from it or reads it, a lane started by hand from its venv included (code review of v1.51.0)
-    under = [re.compile(re.escape(str(p)) + r"(?=/|\s|$)") for p in paths]
-    procs = processes_reading(lambda s: any(u.search(s) for u in under))
-    if procs:
-        return False, [f"kept the {item} runtime: used by " + "; ".join(procs)], {"ok": False}
-    # a container of another project that mounts these folders reads them too, whatever its user may read of /proc:
-    # by docker inspect of the containers that run, as repo_readers does for a repository (revue of v1.51.0, 2026-11-19)
-    conts = containers_mounting(paths)
-    if conts:
-        return False, [f"kept the {item} runtime: mounted by " + "; ".join(conts)], {"ok": False}
-    folder = rg.unwritable(paths)
-    if folder:
-        return False, [f"kept the {item} runtime: this user may not change {folder} (another user's, root's?)"], \
-            {"ok": False}
-    size, mount = tree_bytes(paths), rg.mount_of(paths[0])
-    before = disk_free(mount)
+        return True, [f"nothing of the {label} is on this box"], {"ok": True, "bytes": 0}
+    why = runtime_kept(plan)
+    if not why:
+        # read again just before anything goes: its size was counted in between (seconds for a venv), and a lane started
+        # meanwhile must not lose what it loads, as a repository's Delete does it (revue of v1.51.0, 2026-11-19)
+        plan["users"], plan["mounted"] = runtime_users(paths, runtime_paths(item)[1])
+        why = runtime_kept(plan)
+    if why:
+        return False, [f"kept the {label}: {why}"], {"ok": False}
+    size, mounts = plan["bytes"], list(plan["by_mount"])
+    before = {m: disk_free(m) for m in mounts}
     for p in paths:
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p)
         else:
             p.unlink()
-    after = disk_free(mount)
+    after = {m: disk_free(m) for m in mounts}
     # a disk whose statvfs failed is in no total: never a "-2.0 GB more free" (revue of v1.51.0, 2026-11-19)
-    freed = after - before if before >= 0 and after >= 0 else None
+    read_disks = [m for m in mounts if before[m] >= 0 and after[m] >= 0]
+    freed = sum(after[m] - before[m] for m in read_disks) if read_disks else None
     audit({"kind": "runtime_deleted", "item": item, "paths": [str(p) for p in paths], "bytes": size,
            "freed": freed})
-    said = (f"{freed / 1e9:.2f} GB more free on {mount}" if freed is not None
-            else "its disk could not be read, what it freed is not said")
-    return True, [f"deleted {', '.join(str(p) for p in paths)}: {size / 1e9:.2f} GB counted, {said}",
-                  "the next start writes them again" if item == "diffusion-caches"
-                  else f"the {item} lane's next Load builds it again"], {"ok": True, "bytes": size}
+    said = (", ".join(f"{(after[m] - before[m]) / 1e9:.2f} GB more free on {m}" for m in read_disks)
+            or "its disk could not be read, what it freed is not said")
+    return True, [f"deleted {', '.join(str(p) for p in paths)}: {size / 1e9:.2f} GB counted, {said}", plan["back"]], \
+        {"ok": True, "bytes": size}
 
 
 # the lanes whose waiting unit the cockpit puts in place: the 27B's (its exact sudoers line from its fixed staging path)
@@ -8178,6 +8237,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"refused": "not an engine image the last scan listed"}, 409)
             try:
                 plan = image_plan(iid)
+            except Exception as e:  # noqa: BLE001 (isolated endpoint)
+                return self.send_json({"error": str(e)[:200]}, 500)
+            return self.send_json(plan, 200 if "refused" not in plan else 409)
+        if path == "/api/registry/runtime-plan":
+            # what Library's Delete of one runtime or of the caches would do: shown before it is confirmed
+            item = urllib.parse.parse_qs(query).get("item", [""])[0]
+            if item not in RUNTIME_ITEMS:
+                return self.send_json({"refused": "not one of Library's runtimes and caches"}, 409)
+            try:
+                plan = runtime_plan(item)
             except Exception as e:  # noqa: BLE001 (isolated endpoint)
                 return self.send_json({"error": str(e)[:200]}, 500)
             return self.send_json(plan, 200 if "refused" not in plan else 409)
