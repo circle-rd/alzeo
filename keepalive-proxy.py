@@ -1380,6 +1380,31 @@ def key_refusal(headers, key):
     return f"the key sent is not this box's (another box's, or one from before a new installation?). {KEY_WHERE}"
 
 
+# The routes a client adds to the base URL it was given, by what it adds: a 404 whose path is one of them
+# at the wrong place shows a base URL set wrong (v6.63). The engines answer it {"detail":"Not Found"}, and
+# Claude Code, given an address with /v1, "There's an issue with the selected model" (2.1.326, 2026-11-30).
+BASE_ROUTES = frozenset({"chat/completions", "completions", "models", "responses", "embeddings", "messages",
+                         "messages/count_tokens"})
+
+
+def base_url_hint(path, host, tls=False):
+    """What to say of a request to this path, when a base URL set wrong explains it: /v1 left out, twice
+    or misplaced, two slashes, the whole route given as the base. None for any other path."""
+    route = path.split("?", 1)[0]
+    parts = [p for p in route.split("/") if p and p != "v1"]
+    tail = "/".join(parts)
+    half = len(parts) // 2
+    if tail not in BASE_ROUTES and len(parts) % 2 == 0 and parts[:half] == parts[half:]:
+        tail = "/".join(parts[:half])           # the route given as the base: the client added it once more
+    if tail not in BASE_ROUTES or route == "/v1/" + tail:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9._:\[\]-]{1,100}", host or ""):
+        host = "<box>:30001"
+    at = f"{'https' if tls else 'http'}://{host}"
+    return (f"there is no {route[:120]} here, but there is /v1/{tail}: the base URL given to this client is not the one it "
+            f"takes. An OpenAI client takes {at}/v1, an Anthropic one (Claude Code) {at}, and each adds its own route to it")
+
+
 def key_error(route, msg):
     """A 401's body in its route's dialect."""
     msg = "keepalive-proxy: " + msg
@@ -6342,6 +6367,12 @@ class H(BaseHTTPRequestHandler):
             for k in [k for k in headers if k.lower() == "location"]:
                 u = urllib.parse.urlsplit(headers[k])
                 headers[k] = urllib.parse.urlunsplit(("", "", u.path or "/", u.query, ""))
+        hint = base_url_hint(self.path, self.headers.get("Host"), bool(TLS_CERT)) if herr.code == 404 else None
+        if hint:
+            log(f"{self._peer} {self.path.split('?')[0]}: a base URL set wrong, said to its client")
+            code, raw = self._base_url_error(hint)
+            self._answer(code, {"Content-Type": "application/json"}, raw)
+            self._done("404 base url" if code == 404 else "400 base url"); return
         if died_by_order:
             headers[PAIR_ENDED] = "order"
             if getattr(self, "_held_sse", False):
@@ -6351,6 +6382,16 @@ class H(BaseHTTPRequestHandler):
         try: self._answer(herr.code, headers, raw)
         except Exception: pass
         self._done(f"{herr.code} upstream")
+
+    def _base_url_error(self, hint):
+        """(status, body) of base_url_hint's words, in the dialect its path asks for: a 404, but a 400 on the
+        Anthropic one, since Claude Code shows its own words for a 404 ("There's an issue with the selected
+        model"), whatever the answer says, and a 400's message as it is (2.1.326, 2026-11-30)."""
+        msg = "keepalive-proxy: " + hint
+        if "/messages" in self.path.split("?", 1)[0]:
+            return 400, json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": msg}}).encode()
+        return 404, json.dumps({"error": {"message": msg, "type": "invalid_request_error", "param": None,
+                                          "code": "base_url"}}).encode()
 
     def _answer(self, status, headers, body):
         """An answer the proxy writes itself: as it is, or, in a stream the proxy opened while
@@ -9615,6 +9656,13 @@ class H(BaseHTTPRequestHandler):
         if self._client_label is not None:
             if route in CLIENT_ROUTES or route.startswith(CLIENT_ROUTE_PREFIXES):
                 return False
+            hint = base_url_hint(route, self.headers.get("Host"), bool(TLS_CERT))
+            if hint:                    # no operator route of the engine's: a client's, at the wrong place
+                log(f"{self._peer} {route}: a base URL set wrong, said to its client")
+                code, raw = self._base_url_error(hint)
+                self._plain(code, {"Content-Type": "application/json"}, raw)
+                self._done("404 base url" if code == 404 else "400 base url")
+                return True
             log(f"{self._peer} REFUSED {route}: a client key does not reach the engine's operator routes")
             self._plain(403, {"Content-Type": "application/json"},
                         json.dumps({"error": {"type": "permission_error",
