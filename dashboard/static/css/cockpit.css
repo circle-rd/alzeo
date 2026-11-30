@@ -648,7 +648,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px color
 #wm-verdict{height:6em; line-height:1.5; font-size:var(--t-14); overflow:auto}
 #wm-facts{height:407px; overflow:auto; scrollbar-width:thin}
 #zg-verdict{height:3em; line-height:1.5; font-size:var(--t-14); overflow:hidden}
-#feed-note{min-height:2.9em; font-size:var(--t-13)}
+#feed-note{height:3em; overflow:auto; font-size:var(--t-13); line-height:1.5}
 .feed-box{height:460px; overflow:auto; scrollbar-width:thin}
 #cf-head{min-height:3em}
 #cf-list{height:132px; overflow:auto; scrollbar-width:thin}
@@ -1050,7 +1050,7 @@ button.bay.soon:hover{border-color:var(--bay-soon-border)}
 /* the callout over a studio keeps its place, whatever its lane does: the studio jumped 80 px as the lane came up */
 .lane-call{height:62px; margin-bottom:var(--s-5)}
 .lane-call > *{height:100%; overflow:hidden}
-.lane-call > .banner{align-items:center; align-content:center; padding-block:0}
+.lane-call > .banner{align-items:center; align-content:safe center; padding-block:0}
 .lane-call > .banner .lamp{margin-top:0}
 .lane-call > .progress-card{gap:5px; padding:9px var(--s-4); justify-content:center}
 .lane-call > .progress-card .top b{font-size:var(--t-14); font-weight:560}
@@ -1325,9 +1325,13 @@ body.agentmax .view{animation:none}
   .lane-panel > header:not(:has(.btn, .btn-row)){grid-template-columns:minmax(0,1fr); height:auto; gap:var(--s-2)}
   .lane-body{grid-template-columns:minmax(0,1fr); gap:var(--s-3)}
   .lane-slot .boot .phases{display:none}
-  .lane-call{height:124px}
+  #feed-note{height:6em}
+  .lane-call{height:128px}
+  #img-lane{height:178px}   /* two lanes to load */
   .lane-call > *{overflow:auto}
-  #s1-note{min-height:124px}
+  #s1-note{min-height:128px}
+  .banner .btn{max-width:100%; white-space:normal; padding-block:var(--s-2)}
+  #log-events, #job-hist{height:300px}
   /* one row: the action that makes sense now, and More; a second one only where a press brings its buttons */
   .lane-acts{display:flex; flex-wrap:wrap; gap:var(--s-2)}
   .lane-acts > .btn:not([hidden]){flex:1 1 0; min-width:calc(100% - 100px); text-align:center}
