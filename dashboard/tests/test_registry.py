@@ -63,6 +63,19 @@ class DockerImages(unittest.TestCase):
         ])
         self.assertEqual([r["engine"] for r in rows], [True, True, False])
 
+    def test_an_image_left_by_a_lanes_own_tag_alone_is_listed(self):
+        # `docker rmi` of its digest alone, the one name uninstall.sh --list gave, leaves it under its qwen38-pinned tags:
+        # Library no longer listed it, its 36 GB unseen (discussion 78, 2026-11-30)
+        digest = "lmsysorg/sglang@sha256:" + "e3" * 32
+        rows = rg.parse_docker_images([
+            "qwen38-pinned:27b-e3a4f06001a2 36.5GB fd8439732b16", "qwen38-pinned:lfm25-e3a4f06001a2 36.5GB fd8439732b16",
+            "postgres:16-alpine 288MB cccccccccccc"])
+        self.assertEqual([r["ref"] for r in rg.engine_images(rows)],
+                         ["qwen38-pinned:27b-e3a4f06001a2", "qwen38-pinned:lfm25-e3a4f06001a2"])
+        # with its digest here, its tags add no row: one image, one name listed, as before
+        rows = rg.parse_docker_images(["qwen38-pinned:27b-e3a4f06001a2 36.5GB fd8439732b16", f"{digest} 36.5GB fd8439732b16"])
+        self.assertEqual([r["ref"] for r in rg.engine_images(rows)], [digest])
+
     def test_a_foreign_image_is_not_ours(self):
         rows = rg.parse_docker_images(["postgres:16-alpine 288MB cccccccccccc"])
         self.assertEqual(len(rows), 1)

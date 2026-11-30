@@ -127,6 +127,15 @@ def parse_docker_images(lines: list[str]) -> list[dict]:
     return rows
 
 
+def engine_images(rows: list[dict]) -> list[dict]:
+    """The images Library lists, of parse_docker_images' rows: each name an image of this stack has, and a lane's own tag
+    (qwen38-pinned:<lane>-<12 hex>, lanes.sh) where it is all an image has left. `docker rmi` of its digest alone, which
+    is how one tries to delete it by hand, leaves it under those tags: 36 GB uninstall.sh --list named and Library did
+    not (found with discussion 78, 2026-11-30)."""
+    named = {r["id"] for r in rows if r["engine"]}
+    return [r for r in rows if r["engine"] or (r["ref"].startswith("qwen38-pinned:") and r["id"] not in named)]
+
+
 DOCKER_SIZE_RE = re.compile(r"^([0-9.]+)\s*(B|kB|KB|MB|GB|TB|PB)$")
 
 

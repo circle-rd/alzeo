@@ -8149,7 +8149,7 @@ def registry_snapshot(max_age: float = 300.0) -> dict:
                 "other_models": [{"repo_id": m["repo_id"], "cache": m["cache"],
                                   "disk_bytes": m["disk_bytes"]}
                                  for m in models if not m["managed"]],
-                "images": [i for i in images if i["engine"]],
+                "images": rg.engine_images(images),
                 "partial": partial,
                 "pins_lost": read["pins_lost"],
                 "ts": time.time()}

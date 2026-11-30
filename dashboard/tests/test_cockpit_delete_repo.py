@@ -561,6 +561,18 @@ class DeleteRepo(unittest.TestCase):
         self.assertIn("runtimes", view)
         self.assertIn("disks", view)
 
+    def test_an_image_left_by_its_lanes_tag_alone_is_in_the_scan(self):
+        # what a docker rmi of its digest alone leaves (registry.engine_images, 2026-11-30)
+        tag = "qwen38-pinned:27b-e3a4f06001a2"
+
+        def docker(argv, timeout=5.0, merge_err=False, errors="strict"):
+            if argv[:2] == ["docker", "images"] and "-a" not in argv:
+                return f"{tag} 36.5GB fd8439732b16\npostgres:16 288MB cccccccccccc\n"
+            return self.fake_run(argv, timeout, merge_err, errors)
+        self.cp.run = docker
+        self.assertEqual([i["ref"] for i in self.cp.registry_snapshot(max_age=0.0)["images"]], [tag])
+        self.assertIn("fd8439732b16", self.cp.engine_image_ids(), "its Delete may name it")
+
     def test_the_hub_is_asked_for_every_revision_at_once(self):
         revs = [c * 40 for c in "1234"]
         for r in revs:
