@@ -5329,8 +5329,7 @@ def stop_job(job_id: str) -> tuple[int, dict]:
         return 409, {"error": "its download is done and it rewrites the lane's unit now: it goes to its end" if job.committed
                      else "this action is not one that can be stopped"}
     audit({"kind": "job_stop", "action": job.action, "id": job.id})
-    job.result = {"ok": False, "stopped": True}
-    threading.Thread(target=end, args=("stopped from the cockpit",), daemon=True).start()
+    threading.Thread(target=end, args=("stopped from the cockpit", {"ok": False, "stopped": True}), daemon=True).start()
     return 202, {"ok": True}
 
 
@@ -5382,7 +5381,7 @@ def run_job(job: Job):
             assert proc.stdout is not None
             expired, over = threading.Event(), threading.Event()
 
-            def expire(why):
+            def expire(why, result=None):
                 proc.poll()               # a leader that just ended is not a timeout
                 try:
                     os.killpg(proc.pid, 0)
@@ -5391,6 +5390,8 @@ def run_job(job: Job):
                 except PermissionError:
                     pass
                 expired.set()
+                if result is not None:      # said of a job that is ended, not of one that ended by itself meanwhile
+                    job.result = result
                 job.append(f"[cockpit] {why}: stopping its process group")
                 job.append(f"[cockpit] {_end_group(proc)}")
 

@@ -242,7 +242,7 @@ unit_put(){  # $1 the rendered unit, $2 where it goes (root's: read and written 
   unit_pending_clear "$2"
   # a unit from before its X-Checkpoint line takes it, and the words that say it, as it takes those lines: the engine
   # serves what it served
-  if [ -f "$2" ] && grep -q '^X-Checkpoint=' "$1" && ! sudo cat "$2" | grep -q '^X-Checkpoint='; then keys="$keys|^X-Checkpoint=|^#"; fi
+  if [ -f "$2" ] && grep -q '^X-Checkpoint=' "$1" && ! sudo cat "$2" | grep '^X-Checkpoint=' >/dev/null; then keys="$keys|^X-Checkpoint=|^#"; fi
   if [ -f "$2" ] && cmp -s <(sudo cat "$2" | grep -vE "$keys" || true) <(grep -vE "$keys" "$1" || true); then
     old="$(stat -c %Y "$2")" || return 1
     sudo install -m 644 "$1" "$2" || return 1

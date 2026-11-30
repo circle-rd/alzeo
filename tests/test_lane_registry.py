@@ -1279,7 +1279,7 @@ class TheOtherScriptsSayTheSame(unittest.TestCase):
         rel = "oc-point-default.py"
         got, where = py_at(rel, "LABEL")
         p.same(f"{where} LABEL", got, targets_of(TEXT))
-        want = py_find(py_function(rel, "main"), ast.Call, f"{rel}: {{lane: provider/model}}.get(lane, default) in main()",
+        want = py_find(py_function(rel, "point"), ast.Call, f"{rel}: {{lane: provider/model}}.get(lane, default) in point()",
                        lambda n: isinstance(n.func, ast.Attribute) and n.func.attr == "get" and isinstance(n.func.value, ast.Dict))
         table = dict(py_value(want.func.value, rel))
         rest = [x for x in TEXT if x not in table]
