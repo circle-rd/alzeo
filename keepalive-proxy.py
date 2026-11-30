@@ -6175,8 +6175,10 @@ class H(BaseHTTPRequestHandler):
         return h
 
     def _open(self, body):
+        # a HEAD is asked as the GET it is the head of (v6.63): the engines answer 405 to HEAD on most routes
+        method = "GET" if self.command == "HEAD" else self.command
         req = urllib.request.Request(UPSTREAM + self.path, data=body,
-                                     headers=self._hdrs(), method=self.command)
+                                     headers=self._hdrs(), method=method)
         self._upstream_req = req            # _watch_client ends req.upstream
         # v6.37: whose request this is (_abort_upstream). Read again when unknown: a pool read
         # that failed on the way here drops the lane's facts, and an abandoned Kolibri stream
@@ -6190,7 +6192,7 @@ class H(BaseHTTPRequestHandler):
         self._upstream_engine = _SERVED["engine"]
         # GETs are metadata and always fast; a generation may legitimately take
         # tens of minutes before its first byte (cold giant prefill).
-        timeout = UPSTREAM_GET_TIMEOUT_S if self.command == "GET" else None
+        timeout = UPSTREAM_GET_TIMEOUT_S if method == "GET" else None
         try:
             self._upstream_resp = _UPSTREAM_OPENER.open(req, timeout=timeout)
             return self._upstream_resp, None, None
@@ -6208,7 +6210,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
         if self.command in ("POST", "PUT", "PATCH") and not getattr(self, "_body_read", False):
             self._linger()
 
@@ -6338,12 +6341,17 @@ class H(BaseHTTPRequestHandler):
             if k.lower() not in RESPONSE_DROP: self.send_header(k, v)
         self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
-        self.send_header("Transfer-Encoding", "chunked")
+        # v6.63: an HTTP/1.0 client reads no chunks (RFC 9112, 6.1): it got their sizes as part of the
+        # answer. Its answer ends with the connection.
+        self._plain_out = getattr(self, "request_version", "HTTP/1.1") in ("HTTP/0.9", "HTTP/1.0")
+        if not self._plain_out:
+            self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
 
     def _chunk(self, b):
         if b:
-            self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n"); self.wfile.flush()
+            self.wfile.write(b if getattr(self, "_plain_out", False) else b"%x\r\n" % len(b) + b + b"\r\n")
+            self.wfile.flush()
 
     def _end_silent(self, silence):
         """Role 3: the end of a stream whose engine said nothing for MAX_SILENCE_S, an explicit error
@@ -6368,7 +6376,10 @@ class H(BaseHTTPRequestHandler):
                              self.headers.get("User-Agent") if getattr(self, "headers", None) else "")
 
     def _finish(self):
-        try: self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
+        try:
+            if not getattr(self, "_plain_out", False):
+                self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
         except Exception: pass
         try: self.connection.shutdown(socket.SHUT_WR)   # clean EOF toward the client
         except Exception: pass
@@ -9424,6 +9435,32 @@ class H(BaseHTTPRequestHandler):
     def do_PUT(self):    self._handle(True)
     def do_PATCH(self):  self._handle(True)
     def do_DELETE(self): self._handle(True)
+
+    def do_HEAD(self):   self.do_GET()
+
+    def send_error(self, code, message=None, explain=None):
+        """What the standard parser refuses by itself, answered in JSON and said in the journal, once a
+        minute (any host on the network can send it): a method with no do_ of its own, a 405 with those
+        there are, where it was a 501 page of HTML and no line; a request line or headers it cannot read.
+        A browser's OPTIONS before a cross-origin request is one: this port opens none (v6.63)."""
+        head = {"Content-Type": "application/json"}
+        method = str(getattr(self, "command", None) or "")
+        if code == 501 and method:
+            code, message = 405, f"{method[:20]} is not a method of this port (GET, HEAD, POST, PUT, PATCH, DELETE)"
+            head["Allow"] = "GET, HEAD, POST, PUT, PATCH, DELETE"
+            if method == "OPTIONS":
+                message += (": a browser's page sends it before a request to another address (CORS), which this port "
+                            "does not open. Call it from a server or an application")
+        message = str(message or http.client.responses.get(code, "")) or "bad request"
+        self._body_read = True                  # no _linger: whatever follows on this connection is dropped with it
+        _say_once_a_minute(f"refused {code}", f"{self.client_address[0]} REFUSED ({code}): {message[:160]}")
+        if not hasattr(self, "requestline"):
+            self.requestline = ""
+        try:
+            self._plain(code, head, json.dumps({"error": {"type": "invalid_request", "message":
+                                                          f"keepalive-proxy: {message[:300]}"}}).encode())
+        except OSError:
+            pass
 
     def do_GET(self):
         try:
