@@ -1541,6 +1541,42 @@ class TheNowViewStartsWithThePool(unittest.TestCase):
         self.assertIn("up 10 min", r["sub"])
 
 
+class TheStreamSendsWhatChanged(unittest.TestCase):
+    """The state came whole 2.6 times a second, 77 KB/s a tab left open (found in the audit of 2026-11-30). The page asks for
+    what changed, and shows the same: a collector not read again keeps its data and ages, one read again with the same
+    data keeps it and is fresh, and a new stream starts from its own whole state."""
+
+    def test_what_is_not_sent_again_stays(self):
+        r = run(self, r"""
+        const now = Date.now() / 1000;
+        connect();
+        const es1 = __eventsources.at(-1), say = f => es1.onmessage({data: JSON.stringify(f)});
+        const gpu = (w, ts) => ({data: {power_w: w, temp_c: 50, use_pct: 7, procs: [], clock: {mhz: 900}}, ts});
+        say({config: {data: CONFIG, ts: now}, gpu: gpu(60, now), machine: {data: {cpu_pct: 5}, ts: now}});
+        const first = txt('vt-gpu');
+        say({machine: {data: {cpu_pct: 6}, ts: now + 60}});          // the GPU was not read again: its data stays, and ages
+        const kept = txt('vt-gpu'), aged = lastAges.gpu;
+        say({gpu: {ts: now + 60}});                                  // read again, the same data
+        const same = txt('vt-gpu'), fresh = lastAges.gpu;
+        say({gpu: gpu(90, now + 61)});
+        const changed = txt('vt-gpu');
+        connect();                                                   // a new stream, its own whole state
+        __eventsources.at(-1).onmessage({data: JSON.stringify({gpu: gpu(5, now + 70)})});
+        report({url: es1.url, first, kept, aged, same, fresh, changed, after: txt('vt-gpu'), machine: 'machine' in lastState,
+                closed: es1.closed});
+        """)
+        self.assertEqual(r["url"], "/api/stream?changes=1")
+        self.assertIn("60 W", r["first"])
+        self.assertIn("60 W", r["kept"])
+        self.assertAlmostEqual(r["aged"], 60, delta=0.01)
+        self.assertIn("60 W", r["same"])
+        self.assertEqual(r["fresh"], 0)
+        self.assertIn("90 W", r["changed"])
+        self.assertIn("5 W", r["after"])
+        self.assertFalse(r["machine"])
+        self.assertTrue(r["closed"])
+
+
 class NowSaysTheGpusUse(unittest.TestCase):
     """Hasan, 2026-11-30: the GPU's use in Now, in percent, with something that fills."""
 
