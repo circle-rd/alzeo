@@ -121,9 +121,10 @@ theme blocks fill them. `data-theme` on `<html>` is the only switch. The lane
 hues are the lanes' identity, not a theme role: they are the same in every
 theme.
 
-- **Deep indigo**, the default: `#170b38` ground, translucent white panels, violet
-  accent `#9a6bff`, and the two WebGL halos. This is the palette the cockpit
-  shipped with and the one an unset preference gets.
+- **Deep indigo**, the default: `#130d28` ground, flat panels of faint lavender light, an
+  amethyst accent `#a78cf2`, ivory text, and the two WebGL halos, quieter. It was
+  `#170b38` and `#9a6bff` until 2026-11-30 (the still page, below). An unset preference
+  gets it.
 - **Graphite**, dark: `#09090b` ground, `#111113` surfaces, cyan accent `#22d3ee`,
   emerald, amber and red states. Flat surfaces, tighter panel radii, and the
   indigo's two moving halos in neutral greys (black into dark grey).
@@ -333,3 +334,25 @@ What the phone taught the day after (2026-09-30), found with the reference box's
   ignores what covers the element; `touch-check.mjs` sends real touch events where a finger
   lands and audits every control of every view for anything covering it.
 
+
+
+## The still page (2026-11-30)
+
+Hasan: texts that change "font changer la taille des éléments [...] ça bouge et ça fait cheap", and the page should feel
+serious, simple, a little noble. Measured first (42 snapshots of a box's life, Chrome's own layout-shift score per view):
+0.57 to 3.0; what serves changed its width by 161 px, a job moved the pool's gauge by 276, a banner pushed every card by 122
+to 418. The score "good" for a page's load is 0.1; it is 0.005 to 0.067 for that whole life now, and what is left is the pool's
+gauge, whose parts are the reading. `tests/stability-check.mjs` holds it: no box moves by more than half a pixel.
+
+How it is held, and what a change must keep:
+
+- **A value has a place, sized for the longest it takes.** Figures are tabular on the whole page. A place is a fixed track
+  or a fixed height, never the width of its text; what is cut says itself whole under the mouse (one listener in base.js).
+- **What comes and goes has a slot.** A boot, a reason and a description share a lane card's slot; a job's button keeps its
+  place in the head while there is none; a panel whose engine is gone keeps its facts' place, its reason in it.
+- **Notices are one line, always there,** and their whole text a press away, over the page. No banner is in the flow.
+- **What serves has no box of its own.** It takes the room the head leaves; its state is an element that is never cut.
+- **One line of light** at the foot of the head is the only effect: the state of the lane, from any view.
+- **Colour is for what asks to be looked at.** A reading that is fine wears the accent, no card has a gradient or a drop
+  shadow, a control is a 9 px radius and not a pill, and a page has one solid button: a list of lanes wore sixteen.
+- **A card is short, and folds the rest.** Three facts at one pitch, one action, More for the rest; nothing was removed.

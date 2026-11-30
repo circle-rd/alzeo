@@ -82,7 +82,7 @@ named in `QWEN38_TLS_CERT` (a proxy that speaks TLS is spoken to over TLS on loo
 
 ![The Lanes view: each lane with its maker's mark, every version it can load in one row of buttons with the one serving marked in green, its Load or Stop button, its facts and its last five boots](img/cockpit-lanes.png)
 
-*Lanes: each lane with what it serves, what its boots took on this box and the KV pool each one won, and one button that loads it: switch, stop, start, each step asking first and showing its command.*
+*Lanes: each lane with what it serves, its engine, what its boot takes here and one button that loads it: switch, stop, start, each step asking first and showing its command. More, on a card, has the rest: its checkpoint, its last boots and the KV pool each one won. The bar over them shows one kind of lane, or the installed ones, and goes to the one that serves.*
 
 A lane installed on demand says so on its card (built at its first Load): its Load builds it first,
 as you, with no sudo (`./prepare-lane.sh <lane>`, with the target it loads for the two Qwen lanes,
@@ -103,11 +103,25 @@ nothing stops. "Do not start at boot", on the boot lane, leaves the box with non
 
 *Video: MiniMax-H3 on this box. While another lane holds the box, the view says which one and loads the video lane with one button; what a call costs here shows before it is made.*
 
-Deep indigo is the default: two halos of light drifting slowly behind translucent panels, and
+Deep indigo is the default: a violet night, two quiet halos of light drifting behind flat panels, and
 colour kept for meaning: green is ready and serving, amber on its way, red broken, grey idle,
-blue memory and information, the accent for the controls. Each lane carries its maker's mark
-on its bay and its card in Lanes, and its own hue on its share of the pool and the gauge in
-the head, and a lane's versions are all in sight, one button each. The backdrop is decoration
+blue memory and information, the accent for the controls; a reading that is fine wears none. Each
+lane carries its maker's mark on its bay and its card in Lanes, and its own hue on its share of the
+pool, and a lane's versions are all in sight, one button each. The line of light at the foot of the
+head is the lane that holds the box, from any view: its hue while it serves, filling as it loads,
+amber as it stops, red when it is broken.
+
+Nothing on the page moves because a value, a state or a duration changed (since v1.59.1): a value
+has a place of its own, sized for the longest it takes, and a text too long for its place is cut and
+says the whole of itself under the mouse. What the cockpit has to say is one line under the head,
+always there: the gravest notice and how many there are, and a press (or Enter) opens the whole of
+each over the page. An error said in a corner stays until it is closed.
+`node dashboard/tests/stability-check.mjs` feeds the page the life of a box and measures its boxes in
+a browser, at four widths and in the three themes: none may move by more than half a pixel. The
+lightning button in the head is Tools: the actions on the text engine, and the diagnostics bundle for
+a load that failed.
+
+The backdrop is decoration
 and behaves like it:
 the browser draws it at a quarter of its width and height and 8 frames a second at most,
 pauses it in a hidden tab and under the Agent's fullscreen frame, keeps it still for a system
