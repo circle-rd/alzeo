@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.62). No content logging, and the only
-rewriting is the tool-schema guard (role 4); two routes, POST /v1/systemone (role 5) and the
+"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.63). No content logging, and the only
+rewriting is of what an engine would refuse (role 4, and the translations below); two routes, POST /v1/systemone (role 5) and the
 operator's POST /proxy/stop (role 7), are answered here instead of relayed.
 
 Ten roles, nothing else:
@@ -10,8 +10,8 @@ Ten roles, nothing else:
    Anthropic dialect (an SSE comment ": keepalive" KILLS Claude-family parsers:
    measured 2026-08-23, client death 10-20 s after the first comment) and an
    authentic empty chunk on the OpenAI dialect (opencode/AI SDK stall detectors
-   ignore comments and drop the stream after ~140-180 s without a real chunk). It
-   starts before the engine answers: SGLang sends a stream's headers with its first
+   ignore comments and drop the stream after ~140-180 s without a real chunk), in
+   the shape of the route it is written to (keepalive_for, v6.63). It starts before the engine answers: SGLang sends a stream's headers with its first
    chunk, after the queue and the prefill, so past KEEPALIVE_S without them the proxy
    opens the stream itself (v6.31);
 2. never leave a generation running for a client that is gone: the proxy names every
@@ -22,13 +22,15 @@ Ten roles, nothing else:
    caller of a stream until the engine answers (v6.31): a request queued behind a full KV
    pool otherwise stayed in the engine's queue after its caller had gone;
 3. never lull a client on a dead upstream: past MAX_SILENCE_S an EXPLICIT SSE
-   error event is sent, then the stream is closed. MAX_SILENCE_S must stay
+   error event is sent, then the stream is closed, cut on the OpenAI routes (v6.63). MAX_SILENCE_S must stay
    ABOVE the worst legitimate prefill (40 min measured for 690K tokens on a
    cold cache), hence the 3600 s default;
-4. keep one tool schema from killing a whole session: the 'pattern' values that
+4. keep one tool schema, or one file, from killing a whole session: the 'pattern' values that
    Python's re cannot compile are dropped from tool parameter schemas, because the
-   engine validates them with a Python regex and 400s the request otherwise. Nothing
-   else in the body is ever touched;
+   engine validates them with a Python regex and 400s the request otherwise, a schema of
+   another draft is written in the words of the one it checks (mend_tool_schemas, v6.63), and
+   a document or an image the served model does not read is said to it in words, on the
+   Anthropic routes (unread_media, v6.63). Nothing else in the body is ever touched;
 5. answer typed decisions on POST /v1/systemone (the wire contract of TypeSafe's Jev)
    from the lane behind it: one single-token completion per question, the option
    labels read off top_logprobs, so a pipeline or an agent gets choice, score and
@@ -59,6 +61,18 @@ Ten roles, nothing else:
    lists every box's models (see "Two boxes behind one endpoint" below). A model both boxes serve is
    shared: a conversation stays on the box that holds its prefix, a new one goes to the box with the
    fewest requests in flight (v6.52, docs/pair.md).
+
+v6.63: what the audit of 2026-11-30 found with the clients themselves (openai-python 2.54.0 and 3.60.0, anthropic
+1.12.1 and 2.14.0, the AI SDK 6.0.174, Codex 0.144.4, Claude Code 2.1.326, opencode 2.3.2, pi 1.2.0, curl, ab), closed.
+A keepalive has the shape of its route (a chat chunk with a choice to read, a comment then a typed event on
+/v1/responses). A silent engine's OpenAI stream ends with its error and a cut. Durations are counted on the monotonic
+clock. A body sent in chunks is read; an HTTP/1.0 client gets no chunks; HEAD is its GET; another method is a 405. A key
+in x-api-key is read as the bearer it stands for, a 401 says what is wrong with the key and where the right one is, a
+404 that a base URL set wrong explains says the right one. With no engine, a client is told which lane is on its way or
+that none serves, in the engine's own words when it has some, and never the engine's address. A PDF or an image the
+served model does not read, and a tool schema of another draft, no longer end a session. A /v1/responses prompt is
+counted by the engine, as a chat's is. With no descriptor left, accept() waits and says so, and a connection past a
+ceiling is told so.
 
 v6.62: the Inkling 2 Mini lane, on SGLang under the name inkling-2-mini, is a lane of the pair's routes, its template
 reads a reasoning effort itself, none included (its lowest, 0.0), so a request's "none" reaches it as it came instead of
@@ -10057,7 +10071,7 @@ if __name__ == "__main__":
     holds = (f"holds requests up to {HOLD_MAX_S:.0f}s while {' or '.join(HOLD_UNITS)} comes back"
              if HOLD_UNITS and HOLD_MAX_S > 0 else "holds nothing")
     # one f-string: the cockpit's tests render this line from the source
-    log(f"v6.62 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
+    log(f"v6.63 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
     # v6.47: what the memory floor's refusal reads, read once here, so the journal shows it works where
     # the unit runs this proxy (its sandbox leaves /proc/meminfo readable)
     avail = mem_available_gib()

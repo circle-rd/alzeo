@@ -19,7 +19,8 @@ port (`:30000`) speaks the same APIs without that protection, and **since
 v1.17 it binds `127.0.0.1`, so it answers on the box only**. That is the
 whole arrangement in one line: one door, and it is the one with the lock.
 Since v1.22.13 the proxy checks that lock itself, with the engine's own rule, before it
-reads a request's body: a request without the key gets the engine's own 401 at once, and
+reads a request's body: a request without the key gets a 401 at once, which since proxy
+v6.63 says what is wrong with the key it carries and where the right one is, and
 `/health`, `/ready` and `/metrics` stay open, as the engine keeps them.
 `ENGINE_BIND=0.0.0.0 ./install.sh` puts the engine back on the network for
 a box that wants it, and keeps it there across updates. An engine on the network
@@ -88,15 +89,29 @@ absent, passes. `top_logprobs` is still relayed.
 | health | `GET /health` | plain text; stays open even when client keys are on |
 
 Authentication on every path except `/health`: `Authorization: Bearer
-<key>`, the key in `~/.config/qwen38/api-key` (0600). The Anthropic
-dialect is Bearer-only: an `x-api-key` header is not read. The engine
-enforces the key; the proxy forwards it verbatim. A client's `x-override-*`
+<key>`, the key in `~/.config/qwen38/api-key` (0600), or `x-api-key: <key>`,
+which the proxy (v6.63) reads as that bearer when a request has no
+`Authorization`. The engine reads `Authorization` alone; the proxy sends it
+the key so. A client's `x-override-*`
 headers stay at the proxy, `x-override-rid` aside: the SGLang lanes start their
 engine with the header overrides on, for the request id the proxy names, and the
 others set fields of its scheduler no client of this port has to set (proxy v6.42).
 A client of a listed key never names the engine's request id (proxy v6.51): its
 `x-override-rid` and `X-Request-Id` headers stay at the proxy, and so does any id in
 its body. Bodies are JSON in UTF-8: another encoding gets a 415.
+
+The base URL is `http://<host>:30001/v1` for an OpenAI client and
+`http://<host>:30001` for an Anthropic one (Claude Code), and each adds its own
+route to it: given the other's, the answer says so (v6.63). A browser's page
+cannot call the port: it answers no cross-origin request (a 405 to `OPTIONS`).
+
+On `/v1/messages`, a file the served model does not read is said to it in words
+where a tool gave it back (v6.63): a PDF, which Claude Code's Read sends as a
+`document` block and no engine here reads, with the way to read it
+(`pdftotext`), and an image on the lanes that read text only (Kolibri, the two
+Liquid AI lanes, the Unsloth GGUF lane). Until then SGLang refused the request
+and every turn after it. What you attach yourself is refused by the engine on
+that turn, and said in words after it.
 
 Served model names: `qwen3.8-27b` (27B lane, both context modes),
 `qwen3.8-flash-next` (flash lane), `qwen3.8-flash-next-fp4` (Qwen3.8 Flash-Next FP4-Local lane),
@@ -196,8 +211,9 @@ byte of it is read.
 
 The network's share of the port is bounded (proxy v6.41). Another machine holds
 at most 64 connections open at a time (`PROXY_MAX_CONN_PER_ADDRESS`) and the
-network 256 in all (`PROXY_MAX_REMOTE_CONN`): past either, a new connection is
-closed before it is read, and the proxy's journal says why, once a minute. Such
+network 256 in all (`PROXY_MAX_REMOTE_CONN`): past either, a new connection gets
+a 503 that names these settings (v6.63) and is closed before it is read, and the
+proxy's journal says why, once a minute. Such
 a connection has 30 s to send its request line and headers (`CLIENT_HEADER_S`),
 64 KiB of them in all (`HEADER_BYTES_MAX`, a 431 past it: the largest the box's
 clients send is under 1 KiB), and once they are in, 30 s at most without a byte
@@ -209,7 +225,9 @@ as `/health_generate`, needs the key. The request bodies in
 flight share 384 MiB (`BODY_BUDGET_BYTES`), taken as their bytes arrive: one
 that finds no room gets a 503 with `Retry-After` (the oldest one being read waits
 up to 30 s for room first), and a body of 1 MiB or less always comes in. A compressed body (`Content-Encoding: gzip` and the like) gets a 415:
-every guard reads the body as it is sent. A gateway that relays many users from
+every guard reads the body as it is sent. One sent in chunks (`Transfer-Encoding:
+chunked`, as .NET's `PostAsJsonAsync` and streaming gateways send it) is read
+since v6.63, under the same ceilings. A gateway that relays many users from
 one machine may need a higher `PROXY_MAX_CONN_PER_ADDRESS`, set in a drop-in as
 below (`0` turns a ceiling off).
 

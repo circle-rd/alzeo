@@ -112,8 +112,9 @@ keep it, and a box that set it since keeps it.
 
 **The key is checked before a body is read** (since v1.22.13, proxy v6.34).
 Without the identity wall, the engine's key is the proxy port's one gate, and the
-proxy applies it itself, with the engine's own rule and the engine's own 401,
-before it reads a byte of the body. Until then a caller with no key, or a wrong
+proxy applies it itself, with the engine's own rule (a key in `x-api-key` read as the
+bearer it stands for, v6.63) and a 401 that says what is wrong with the key and never a
+byte of it, before it reads a byte of the body. Until then a caller with no key, or a wrong
 one, had its body read whole (up to `MAX_BODY_BYTES`) and, when it was large,
 counted by the engine on the proxy's own key before the engine refused it. `/health`,
 `/ready` and `/metrics` stay open, as the engine keeps them (`/ready` since v1.26.1);
