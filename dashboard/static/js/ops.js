@@ -646,7 +646,15 @@ async function scanRegistry(fresh = true){
     labelCells($('reg-images'));
     // the lanes' runtimes and the diffusion runtime's caches: what each holds, on which disk, and its Delete
     const tr2 = $('reg-runtimes').tBodies[0]; clear(tr2);
-    (d.runtimes || []).forEach(rt => { const tr = tr2.insertRow(); const n = tr.insertCell(); n.textContent = RUNTIME_NAME[rt.item] || rt.item; n.append(' ', el('span', 'muted', `on ${rt.mount}`)); const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtGiB(rt.bytes); tr.insertCell().append(deleteRuntimeButton(rt.item)); });
+    // what it does not delete says why; root's files come with the command that deletes them in a terminal
+    (d.runtimes || []).forEach(rt => {
+      const tr = tr2.insertRow(), n = tr.insertCell(); n.textContent = RUNTIME_NAME[rt.item] || rt.item; n.append(' ', el('span', 'muted', `on ${rt.mount}`));
+      const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtGiB(rt.bytes);
+      const x = tr.insertCell();
+      if (!rt.kept) return x.append(deleteRuntimeButton(rt.item));
+      n.append(el('br'), el('span', 'muted', cap1(rt.kept) + (rt.command ? ': this command deletes it in a terminal, with the lane stopped' : '')));
+      if (rt.command) x.append(copyIconButton(rt.command, `Copy the command that deletes the ${RUNTIME_NAME[rt.item] || rt.item}`));
+    });
     if (!tr2.rows.length) emptyRow(tr2, 3, 'None on this box.');
     labelCells($('reg-runtimes'));
     const to = $('reg-other').tBodies[0]; clear(to);

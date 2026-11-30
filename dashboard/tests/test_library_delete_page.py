@@ -6,6 +6,7 @@ button "Delete it", or "Delete it anyway" (lose=yes) with what the Hub would not
 no sheet, only why. Same harness as test_page_behaviour.py."""
 import json
 import pathlib
+import re
 import sys
 import unittest
 
@@ -187,6 +188,47 @@ class LibraryDeletesARuntime(unittest.TestCase):
         r = click_runtime(self, dict(RPLAN, refused="this user may not change /h/venv (another user's, root's?)"), 409)
         self.assertFalse(r["open"])
         self.assertIn("this user may not change /h/venv", r["toast"])
+
+
+class LibrarySaysWhyARuntimeHasNoDelete(unittest.TestCase):
+    """A compile cache its engine wrote as root and the speech lane's models are rows with no Delete (2026-11-30): each says
+    why, and root's files come with the command a terminal runs, to copy."""
+
+    ROWS = [{"item": "flash-local-table", "bytes": 30 * 2**30, "mount": "/", "paths": ["/h/a"], "kept": None, "command": None},
+            {"item": "nemotron-cache", "bytes": 4 * 2**30, "mount": "/", "paths": ["/c/vllm"],
+             "kept": "its engine wrote it as root, in its container", "command": "sudo find /c -mindepth 1 ! -user u -delete"},
+            {"item": "speech", "bytes": 3 * 2**30, "mount": "/", "paths": ["/s/models"],
+             "kept": "this lane has no Load to bring them back", "command": None}]
+
+    def test_the_reason_and_the_terminals_command(self):
+        r = run(self, r"""
+        __fetch = async (url, init) => url.startsWith('/api/recipes') ? __response(200, {builtin: [], custom: [], custom_dir: ''})
+          : url.startsWith('/api/registry') ? __response(200, %s) : new Promise(() => {});
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-sglang.service': eng('ready')})});
+        showView('library'); await __settle(); await __settle();
+        let copied = null; navigator.clipboard = {writeText: async x => { copied = x; }};
+        const rows = [...$('reg-runtimes').tBodies[0].rows];
+        const label = rows[1].cells[2].querySelector('button').getAttribute('aria-label');
+        rows[1].cells[2].querySelector('button').click(); await __settle();
+        report({text: rows.map(x => x.cells[0].textContent), buttons: rows.map(x => [...x.querySelectorAll('button')].map(b => b.textContent)),
+                label, copied});
+        """ % json.dumps(dict(REG, runtimes=self.ROWS)))
+        self.assertEqual(r["text"][0], "Qwen3.8 Flash-Next FP4-Local table copies on /")
+        self.assertEqual(r["text"][1], "Nemotron 3.5 Bolt compile cache on /Its engine wrote it as root, in its container: "
+                                       "this command deletes it in a terminal, with the lane stopped")
+        self.assertEqual(r["text"][2], "Speech lane models and runtime on /This lane has no Load to bring them back")
+        self.assertEqual(r["buttons"], [["Delete"], [""], []])
+        self.assertEqual(r["label"], "Copy the command that deletes the Nemotron 3.5 Bolt compile cache")
+        self.assertEqual(r["copied"], "sudo find /c -mindepth 1 ! -user u -delete")
+
+    def test_every_item_the_server_lists_has_its_name_on_the_page(self):
+        text = (pathlib.Path(__file__).resolve().parents[1] / "cockpit.py").read_text()
+        label = text[text.index("RUNTIME_LABEL = {"):text.index("RUNTIME_ITEMS = tuple(RUNTIME_LABEL)")]
+        caches = text[text.index("COMPILE_CACHES = {"):text.index("COMPILE_CACHE_MIN")]
+        items = set(re.findall(r'"([a-z0-9-]+)": (?:")', label)) | set(re.findall(r'"([a-z0-9-]+-cache)":', caches))
+        self.assertTrue({"image", "flash-table", "flash-local-table", "speech", "sglang-cache", "nemotron-super-cache"} <= items,
+                        items)
+        self.assertEqual(set(run(self, "report(Object.keys(RUNTIME_NAME));")), items)
 
 
 class LibraryShowsWhatAnotherProjectKeeps(unittest.TestCase):

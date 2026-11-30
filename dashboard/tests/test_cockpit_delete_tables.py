@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Library's Delete of the flash lanes' tables (discussion 78, 2026-11-30), the largest files it did not list: the flash
-lane's PLE table (47.7 GiB, which its launcher removes and writes again at each start) and the FP4-Local lane's copies of
-its n-gram table (32 GB, which its Load makes again). Only the files the project put there go: PLE_DIR and
-FLASH_LOCAL_PLE_DIR can be folders of a person's own. Refused while the lane that reads them runs or starts, a container
-mounts them, or ple-table.py is making them. The cockpit runs live here (not dry run), on folders of the test's own."""
+"""What else takes room in Library's "Runtimes and caches" (discussion 78, 2026-11-30). The flash lanes' tables, the largest
+files it did not list: the flash lane's PLE table (47.7 GiB, which its launcher removes and writes again at each start)
+and the FP4-Local lane's copies of its n-gram table (32 GB, which its Load makes again). Only the files the project put
+there go: PLE_DIR and FLASH_LOCAL_PLE_DIR can be folders of a person's own. Refused while the lane that reads them runs or
+starts, a container mounts them, or ple-table.py is making them. And what is listed with no Delete, which says why: a
+compile cache its engine wrote as root, with the command a terminal runs, and the speech lane's models and runtime. The
+cockpit runs live here (not dry run), on folders of the test's own."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -30,7 +33,7 @@ def tearDownModule():
     os.environ.update(ENV_BEFORE)
 
 
-class Tables(unittest.TestCase):
+class Box(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = Path(tempfile.mkdtemp(prefix="cockpit-delete-tables-"))
@@ -52,7 +55,8 @@ class Tables(unittest.TestCase):
         shutil.rmtree(cls.root, ignore_errors=True)
 
     def setUp(self):
-        for d in ("units", "proc", "flashnext-ple", "flash-local-ple", "data", "hf"):
+        for d in ("units", "proc", "flashnext-ple", "flash-local-ple", "data", "hf", ".local",
+                  *(f"config/{c}" for c in self.cp.COMPILE_CACHES)):
             shutil.rmtree(self.root / d, ignore_errors=True)
         (self.root / "units").mkdir()
         (self.root / "proc").mkdir()
@@ -94,6 +98,8 @@ class Tables(unittest.TestCase):
     def names(self, folder):
         return sorted(p.name for p in folder.iterdir())
 
+
+class Tables(Box):
     # ── the flash lane's table ────────────────────────────────────────────────
     def flash_table(self, folder):
         (self.root / "config" / "launch-flash.sh").write_text(
@@ -230,6 +236,90 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.delete("flash-local-table")[0], "done")
         self.assertIs(self.cp.lane_startable("flash-local"), False)
         self.assertEqual(self.names(folder), [])
+
+
+class WhatIsListedWithNoDelete(Box):
+    NEMOTRON = "qwen38-nemotron.service"
+
+    def cache(self, name="nemotron-cache", sub=("vllm", "flashinfer", "b12x")):
+        """A compile cache as its installer makes it and its engine fills it, the engine's folders this user's here."""
+        top = self.root / "config" / name
+        for s in sub:
+            self.write(top / s / "kernels", "a.bin", "b.bin")
+        mounts = " ".join(f"-v {top}/{s}:/root/.cache/{s}" for s in sub)
+        (self.root / "units" / self.cp.COMPILE_CACHES[name]).write_text(f"ExecStart=/usr/bin/docker run --rm {mounts} img\n")
+        self.addCleanup(setattr, self.cp, "COMPILE_CACHE_MIN", self.cp.COMPILE_CACHE_MIN)
+        self.cp.COMPILE_CACHE_MIN = 1
+        return top
+
+    def lock(self, folder):
+        """The folder as its engine leaves it: one this user may not change."""
+        folder.chmod(0o555)
+        self.addCleanup(lambda: folder.exists() and folder.chmod(0o755))
+
+    @unittest.skipIf(os.geteuid() == 0, "root may change any folder")
+    def test_a_cache_its_engine_wrote_as_root_says_so_and_gives_the_terminals_command(self):
+        top = self.cache()
+        self.lock(top / "b12x" / "kernels")
+        row = self.rows()["nemotron-cache"]
+        self.assertEqual(row["kept"], "its engine wrote it as root, in its container")
+        me = self.cp.pwd.getpwuid(os.getuid()).pw_name
+        self.assertEqual(row["command"], f"sudo find {top} -mindepth 1 ! -user {me} -delete")
+        self.assertEqual(row["bytes"], self.cp.tree_bytes([top / s / "kernels" for s in ("vllm", "flashinfer", "b12x")]))
+        plan = self.cp.runtime_plan("nemotron-cache")
+        self.assertIn(row["command"], plan["refused"])
+        status, lines = self.delete("nemotron-cache")
+        self.assertEqual(status, "failed", lines)
+        self.assertTrue((top / "vllm" / "kernels" / "a.bin").exists(), "part of it went before the folder it may not change")
+        self.assertTrue(any(row["command"] in ln for ln in lines), lines)
+
+    def test_a_cache_this_user_may_empty_goes_and_the_folders_its_unit_mounts_stay(self):
+        # docker makes a mount's missing source itself, as root
+        top = self.cache()
+        row = self.rows()["nemotron-cache"]
+        self.assertEqual((row["kept"], row["command"]), (None, None))
+        self.active.add(self.NEMOTRON)
+        self.assertEqual(self.delete("nemotron-cache")[0], "failed")
+        self.active.clear()
+        status, lines = self.delete("nemotron-cache")
+        self.assertEqual(status, "done", lines)
+        self.assertEqual({s: self.names(top / s) for s in self.names(top)}, {"b12x": [], "flashinfer": [], "vllm": []})
+        self.assertNotIn("nemotron-cache", self.rows())
+
+    def test_a_cache_mounted_whole_keeps_its_own_folder(self):
+        top = self.cache("sglang-cache", sub=("inductor",))
+        (self.root / "units" / "qwen38-sglang.service").write_text(f"ExecStart=docker run -v {top}:/cache img\n")
+        self.assertEqual(self.delete("sglang-cache")[0], "done")
+        self.assertEqual(self.names(top), [])
+
+    def test_a_small_cache_is_no_row(self):
+        self.cache()
+        self.cp.COMPILE_CACHE_MIN = 10**9
+        self.assertNotIn("nemotron-cache", self.rows())
+
+    def test_every_compile_cache_the_units_mount_is_one_of_the_items(self):
+        # a lane added with a cache of its own is listed, its unit beside it
+        mounted = {}
+        for f in sorted(REPO.glob("qwen38-*.service.template")):
+            for name in re.findall(r"-v __HOME__/\.config/qwen38/([a-z0-9-]+-cache)(?=[/:])", f.read_text()):
+                mounted.setdefault(name, re.sub(r"-(1m|64)\.service", ".service", f.name[:-len(".template")]))
+        self.assertGreaterEqual(len(mounted), 9, mounted)
+        self.assertEqual(self.cp.COMPILE_CACHES, mounted)
+
+    def test_the_speech_lane_is_listed_and_never_deleted_here(self):
+        lane = self.root / ".local" / "share" / "qwen38-speech"
+        for d in ("models", "venv", "llama.cpp"):
+            self.write(lane / d, "f")
+        (lane / "mine").mkdir()
+        row = self.rows()["speech"]
+        self.assertEqual(row["paths"], [str(lane / d) for d in ("models", "venv", "llama.cpp")])
+        self.assertIn("no Load to bring them back", row["kept"])
+        self.assertIsNone(row["command"])
+        self.assertEqual(self.cp.start_action("delete_runtime", {"item": "speech"}), (400, {"error": "invalid item"}))
+        # installed elsewhere (SPEECH_LANE_DIR): the folder its unit runs in
+        other = self.write(self.root / "data" / "models", "f").parent
+        (self.root / "units" / "qwen38-speech.service").write_text(f"[Service]\nWorkingDirectory={other}\n")
+        self.assertEqual(self.rows()["speech"]["paths"], [str(other / "models")])
 
 
 if __name__ == "__main__":

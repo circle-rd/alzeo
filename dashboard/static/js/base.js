@@ -739,7 +739,11 @@ const REG_DELETE = {plan: null, image: null, runtime: null};
 // Library's runtimes and caches, by the server's item names (cockpit.py, RUNTIME_ITEMS)
 const RUNTIME_NAME = {image: 'Qwen-Image 2.1 runtime', 'image-h3': 'MiniMax-H3-Image runtime', video: 'MiniMax-H3 video runtime',
   'diffusion-caches': 'Diffusion caches of the first start', 'flash-table': `${LANE_NAME[UFLASH]} PLE table`,
-  'flash-local-table': `${LANE_NAME[FLASH_LOCAL_UNIT]} table copies`};
+  'flash-local-table': `${LANE_NAME[FLASH_LOCAL_UNIT]} table copies`, speech: 'Speech lane models and runtime'};
+// the lanes' compile caches, by their folder in ~/.config/qwen38 (cockpit.py, COMPILE_CACHES)
+Object.entries({'sglang-cache': U27, 'lfm25-cache': LFM25_UNIT, 'inkling-cache': INKLING_UNIT, 'kolibri-cache': KOLIBRI_UNIT,
+  'nemotron-cache': NEMOTRON_UNIT, 'nemotron-super-cache': NEMOTRON_SUPER_UNIT, 'flash-local-cache': FLASH_LOCAL_UNIT,
+  'ornith-122b-cache': ORNITH_UNIT, 'lfm3-cache': LFM3_UNIT}).forEach(([k, u]) => { RUNTIME_NAME[k] = `${LANE_NAME[u]} compile cache`; });
 // the lane a Load's target belongs to, by prepare-lane.sh's names (the cockpit's target_lane)
 const laneOfTarget = t => SIDE_LANE[TARGET_UNIT(t)];
 EXPLAIN.prepare = p => {

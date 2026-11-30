@@ -23,7 +23,9 @@ import importlib.util
 import json
 import os
 import re
+import pwd
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -7297,13 +7299,24 @@ ACTIONS["delete_image"] = {
 # The flash lanes' tables were the largest files Library did not list (discussion 78, 2026-11-30): the flash lane's
 # (PLE, 47.7 GiB), which its launcher removes and writes again at each start, and the FP4-Local lane's copies of its own
 # (32 GB), which its Load makes again when they are missing (lane_startable, then its switch's --stage).
+# Two kinds are listed and not deleted here, each saying why. A lane's compile cache (~/.config/qwen38/<name>, 12 GB in all
+# on the reference box) is written by its engine as root, in its container, in folders the cockpit's user may not empty:
+# its row gives the command a terminal runs. The speech lane's models and runtime have no Load to bring them back.
 RUNTIME_ENTRIES = ("venv", "sglang", "sglang-wheel", "sglang-source", "runtime-changed")
+# each compile cache with the unit whose engine writes it (a test holds them to the folders the units mount)
+COMPILE_CACHES = {"sglang-cache": "qwen38-sglang.service", "lfm25-cache": LFM25_UNIT, "inkling-cache": INKLING_UNIT,
+                  "kolibri-cache": KOLIBRI_UNIT, "nemotron-cache": NEMOTRON_UNIT, "nemotron-super-cache": NEMOTRON_SUPER_UNIT,
+                  "flash-local-cache": FLASH_LOCAL_UNIT, "ornith-122b-cache": ORNITH_UNIT, "lfm3-cache": LFM3_UNIT}
+COMPILE_CACHE_MIN = 100 * 2**20      # under it, a cache is no row: nothing to win
 DIFFUSION_UNITS = ("qwen38-image.service", "qwen38-image-h3.service", "qwen38-video.service")
 # each item in a job's line and in the feed (the page has its own names, base.js RUNTIME_NAME)
 RUNTIME_LABEL = {"image": "image runtime", "image-h3": "image-h3 runtime", "video": "video runtime",
                  "diffusion-caches": "diffusion caches", "flash-table": "flash lane's PLE table",
-                 "flash-local-table": "FP4-Local lane's copies of its n-gram table"}
+                 "flash-local-table": "FP4-Local lane's copies of its n-gram table",
+                 **{name: f"{'27b' if name == 'sglang-cache' else name[:-6]} lane's compile cache" for name in COMPILE_CACHES},
+                 "speech": "speech lane's models and runtime"}
 RUNTIME_ITEMS = tuple(RUNTIME_LABEL)
+RUNTIME_DELETABLE = tuple(i for i in RUNTIME_ITEMS if i != "speech")
 # what brings each back, said by its plan and by its job
 RUNTIME_BACK = {i: f"The {i} lane's next Load builds it again, as the user (prepare-lane.sh). What the lane made, in its "
                    "outputs folder, stays." for i in ("image", "image-h3", "video")}
@@ -7313,6 +7326,8 @@ RUNTIME_BACK["flash-table"] = ("The flash lane removes it and writes it again at
                                "longer, and needs that room free again on this disk.")
 RUNTIME_BACK["flash-local-table"] = ("The FP4-Local lane's next Load copies them again from its checkpoint, each checked by "
                                      "its sha256. Until then the lane does not start.")
+RUNTIME_BACK.update({name: "Its engine builds it again at the lane's next start, which then takes longer, as its first did."
+                     for name in COMPILE_CACHES})
 # the items without which their lane does not start, until its Load: said when that lane starts with the box
 RUNTIME_STOPS_ITS_LANE = ("image", "image-h3", "video", "flash-local-table")
 # a process that works on an item whatever its command line names: the tool that makes the copies, whose default folder
@@ -7370,9 +7385,56 @@ def flash_local_copies() -> list:
     return out
 
 
+def compile_cache_entries(name: str) -> list:
+    """What a lane's engine wrote in its compile cache: everything there but the folders its unit mounts, which the
+    installer makes as this user and which stay (docker makes a missing one as root)."""
+    top = CONFIG_DIR / name
+    try:
+        text = (UNIT_DIR / COMPILE_CACHES[name]).read_text(errors="replace")
+    except OSError:
+        text = ""
+    mounted = {Path(s) for s in re.findall(rf"-v\s+({re.escape(str(top))}(?:/[^\s:]+)?):", text)}
+    ours = {top} | {d for m in mounted for d in (m, *m.parents) if top in d.parents}
+    out, stack = [], [top]
+    while stack:
+        try:
+            entries = sorted(stack.pop().iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            (stack if e in ours else out).append(e)
+    return out
+
+
+def speech_paths() -> list:
+    """What the speech lane's installer put in its folder (install-speech.sh, SPEECH_LANE_DIR)."""
+    d = Path.home() / ".local/share/qwen38-speech"
+    try:
+        m = re.search(r"^WorkingDirectory=(.+)$", (UNIT_DIR / SPEECH_UNIT).read_text(errors="replace"), re.M)
+        d = Path(m.group(1).strip()) if m else d
+    except OSError:
+        pass
+    return [d / "models", d / "venv", d / "llama.cpp"]
+
+
+def runtime_refusal(item: str, paths) -> tuple:
+    """(why Library does not delete an item, or None; the command a terminal deletes it with, or None)."""
+    if item == "speech":
+        return "this lane has no Load to bring them back: ./install-speech.sh does, as an update does", None
+    folder = rg.unwritable(paths)
+    if folder and item in COMPILE_CACHES:
+        # what is not this user's, below the folders that are
+        return ("its engine wrote it as root, in its container",
+                f"sudo find {shlex.quote(str(CONFIG_DIR / item))} -mindepth 1 ! -user {pwd.getpwuid(os.getuid()).pw_name} -delete")
+    return (f"this user may not change {folder} (another user's, root's?)" if folder else None), None
+
+
 def runtime_what(item: str, paths) -> str:
-    """What a Delete of item removes, as its sheet and its job say it: the paths, or a table's files by their folder."""
+    """What a Delete of item removes, as its sheet and its job say it: the paths, a table's files by their folder, or a
+    cache by its own."""
     folders = ", ".join(dict.fromkeys(str(p.parent) for p in paths))
+    if item in COMPILE_CACHES:
+        return f"what its engine wrote in {CONFIG_DIR / item}"
     if item == "flash-table":
         return f"ple_table_*.bin in {folders}"
     if item == "flash-local-table":
@@ -7390,6 +7452,10 @@ def runtime_paths(item: str) -> tuple[list, tuple]:
         return flash_table_files(), ("qwen38-flash.service",)
     if item == "flash-local-table":
         return flash_local_copies(), (FLASH_LOCAL_UNIT,)
+    if item in COMPILE_CACHES:
+        return compile_cache_entries(item), (COMPILE_CACHES[item],)
+    if item == "speech":
+        return speech_paths(), (SPEECH_UNIT,)
     unit = {"image": IMAGE_UNIT_PATH, "image-h3": IMAGE_H3_UNIT_PATH, "video": VIDEO_UNIT_PATH}[item]
     d = Path.home() / ".local/share" / f"qwen38-{item}"
     try:
@@ -7500,14 +7566,18 @@ def registry_view(fresh: bool) -> dict:
 
 
 def runtime_rows() -> list[dict]:
-    """Library's runtimes, tables and caches, the largest first: each item's bytes and disk, for its table."""
+    """Library's runtimes, tables and caches, the largest first: each item's bytes and disk, for its table, and why it has
+    no Delete for the kinds that have none (a venv's every folder is read by its plan, when its Delete is asked)."""
     rows = []
     for item in RUNTIME_ITEMS:
         paths = [p for p in runtime_paths(item)[0] if os.path.lexists(p)]
-        if paths:
-            disks = bytes_by_mount(paths)
-            rows.append({"item": item, "bytes": sum(disks.values()), "mount": ", ".join(disks), "by_mount": disks,
-                         "paths": [str(p) for p in paths]})
+        disks = bytes_by_mount(paths)
+        n = sum(disks.values())
+        if not paths or (item in COMPILE_CACHES and n < COMPILE_CACHE_MIN):
+            continue
+        kept, command = runtime_refusal(item, paths) if item in COMPILE_CACHES or item not in RUNTIME_DELETABLE else (None, None)
+        rows.append({"item": item, "bytes": n, "mount": ", ".join(disks), "by_mount": disks,
+                     "paths": [str(p) for p in paths], "kept": kept, "command": command})
     return sorted(rows, key=lambda r: -r["bytes"])
 
 
@@ -7533,9 +7603,9 @@ def runtime_plan(item: str) -> dict:
     if not paths:
         return out
     out["users"], out["mounted"] = runtime_users(item, paths, units)
-    folder = rg.unwritable(paths)
-    if folder:
-        out["refused"] = f"this user may not change {folder} (another user's, root's?)"
+    why, command = runtime_refusal(item, paths)
+    if why:
+        out["refused"] = why + (f"; with the lane stopped, in a terminal: {command}" if command else "")
     disks = bytes_by_mount(paths)
     out.update(bytes=sum(disks.values()), mount=", ".join(disks), by_mount=disks)
     if item in RUNTIME_STOPS_ITS_LANE:
@@ -7601,7 +7671,7 @@ ACTIONS["apply_pending"] = {
 }
 ACTIONS["delete_runtime"] = {
     "danger": "medium",
-    "params": {"item": list(RUNTIME_ITEMS)},
+    "params": {"item": list(RUNTIME_DELETABLE)},
     "argv": None,
     "timeout": 900,
 }
@@ -8319,7 +8389,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/registry/runtime-plan":
             # what Library's Delete of one runtime or of the caches would do: shown before it is confirmed
             item = urllib.parse.parse_qs(query).get("item", [""])[0]
-            if item not in RUNTIME_ITEMS:
+            if item not in RUNTIME_DELETABLE:
                 return self.send_json({"refused": "not one of Library's runtimes and caches"}, 409)
             try:
                 plan = runtime_plan(item)
