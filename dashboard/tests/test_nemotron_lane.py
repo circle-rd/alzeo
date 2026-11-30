@@ -298,7 +298,7 @@ class WhatItDoesNotHave(Base):
         finally:
             self.serving(None)
 
-    def test_flush_abort_and_fit_are_refused_by_the_server_with_why(self):
+    def test_flush_and_fit_are_refused_by_the_server_with_why_and_abort_all_is_not(self):
         def act(name):
             assert self.ck.JOB_LOCK.acquire(blocking=False)
             try:
@@ -310,8 +310,8 @@ class WhatItDoesNotHave(Base):
             out = {name: act(name) for name in ("flush_cache", "abort_all", "fit_opencode")}
         finally:
             self.serving(None)
-        for name, why in (("flush_cache", "no cache flush route"), ("abort_all", "no route that aborts"),
-                          ("fit_opencode", "nothing to fit")):
+        self.assertNotEqual(out["abort_all"][1].get("error"), "blocked", out["abort_all"])      # through the proxy
+        for name, why in (("flush_cache", "no cache flush route"), ("fit_opencode", "nothing to fit")):
             code, body = out[name]
             self.assertEqual((code, body.get("error")), (409, "blocked"), name)
             reasons = " ".join(body.get("reasons") or [])

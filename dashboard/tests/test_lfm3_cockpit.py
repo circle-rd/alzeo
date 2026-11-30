@@ -164,7 +164,8 @@ class WhatItCannotDo(Base):
         self.lane_serving()
         self.assertTrue(self.ck.nemotron_serving())
         self.assertEqual(self.ck.b12x_lane_name(), "the Liquid AI LFM3 lane")
-        for action in ("flush_cache", "abort_all", "fit_opencode"):
+        self.assertIsNone(self.ck.b12x_cannot("abort_all"), "the proxy stops its generations")
+        for action in ("flush_cache", "fit_opencode"):
             with self.subTest(action):
                 self.assertEqual(self.ck.b12x_cannot(action), self.ck.LFM3_CANNOT[action])
                 self.assertTrue(self.ck.LFM3_CANNOT[action].startswith("The Liquid AI LFM3 lane"))

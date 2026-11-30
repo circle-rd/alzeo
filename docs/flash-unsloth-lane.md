@@ -406,8 +406,8 @@ the Quality section).
 ## What it does not have
 
 - No cache flush route and no route that aborts a generation: llama.cpp keeps and evicts its prompt cache by itself, and
-  a client that closes its connection stops its generation (the proxy closes it, as on vLLM). The cockpit refuses Flush
-  and Abort on this lane, in its name.
+  a client that closes its connection stops its generation (the proxy closes it, as on vLLM, and the cockpit's Abort all
+  has it close every one it relays). The cockpit refuses Flush on this lane, in its name.
 - No System One: its option labels are read off SGLang's top_logprobs, measured on the 27B and the flash lane alone. The
   proxy and the cockpit name those lanes.
 - No vision: the GGUF's projector (`mmproj`) is not loaded, and its opencode and pi entries take text only.

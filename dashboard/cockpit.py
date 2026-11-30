@@ -903,10 +903,11 @@ def vllm_answered(kind: str, err: Exception) -> bool:
 
 # What the Kolibri lane's vLLM has no route for, refused here as the page refuses it (base.js,
 # KOLIBRI_CANNOT): a caller other than the page got the engine's 404, or the fit tool's "no
-# engine to read" (found in review, 2026-10-14).
+# engine to read" (found in review, 2026-10-14). Abort all is none of them since v1.40.3: the proxy
+# stops what goes through it on vLLM and llama.cpp too, as the memory floor's stop does, and the
+# refusal outlived it by a month (found 2026-11-30).
 KOLIBRI_CANNOT = {
     "flush_cache": "The Kolibri-1 lane has no cache flush route: vLLM evicts its prefix cache by itself.",
-    "abort_all": "The Kolibri-1 lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Kolibri-1 lane's opencode limits are its own, set when it is loaded: there is nothing to fit to its pool.",
 }
 
@@ -1104,36 +1105,31 @@ def b12x_lane_name() -> str:
 
 NEMOTRON_CANNOT = {
     "flush_cache": "The Nemotron 3.5 Bolt lane has no cache flush route: vLLM evicts its prefix cache by itself.",
-    "abort_all": "The Nemotron 3.5 Bolt lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Nemotron 3.5 Bolt lane's opencode limits are its own, set when it is loaded: there is nothing to fit to its pool.",
 }
-# the same three on the Nemotron 3.5 Super VL lane, in its own name
+# the same two on the Nemotron 3.5 Super VL lane, in its own name
 NEMOTRON_SUPER_CANNOT = {
     "flush_cache": "The Nemotron 3.5 Super VL lane has no cache flush route: vLLM evicts its prefix cache by itself.",
-    "abort_all": "The Nemotron 3.5 Super VL lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Nemotron 3.5 Super VL lane's opencode limits are its own, set when it is loaded: there is nothing to fit to its pool.",
 }
-# the same three on the Qwen3.8 Flash-Next FP4-Local lane, in its own name
+# the same two on the Qwen3.8 Flash-Next FP4-Local lane, in its own name
 FLASH_LOCAL_CANNOT = {
     "flush_cache": "The Qwen3.8 Flash-Next FP4-Local lane has no cache flush route: vLLM evicts its prefix cache by itself.",
-    "abort_all": "The Qwen3.8 Flash-Next FP4-Local lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Qwen3.8 Flash-Next FP4-Local lane's opencode limits are its own, set when it is loaded: its window decides them, not its pool.",
 }
 # and on the Ornith lane, in its own name
 ORNITH_CANNOT = {
     "flush_cache": "The Ornith 1.5 122B lane has no cache flush route: vLLM evicts its prefix cache by itself.",
-    "abort_all": "The Ornith 1.5 122B lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Ornith 1.5 122B lane's opencode limits are its own, set when it is loaded: its window decides them, not its pool.",
 }
 # and on the Liquid AI LFM3 lane, in its own name
 LFM3_CANNOT = {
     "flush_cache": "The Liquid AI LFM3 lane has no cache flush route: vLLM evicts its prefix cache by itself.",
-    "abort_all": "The Liquid AI LFM3 lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Liquid AI LFM3 lane's opencode limits are its own, set when it is loaded: its window decides them, not its pool.",
 }
 
 
-# the three of each lane of the family, by its unit
+# the two of each lane of the family, by its unit
 B12X_CANNOT = {NEMOTRON_UNIT: NEMOTRON_CANNOT, NEMOTRON_SUPER_UNIT: NEMOTRON_SUPER_CANNOT,
                FLASH_LOCAL_UNIT: FLASH_LOCAL_CANNOT, ORNITH_UNIT: ORNITH_CANNOT}
 
@@ -1357,10 +1353,9 @@ _LLAMACPP_SAMPLE = re.compile(r"^(llamacpp:[a-z_]+)(\{[^}]*\})?\s+(\S+)\s*$", re
 # What a llama.cpp lane has no route for, refused here as the page refuses it (base.js, FLASH_UNSLOTH_CANNOT).
 FLASH_UNSLOTH_CANNOT = {
     "flush_cache": "The Qwen3.8 Flash-Next Unsloth GGUF lane has no cache flush route: llama.cpp keeps and evicts its prompt cache by itself.",
-    "abort_all": "The Qwen3.8 Flash-Next Unsloth GGUF lane has no route that aborts its generations: stopping the lane stops them.",
     "fit_opencode": "The Qwen3.8 Flash-Next Unsloth GGUF lane's opencode limits are its own, set when it is loaded: its window decides them, not its pool.",
 }
-# the three of each llama.cpp lane, by its unit
+# the two of each llama.cpp lane, by its unit
 LLAMACPP_CANNOT = {FLASH_UNSLOTH_UNIT: FLASH_UNSLOTH_CANNOT}
 # The text lanes on another engine than SGLang, vLLM's and llama.cpp's: with lc.TEXT_UNITS, every text lane, as the
 # image and video views ask which one holds the GPU (llm_lane). One tuple, named for its family, where two copies of

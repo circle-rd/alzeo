@@ -133,15 +133,24 @@ class TheKolibriLaneIsSaidAsItIs(unittest.TestCase):
 
     def test_what_its_vllm_has_no_route_for_is_refused_with_why(self):
         r = run(self, self.KOLIBRI + r"""
-        askAction('abort_all', {}, []);
-        report({toast: toastText(), flush: cannotWhy('flush_cache'), fit: cannotWhy('fit_opencode'),
+        askAction('flush_cache', {}, []);
+        report({toast: toastText(), fit: cannotWhy('fit_opencode'),
                 smoke: cannotWhy('smoke'), sheet: !$('scrim').hidden});
         """)
-        self.assertIn("no route that aborts", r["toast"])
-        self.assertIn("no cache flush route", r["flush"])
+        self.assertIn("no cache flush route", r["toast"])
         self.assertIn("nothing to fit", r["fit"])
         self.assertEqual(r["smoke"], "", "the smoke probe works there")
         self.assertFalse(r["sheet"], "no confirmation sheet opened for an action that can only fail")
+
+    def test_abort_all_is_offered_there_through_the_proxy(self):
+        # refused "has no route that aborts its generations" since the proxy stops vLLM's too (v1.40.3), while the Machine
+        # view said so of the memory floor's stop (found 2026-11-30)
+        r = run(self, self.KOLIBRI + r"""
+        askAction('abort_all', {}, []);
+        report({sheet: !$('scrim').hidden, toast: toastText(), why: cannotWhy('abort_all'), lede: txt('sh-lede')});
+        """)
+        self.assertEqual((r["sheet"], r["toast"], r["why"]), (True, "", ""))
+        self.assertIn("vLLM, the proxy closes each connection it relays", r["lede"])
 
     def test_traffic_says_kolibri_serves_and_reads_its_own_cache(self):
         r = run(self, self.KOLIBRI + r"""
@@ -293,8 +302,9 @@ class EachVllmLaneIsSaidByItsOwnName(unittest.TestCase):
                 engine, cache = ("llama.cpp", "prompt") if unit == "qwen38-flash-unsloth.service" else ("vLLM", "prefix")
                 self.assertEqual(r["guard"], f"not on the {name} lane: {engine} has no cache flush route, and evicts its "
                                              f"{cache} cache by itself")
-                for k in ("flush", "abort", "fit"):
+                for k in ("flush", "fit"):
                     self.assertTrue(r[k].startswith(f"The {name} lane"), r[k])
+                self.assertEqual(r["abort"], "", "the proxy stops its generations")
                 said = json.dumps(r)
                 self.assertEqual([x for _, _, x in self.LANES if x != name and x in said], [])
 

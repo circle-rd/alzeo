@@ -272,9 +272,10 @@ class WhatItDoesNotHave(Base):
         self.assertTrue(out["skipped"], out)
         self.assertIn("the Qwen3.8 Flash-Next Unsloth GGUF lane is checked by llama.cpp's own /health", out["why"])
 
-    def test_flush_abort_and_fit_are_refused_in_its_name(self):
+    def test_flush_and_fit_are_refused_in_its_name_and_abort_all_is_not(self):
         self.serving("ready")
-        for name in ("flush_cache", "abort_all", "fit_opencode"):
+        self.assertIsNone(self.ck.llamacpp_cannot("abort_all"), "the proxy stops its generations")
+        for name in ("flush_cache", "fit_opencode"):
             with self.subTest(name=name):
                 why = self.ck.llamacpp_cannot(name)
                 self.assertTrue(why and why.startswith("The Qwen3.8 Flash-Next Unsloth GGUF lane"), why)

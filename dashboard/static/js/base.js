@@ -681,40 +681,34 @@ const cap1 = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 // these three talk to the text engine: without one they can only fail
 const NEEDS_ENGINE = new Set(['flush_cache', 'abort_all', 'smoke']);
 // what the Kolibri lane's vLLM has no route for: offered there, these could only fail (found in
-// review, 2026-10-14). The fit reads SGLang's /server_info, and Kolibri's limits are its own.
+// review, 2026-10-14). The fit reads SGLang's /server_info, and Kolibri's limits are its own. Abort
+// all goes through the proxy, which stops vLLM's generations and llama.cpp's too (v1.40.3).
 const KOLIBRI_CANNOT = {
   flush_cache: 'The Kolibri-1 lane has no cache flush route: vLLM evicts its prefix cache by itself.',
-  abort_all: 'The Kolibri-1 lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Kolibri-1 lane\'s opencode limits are its own, set when it is loaded: there is nothing to fit to its pool.'};
-// the Nemotron lanes run on vLLM too: the same three
+// the Nemotron lanes run on vLLM too: the same two
 const NEMOTRON_CANNOT = {
   flush_cache: 'The Nemotron 3.5 Bolt lane has no cache flush route: vLLM evicts its prefix cache by itself.',
-  abort_all: 'The Nemotron 3.5 Bolt lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Nemotron 3.5 Bolt lane\'s opencode limits are its own, set when it is loaded: there is nothing to fit to its pool.'};
 // and the Nemotron 3.5 Super VL lane, in its own name (cockpit.py NEMOTRON_SUPER_CANNOT)
 const NEMOTRON_SUPER_CANNOT = {
   flush_cache: 'The Nemotron 3.5 Super VL lane has no cache flush route: vLLM evicts its prefix cache by itself.',
-  abort_all: 'The Nemotron 3.5 Super VL lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Nemotron 3.5 Super VL lane\'s opencode limits are its own, set when it is loaded: there is nothing to fit to its pool.'};
 // and the Qwen3.8 Flash-Next FP4-Local lane, in its own name, as the server says it (cockpit.py FLASH_LOCAL_CANNOT)
 const FLASH_LOCAL_CANNOT = {
   flush_cache: 'The Qwen3.8 Flash-Next FP4-Local lane has no cache flush route: vLLM evicts its prefix cache by itself.',
-  abort_all: 'The Qwen3.8 Flash-Next FP4-Local lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Qwen3.8 Flash-Next FP4-Local lane\'s opencode limits are its own, set when it is loaded: its window decides them, not its pool.'};
 // and the Ornith lane, in its own name (cockpit.py ORNITH_CANNOT)
 const ORNITH_CANNOT = {
   flush_cache: 'The Ornith 1.5 122B lane has no cache flush route: vLLM evicts its prefix cache by itself.',
-  abort_all: 'The Ornith 1.5 122B lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Ornith 1.5 122B lane\'s opencode limits are its own, set when it is loaded: its window decides them, not its pool.'};
 // and the Liquid AI LFM3 lane, in its own name (cockpit.py LFM3_CANNOT)
 const LFM3_CANNOT = {
   flush_cache: 'The Liquid AI LFM3 lane has no cache flush route: vLLM evicts its prefix cache by itself.',
-  abort_all: 'The Liquid AI LFM3 lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Liquid AI LFM3 lane\'s opencode limits are its own, set when it is loaded: its window decides them, not its pool.'};
 // and the Unsloth GGUF lane, llama.cpp's, in its own name (cockpit.py FLASH_UNSLOTH_CANNOT)
 const FLASH_UNSLOTH_CANNOT = {
   flush_cache: 'The Qwen3.8 Flash-Next Unsloth GGUF lane has no cache flush route: llama.cpp keeps and evicts its prompt cache by itself.',
-  abort_all: 'The Qwen3.8 Flash-Next Unsloth GGUF lane has no route that aborts its generations: stopping the lane stops them.',
   fit_opencode: 'The Qwen3.8 Flash-Next Unsloth GGUF lane\'s opencode limits are its own, set when it is loaded: its window decides them, not its pool.'};
 function cannotWhy(name){
   const s = servingEngine();
@@ -769,7 +763,9 @@ const EXPLAIN = {
       : isNemotron(TARGET_UNIT(p.target)) ? `points its unit at this checkpoint and its memory share, and makes ${LANE_NAME[TARGET_UNIT(p.target)]} opencode's default model, with its compaction`
       : 'rewrites its unit, the proxy ceiling and the opencode default model'}. It never restarts anything.`,
   flush_cache: () => 'Empties the radix cache. Harmless; the engine refuses it while requests run.',
-  abort_all: () => 'Every running or queued generation stops now, and each client is cut: an agent retries its request (end its turn in the agent).',
+  abort_all: () => { const u = (servingEngine() || [])[0];
+    return 'Every running or queued generation stops now, and each client is cut: an agent retries its request (end its turn in the agent).'
+      + (u === KOLIBRI_UNIT || isVllmTable(u) || isLlamacpp(u) ? ` On this lane's engine, ${isLlamacpp(u) ? 'llama.cpp' : 'vLLM'}, the proxy closes each connection it relays: a generation sent to the engine straight goes on.` : ''); },
   smoke: () => 'One real 200-token generation through the proxy, the way a client uses it.',
   diag_bundle: () => 'Collects logs, state and versions into a tarball in your home; the API key is masked everywhere.',
   fit_opencode: () => 'Reads the KV pool of the engine serving now and rewrites only opencode’s context and output limits, so a conversation can never outgrow it. A dated backup is written first. If the Agent server runs, it restarts to read them: a reply it is writing then is cut short.',

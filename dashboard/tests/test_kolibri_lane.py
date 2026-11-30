@@ -356,14 +356,15 @@ class TheServerRefusesWhatItsVllmHasNoRouteFor(Base):
         finally:
             self.ck.JOB_LOCK.release()
 
-    def test_flush_abort_and_fit_are_refused_with_why(self):
+    def test_flush_and_fit_are_refused_with_why_and_abort_all_is_not(self):
         self.serving("ready")
         try:
             out = {name: self.act(name) for name in ("flush_cache", "abort_all", "fit_opencode")}
         finally:
             self.serving(None)
-        for name, why in (("flush_cache", "no cache flush route"), ("abort_all", "no route that aborts"),
-                          ("fit_opencode", "nothing to fit")):
+        # through the proxy (v1.40.3): it passes the gate and meets the action that runs
+        self.assertNotEqual(out["abort_all"][1].get("error"), "blocked", out["abort_all"])
+        for name, why in (("flush_cache", "no cache flush route"), ("fit_opencode", "nothing to fit")):
             code, body = out[name]
             self.assertEqual((code, body.get("error")), (409, "blocked"), name)
             self.assertIn(why, " ".join(body.get("reasons") or []), name)
