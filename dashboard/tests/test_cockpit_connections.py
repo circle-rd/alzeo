@@ -14,6 +14,7 @@ throwaway config dir, as test_cockpit_http.py does."""
 import http.client
 import http.server
 import importlib.util
+import json
 import os
 import shutil
 import socket
@@ -307,8 +308,9 @@ class InputsThatEndedTheHandler(Base):
         self.addCleanup(s.close)
         for _ in range(2):
             s.sendall(hidden)
-            got = s.recv(4096)
-            self.assertTrue(got.startswith(b"HTTP/1.1 200"), got[:40])
+            r = http.client.HTTPResponse(s)
+            r.begin()
+            self.assertEqual((r.status, json.loads(r.read())["ok"]), (200, True))
 
     def test_a_nul_in_a_static_path_is_a_404(self):
         port = self.serve(self.cp.Server, self.cp.Handler)
