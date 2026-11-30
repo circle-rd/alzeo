@@ -98,9 +98,12 @@ function s1Curl(){
     + "  -H @- -H 'Content-Type: application/json' -d " + shq(body));
   s1Sync();
 }
+const S1_MAX_STATE = 48000;    // SYSTEMONE_MAX_STATE, the cockpit's
 function s1Problem(){
   const p = s1Payload();
   if (!p.state.trim()) return 'Write the situation first: that is what the questions are asked about.';
+  const n = Array.from(p.state).length;
+  if (n > S1_MAX_STATE) return `The situation is ${fmtN(n)} characters, and this page sends at most ${fmtN(S1_MAX_STATE)}: send a longer one straight to the proxy.`;
   if (!Object.keys(p.questions).length) return 'Add at least one question.';
   const ids = s1Questions.map(q => (q.id || '').trim()).filter(Boolean);
   const twice = ids.find((id, i) => ids.indexOf(id) !== i);

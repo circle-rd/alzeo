@@ -1331,6 +1331,28 @@ class SystemOneRoute(Base):
             st, _, body = self.req("POST", "/api/systemone", payload, cookie=cookie)
             self.assertEqual(st, 400, f"{why} was forwarded: {body}")
 
+    def test_the_state_it_takes_is_the_same_in_every_script(self):
+        # 48,000 characters promised, 65,536 bytes of body taken: 22,000 Chinese characters or 33,000 accented ones got
+        # "body too large", which names no limit (found in an audit, 2026-11-30)
+        cookie = self.login()
+        n = self.cp.SYSTEMONE_MAX_STATE
+        questions = {f"q{i}": {"type": "noul", "instructions": "x" * 900} for i in range(40)}
+        for ch in ("x", "\u00e9", "\u0436", "\u6f22", "\U0001f600", "\n"):
+            with self.subTest(character=ch):
+                raw = json.dumps({"state": "a" + ch * (n - 1), "questions": questions, "csrf": self.csrf(cookie)}, ensure_ascii=False).encode()
+                st, _, data = self.req("POST", "/api/systemone", raw_body=raw, cookie=cookie, headers={"Content-Type": "application/json"})
+                self.assertNotIn(st, (400, 413), data[:200])
+                raw = json.dumps({"state": "a" + ch * n, "questions": questions, "csrf": self.csrf(cookie)}, ensure_ascii=False).encode()
+                st, _, data = self.req("POST", "/api/systemone", raw_body=raw, cookie=cookie, headers={"Content-Type": "application/json"})
+                self.assertEqual(st, 400)
+                self.assertIn(f"at most {n} characters", json.loads(data)["error"])
+
+    def test_a_body_past_the_route_is_told_the_limit(self):
+        cookie = self.login()
+        st, _, data = self.req("POST", "/api/systemone", raw_body=b"x" * 400_000, cookie=cookie, headers={"Content-Type": "application/json"})
+        self.assertEqual(st, 413)
+        self.assertIn("at most 48000 characters", json.loads(data)["error"])
+
     def test_a_state_past_the_cap_is_refused_with_the_number(self):
         cookie = self.login()
         big = {"state": "x" * (self.cp.SYSTEMONE_MAX_STATE + 1),

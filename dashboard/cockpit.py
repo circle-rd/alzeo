@@ -5468,7 +5468,10 @@ def served_model_name() -> str:
 # PROXY_BASE, with the same key job_smoke() uses.
 SYSTEMONE_CACHE = {"data": None, "ts": 0.0}
 SYSTEMONE_LOCK = threading.Lock()
-SYSTEMONE_MAX_STATE = 48_000        # the cockpit's own POST cap is 64 KiB for every route
+SYSTEMONE_MAX_STATE = 48_000        # characters, the same in every script: decide.js refuses past it too
+# the route's body: a character takes up to 6 bytes of JSON, and the questions beside the state. The 64 KiB of every
+# other route were 22,000 Chinese characters (found in an audit, 2026-11-30)
+SYSTEMONE_MAX_POST = 6 * SYSTEMONE_MAX_STATE + 65536
 # the availability probe: no state, so the proxy refuses it at the schema and no model runs
 SYSTEMONE_PROBE_BODY = json.dumps({"model": "jev-latest", "questions": {}}).encode()
 
@@ -9075,10 +9078,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raised = path in ("/api/image/edit", "/api/image/generate")
         video = path == "/api/video/generate"
         transcribe = path == "/api/transcribe"
-        cap = IMAGE_MAX_POST if raised else VIDEO_MAX_POST if video else TRANSCRIBE_MAX_POST if transcribe else 4096 if path == "/api/login" else 65536
+        cap = (IMAGE_MAX_POST if raised else VIDEO_MAX_POST if video else TRANSCRIBE_MAX_POST if transcribe
+               else SYSTEMONE_MAX_POST if path == "/api/systemone" else 4096 if path == "/api/login" else 65536)
         if length > cap:
             self.close_connection = True
-            self.send_json({"error": "body too large"}, 413)
+            self.send_json({"error": "body too large" + (f": at most {SYSTEMONE_MAX_STATE} characters of state, with its questions"
+                                                         if path == "/api/systemone" else "")}, 413)
             return self._linger()
         # Authenticate BEFORE reading the body, on every route but the login: a body is
         # read only for someone who may send one. Checked on the raised-cap routes alone,

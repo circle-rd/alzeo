@@ -238,6 +238,18 @@ class ADownloadCanBeStoppedFromTheDock(unittest.TestCase):
         self.assertEqual((r["disabled"], r["said"]), (False, True))
 
 
+class ASituationTooLongIsSaidBeforeItIsSent(unittest.TestCase):
+    def test_the_page_and_the_cockpit_hold_one_limit_in_characters(self):
+        cap = int(re.search(r"^SYSTEMONE_MAX_STATE = ([0-9_]+)", (pathlib.Path(__file__).resolve().parents[1] / "cockpit.py").read_text(), re.M).group(1))
+        r = run(self, r"""
+        s1Questions = [{id: 'q', type: 'noul', instructions: 'x'}];
+        const at = (ch, n) => { $('s1-state').value = ch.repeat(n); return s1Problem(); };
+        report({max: S1_MAX_STATE, ok: at('\u6f22', S1_MAX_STATE), astral: at('\u{1f600}', S1_MAX_STATE), over: at('\u6f22', S1_MAX_STATE + 1)});
+        """)
+        self.assertEqual((r["max"], r["ok"], r["astral"]), (cap, "", ""))
+        self.assertIn("48,001 characters", r["over"])
+
+
 class AStopSaysItStops(unittest.TestCase):
     """Issue #64 (2026-11-08, a user's capture on a wide screen): a Stop said "starting…" in the dock at the bottom
     right while systemctl stopped the lane, its toast "started", and its log "(no output yet)" after it had ended with
