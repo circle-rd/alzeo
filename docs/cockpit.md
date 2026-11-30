@@ -104,6 +104,10 @@ themes.
   and each step of its boot is read from its log under its
   own name (the Liquid AI LFM3 lane's: the checkpoint, the compile and the tuning of
   its NVFP4 kernels, the CUDA graphs, then its KV cache sized to its share).
+- **A start that says where it is, and when it barely moves.** See
+  [A start, watched](#a-start-watched): its usual time on this box and how many starts that is
+  the median of, what it reads from the disk and takes in memory, the last line of its log, and
+  a banner when nothing of it moves.
 - **Where a client sends its requests.** The Now view's "Connect a client" panel gives
   the OpenAI address (`http://<the address you opened the cockpit by>:30001/v1`) and the
   Anthropic one, the model that serves and where the key is, never the key itself, each
@@ -276,6 +280,52 @@ sudo rm -f /etc/systemd/system/qwen38-dashboard.service \
            /etc/sudoers.d/qwen38-cockpit /usr/local/bin/qwen38-pyspy-scheduler
 sudo systemctl daemon-reload
 ```
+
+## A start, watched
+
+Since v1.59.1 a lane that starts says more than its stage, in the Lanes and Now views, the head
+and the lane's own view. What it needs is read from files already there (the lane's cgroup,
+`/proc/meminfo`) and from the GPU panel's one nvidia-smi query: no process more.
+
+- **Its usual time.** The median of the starts this box recorded for that target, and how many
+  they are ("about 1 min 20 left (median of 12 starts)"). Past it, "at its usual time". Past a
+  quarter more than the median (30 s more on a short start), and more than every start recorded
+  but the slowest by a tenth, **longer than usual**: on the reference box, 26 of the 733 starts
+  of three months. With none recorded, the reference box's time stands in, and twice that
+  (two minutes more at the least) is long.
+- **What it does.** The bytes its container read from the disk and its checkpoint's size, the
+  memory taken since the start (and what the last start took once ready), both with their rate,
+  the GPU's use and power, and the last line of its log with its age (keys and tokens masked).
+- **Barely moving.** While its weights load: for a minute, no log line, under 4 MiB/s of disk,
+  of its own memory and of GPU memory, the GPU at rest, and either a fault beside it (the GPU's
+  clock held low, an Xid in the kernel log) or its usual time past. Each of these must have been
+  read: a box whose cgroups or nvidia-smi cannot be is told "longer than usual" at most. A
+  compile, a graph capture, a warm-up and the start guard's wait for memory are never said to
+  barely move. The red banner gives the facts unlike a start that served (the clock and what the
+  driver says limits it, Xid errors and refused allocations since this start, a driver or kernel
+  that is not the one this lane last started under, GPU memory another program holds, a slow
+  disk), a pace when there is one, and what to do, with two buttons: its journal, its stop.
+- **What a start leaves behind.** One that served is kept with its driver and kernel; one that
+  was stopped or died before is on its lane's card ("Last start: stopped after 7 min 33 s while
+  loading its weights, barely moving, NVIDIA driver 615.71.09") until one serves, and in the
+  timeline. Both are in `~/.config/qwen38/cockpit-history.json` under keys of their own, which
+  an older cockpit leaves as they are.
+
+The case it comes from, 2026-11-29 on the reference box: under NVIDIA driver 615.71.09 the
+Inkling 2 Mini lane sat in its weights for 7 min 33 s, then 6 min 41 s (232 s is usual), at
+3 MiB/s where a start under 595.99.02 loads at 155, the GPU at 942 MHz and 5 W with the reason
+bit 0x400 set, and the page said "about 0 s left". Under 595.99.02 the clock stayed at 942 MHz,
+with no reason given, until the box's power was cut for a minute; the weights loaded at their
+usual pace all the same. Replayed on what was recorded, the two starts are said within 40 s of
+their weights for the clock and 72 s for not moving; the seven normal starts of the same lanes
+under 595, and 306 weight loads and 16 days of serving of the month before, never.
+
+**The GPU's clock.** The Machine view says what the driver says limits the GPU's clock, by NVML's
+names (bit 0x400 is the reliability policy and 0x200 the board limit policy, named since NVML
+13.5; a bit with no name known is given by its number), the driver's version and the kernel's. At
+rest, idle and the software power cap, which a resting GB10 sets at 208 MHz, are not limits. A
+lane that loads or answers while the clock stays under 40 % of its maximum for half a minute gets
+an amber banner: a GB10 whose lane loads or serves reads 1,989 MHz at the least, capped at 2,000.
 
 ## The GPU clock cap
 

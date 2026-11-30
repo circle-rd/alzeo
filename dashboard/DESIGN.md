@@ -69,7 +69,8 @@ GET for the fallback path. Actions are POST with JSON, CSRF-protected.**
 
 | panel | source | notes |
 |---|---|---|
-| GPU power/temp | `nvidia-smi --query-gpu=power.draw,temperature.gpu` | memory.used/total are [N/A] on GB10; utilization.gpu can freeze stale (documented trap) |
+| GPU power/temp/clock/use, what limits the clock, driver | one `nvidia-smi --query-gpu=power.draw,temperature.gpu,clocks.current.graphics,utilization.gpu,clocks_event_reasons.active,driver_version,clocks.max.graphics` | memory.used/total are [N/A] on GB10; utilization.gpu can freeze stale (documented trap); an nvidia-smi without the last three is asked the first four |
+| A start's own disk and memory | its cgroup's `io.stat` and `memory.current` (`docker-<id>.scope`, or the unit's) | none on cgroup v1 or another driver: then nothing is said to stand still |
 | GPU processes | `nvidia-smi --query-compute-apps=pid,used_memory` | works |
 | Unified memory | `/proc/meminfo` (MemTotal/MemAvailable) | the real GB10 gauge |
 | CPU | `/proc/stat` deltas, per-core | |
