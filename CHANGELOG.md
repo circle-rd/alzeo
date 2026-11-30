@@ -1,6 +1,36 @@
 # Changelog
 
-## v1.59.1 (2026-11-25): opencode's free models in the Agent tab again
+## v1.59.1 (2026-11-30): keyframes reach the video lane, an empty seed is random, and opencode's free models again
+
+**Keyframes to video works again (#76).** Since v1.35.1 every "Keyframes to video" call ended in the lane's 500, "material
+source does not exist": the cockpit staged a call's frames in `~/.config/qwen38`, which the lane's unit shows it as an
+empty read-only tmpfs so that the serving key stays out of its reach. Each half was tested on its own. The frames are
+staged in `frames/`, in the lane's own folder, which the lane sees as it is: no bind, no change of the unit, and a lane
+already running takes the next call. A test reads the unit's masks against the path the call names. Proved in a systemd
+service carrying the rendered unit's directives, the pinned engine's own reader of a keyframe called by the cockpit's
+route: HTTP 500 before, 200 after (first and last, last alone, text only), nothing left on the disk, the key out of the
+lane's reach either way; the model itself was not run (its weights are not on the reference box at this time). Reported,
+diagnosed and first patched by EmilianoAndres. `install-video.sh --uninstall` and `uninstall.sh` take the folder away,
+and no longer keep the video or image lane's folder for a note of their own (`runtime-changed`) or an empty `outputs/`.
+
+**An empty seed is a random one (#77).** The Image and Video views say "empty is random", and the cockpit sent no seed:
+the engine then takes a constant, 42 on Qwen-Image 2.1 and MiniMax-H3, 0 on MiniMax-H3-Image (read from the classes of
+the pinned engines), so every try of a prompt made the same picture. The cockpit rolls one where none is asked for, on
+generations, edits and videos, and its answer carries it: the views say it under the image, in its history and under the
+video, so that a keeper can be made again. A seed typed goes as it is. The copied call, which goes straight to the lane,
+says what no seed does there, and the Image view refuses a seed past 2^53, as the Video view did. Proved on the image
+lane of the reference box (Qwen-Image 2.1, 512x512): on v1.59.0 two tries with an empty box gave the same bytes, on a
+generation and on an edit; now they differ, and the seed the answer says makes the first one again, byte for byte.
+Reported by EmilianoAndres.
+
+**The lanes go from the most capable model down** in the Now view's rack and the Lanes view: Flash-Next's three builds,
+Inkling 2 Mini, the 27B, Ornith, Super VL, Kolibri, Bolt, Liquid AI's two, then the images, the video and the speech
+recognizer. They were in the order they had come in, Inkling 2 Mini after a 1.7B model.
+
+**What the README says of what leaves the box** names opencode's hosted models, which the Agent tab lists (below), and
+ROADMAP.md says what shipped from v1.46 on.
+
+### opencode's free models in the Agent tab again
 
 On OpenCode 2, the Agent tab's model picker no longer listed opencode's own hosted provider and its free models
 (big-pickle and the others), which 1.x lists beside the box's lanes: from v1.56.0, the config install.sh generates for
