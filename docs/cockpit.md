@@ -157,10 +157,10 @@ themes.
   type blind into a terminal. Benchmarks are not among them: `./bench.sh` and
   `./bench-matrix.sh` run in a terminal (BENCHMARKS.md).
 - **Housekeeping.** Inventory of everything the repo ever put on the box and
-  what each item costs in bytes (read-only, from `./uninstall.sh --list`; the
-  reclaim commands are printed by `./uninstall.sh` once it has removed the
-  services, and by the installer for images an earlier version left, never run
-  from the page), the opencode integration state (limits per lane, default
+  what each item costs in bytes (read-only, every row of `./uninstall.sh --list`;
+  what takes room is deleted one item at a time from Library, **Storage** below;
+  `./uninstall.sh` removes the stack and prints the commands that reclaim the
+  rest), the opencode integration state (limits per lane, default
   model, launcher) with the one action that writes there, fitting those limits
   to the pool the engine actually booted with, and the repo itself (version,
   branch, head, a dirty working tree, whether a newer release is out, and a link to the release notes). There
@@ -181,10 +181,11 @@ themes.
   GGUF lane while it serves without being the boot lane sets the clients' limits for the window its unit starts with,
   `./switch-model.sh <target> --clients`, and nothing else: no unit, no boot, and opencode's default model stays.
 - **Storage (v1.51.0).** Library opens on each disk the stack uses: what is free, and what the models, Docker's
-  images (every project's, as `docker system df` counts them) and the lanes' runtimes hold there. The models are
-  counted on the disk each file really is (a repository folder can be a link to another disk), a blob that two
-  repositories share once. Everything that takes room has a Delete, each after a sheet that shows the server's plan:
-  - **A repository** of a cache the lanes read (a lane's checkpoint, a drafter, another model): what it frees on which
+  images (every project's, as `docker system df` counts them) and the lanes' runtimes, tables and caches hold there. The
+  models are counted on the disk each file really is (a repository folder can be a link to another disk), a blob that two
+  repositories share once. What takes room has a Delete, each after a sheet that shows the server's plan:
+  - **A repository** of a cache the lanes read (a lane's checkpoint, a drafter, another model), beside its name, with
+    every revision of it: what it frees on which
     disk, and, for each cached revision, whether the Hub still serves every file as it is here (the configs the
     installers rewrite, such as YaRN's `config.json`, read as rewritten here, the original kept beside them is what is
     compared). When it does not, the sheet names what would be lost and its button reads "Delete it anyway". A blob of
@@ -193,17 +194,32 @@ themes.
     again are named.
   - **An engine image**, with every name it has here (FP4-Local and Ornith run one image), by `docker rmi`, never `-f`:
     it frees the layers no other image has (docker's own count), and the sheet says whether its registry still serves
-    its digest, or its lane builds it here.
+    its digest, or its lane builds it here. One left by its lane's own tag alone (`qwen38-pinned:...`, what a `docker rmi`
+    of its digest leaves) is listed too.
   - **A lane's runtime** (the image, MiniMax-H3-Image and video lanes' venvs: only what its installer put there, as
     `uninstall.sh` removes it, since the lane's folder can be shared with other work; what the lane made, its
     `outputs/`, stays)
     and **the diffusion runtime's caches** of its first start: the lane's next Load builds it again, the next start
     writes them again.
+  - **A flash lane's table (v1.59.1)**: the flash lane's PLE table (47.7 GiB, in `PLE_DIR`, `~/flashnext-ple`), which its
+    launcher removes and writes again at each start, and the FP4-Local lane's copies of its n-gram table (32 GB, in
+    `~/flash-local-ple` or `FLASH_LOCAL_PLE_DIR`, when the cache is on another disk). Only the files that launcher removes
+    (`ple_table_*.bin` and their `.complete`) and the copies the lane lists (`.qwen38-ple-copies`) go: the folder can be
+    one of yours. The flash lane's next start writes its table again, and needs that room free then. FP4-Local's next
+    Load copies its table again, each file checked by its sha256; until then that lane does not start, and an update
+    leaves it so.
 
-  A Delete is refused while anything reads what it would remove: a lane that serves or starts with it, a running
+  Two kinds are listed with no Delete, and say why. A lane's **compile cache** (`~/.config/qwen38/<lane>-cache`, from
+  100 MiB up) is written by its engine as root, in its container: its row has the command that deletes it in a terminal,
+  with the lane stopped, to copy (`sudo find <the cache> -mindepth 1 ! -user <you> -delete`); the lane's next start builds
+  it again. The **speech lane**'s models and runtime have no Load to bring them back: `./install-speech.sh` does, as an
+  update does.
+
+  A Delete is refused while anything uses what it would remove: a lane that serves or starts with it, a running
   container (another project's too), a process whose command line names it, or that holds or maps one of its files (a
   checkpoint loaded by mmap keeps only its mapping), and for an
-  image any container that starts from it, a stopped one too. The job plans again when it is confirmed, asks the Hub
+  image any container that starts from it, a stopped one too; and while docker or systemd does not answer, as whether
+  something uses it is then not known. The job plans again when it is confirmed, asks the Hub
   or the registry again, and says the disk's free space after. A lane whose checkpoint, image or runtime went shows
   "not downloaded" or "not prepared", and its Load gets it back.
 

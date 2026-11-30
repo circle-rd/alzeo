@@ -81,7 +81,8 @@ internal disk.
   table where the cache is: given to `./install.sh`, `./install-flash-local.sh` or
   `./switch-model.sh flash-local`, the choice holds for every run after, a Load from the cockpit
   included, and `FLASH_LOCAL_PLE_DIR=` brings the default back. The copies go when the lane is
-  removed (`./install-flash-local.sh --uninstall`), and only they: the lane lists them in the folder
+  removed (`./install-flash-local.sh --uninstall`), or from the cockpit's Library with the lane kept (its
+  next Load copies them again, and an update does not), and only they: the lane lists them in the folder
   (`.qwen38-ple-copies`), so a folder of your own keeps your files.
 
 ## A USB SSD's own traps

@@ -27,7 +27,8 @@ where the runtime keeps its caches, summed for the parts that share a disk. Thos
 are written at the lane's first start and reused after: copies of 52 transformed DiT
 weights under `~/.cache/sglang/diffusion/host_spill` (11.2 GiB) and the video decoder's
 weights in its decode dtype under `~/.cache/sgl_diffusion/decode_dtype_store` (4.5 GiB).
-`uninstall.sh` lists both.
+`uninstall.sh --list` names both, and the cockpit's Library deletes them, with every diffusion lane
+stopped ("Diffusion caches of the first start").
 
 ## Switched to like the other lanes
 

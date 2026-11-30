@@ -291,7 +291,8 @@ first time, then `./switch-model.sh flash-local`. `--with-flash-local` installs 
 time and proves it, `--no-flash-local` leaves it out of that run, and `./install-flash-local.sh
 --uninstall` removes its unit, its caches, its patched template, its filter (kept while the Ornith 1.5 122B lane, which reads it too, is installed), its check of its files,
 its image's pin tag and the table's copies. The image and the checkpoint stay, and it prints how to
-delete them.
+delete them. The copies alone (32 GB) go from the cockpit's Library, with the lane kept: its card then asks
+for its Load, which makes them again, and an update leaves them to it.
 
 A start with its checkpoint or a copy of its table missing or not whole (a file the checkpoint's index
 names and the cache lacks, a copy empty or cut short) stays failed: its unit's check of its files

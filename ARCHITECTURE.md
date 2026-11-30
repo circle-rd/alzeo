@@ -43,8 +43,11 @@ config artifact, the `opencode.off` and `cockpit.off` markers, the cockpit state
 `cockpit-gpu-clock.json` while a GPU clock cap is kept, `wedge-*.txt` dumps), and unit backups (`*.bak-preupdate`). Outside it:
 systemd units in `/etc/systemd/system`, one sudoers file in
 `/etc/sudoers.d`, the pyspy forensics wrapper in `/usr/local/bin`, the `oc`
-launcher in `~/.local/bin`, and the two weight trees (HF cache, PLE dir).
-`./uninstall.sh --list` is the authoritative inventory of all of it.
+launcher in `~/.local/bin`, and what takes room: the HF cache, the flash lanes'
+tables (`PLE_DIR`, `~/flash-local-ple`), the image, video and speech lanes' folders
+(`~/.local/share/qwen38-*`) and the diffusion runtime's two caches under `~/.cache`.
+`./uninstall.sh --list` is the authoritative inventory of all of it, and the cockpit's
+Library deletes one item of it at a time (docs/cockpit.md, Storage).
 
 ## The parts, and the one job of each
 
