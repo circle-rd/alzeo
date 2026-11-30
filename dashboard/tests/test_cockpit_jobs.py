@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -437,11 +438,11 @@ class AJobThatOverrunsIsStoppedWhole(Base):
     cache under a job that said "failed", with the lock free for another switch (found in
     review, 2026-09-24)."""
 
-    def run_with_timeout(self, script, timeout=1.0, wait=20):
+    def run_with_timeout(self, script, timeout=1.0, wait=20, idle=None, action="t"):
         import threading
         pidfile = self.tmp / f"child-{time.time_ns()}.pid"
-        job = self.cp.Job("t", ["bash", "-c", script.replace("PIDFILE", str(pidfile))], timeout,
-                          params={}, fn=None, origin="test")
+        job = self.cp.Job(action, ["bash", "-c", script.replace("PIDFILE", str(pidfile))], timeout,
+                          params={}, fn=None, origin="test", **({"idle": idle} if idle else {}))
         self.assertTrue(self.cp.JOB_LOCK.acquire(timeout=10), "an earlier job still holds the lock")
         th = threading.Thread(target=self.cp.run_job, args=(job,), daemon=True)
         th.start()
@@ -486,6 +487,124 @@ class AJobThatOverrunsIsStoppedWhole(Base):
         self.assertFalse(th.is_alive())
         self.assertEqual((job.status, job.rc), ("done", 0))
         self.assertIn("fine", job.lines)
+
+    # The jobs that download are ended for not moving, not for taking long: 145 GB in 2 h asked 161 Mbit/s of a line
+    # (found in an audit, 2026-11-30). What moves is what the job's processes do, not what they print: a docker pull
+    # prints nothing for as long as a layer takes, a copy of a 33 GB table nothing at all.
+    def test_a_job_past_the_old_deadline_goes_on_while_it_moves(self):
+        job, th, _ = self.run_with_timeout("for i in 1 2 3 4 5 6; do sleep 0.4; echo $i; done", timeout=60, idle=1.5)
+        self.assertFalse(th.is_alive())
+        self.assertEqual((job.status, job.rc), ("done", 0), job.lines)
+
+    def test_a_silent_step_that_works_is_never_stopped(self):
+        for what, script in (("a copy, no line printed", "for i in $(seq 12); do head -c 300000 /dev/zero > PIDFILE; sleep 0.25; done"),
+                             ("a computation, no line printed", "python3 -c 'import time\nt = time.time()\nwhile time.time() - t < 3: pass'"),
+                             ("a client that only reads, as docker pull's does (the daemon is in no session of ours)",
+                              "mkfifo PIDFILE.f; setsid bash -c 'for i in $(seq 12); do printf x; sleep 0.25; done' > PIDFILE.f & cat PIDFILE.f > /dev/null")):
+            with self.subTest(what=what):
+                job, th, _ = self.run_with_timeout(script, timeout=60, idle=1.0)
+                self.assertFalse(th.is_alive())
+                self.assertEqual((job.status, job.rc), ("done", 0), job.lines)
+
+    def test_a_job_none_of_whose_processes_moves_is_stopped(self):
+        job, th, pidfile = self.run_with_timeout("sleep 300 & echo $! > PIDFILE; echo started; wait", timeout=60, idle=1.0)
+        self.assertFalse(th.is_alive(), "a job stuck for good held the one lock")
+        self.assertEqual(job.status, "failed")
+        self.assertTrue(any("nothing of it has moved for 1 s" in ln for ln in job.lines), job.lines)
+        time.sleep(0.3)
+        self.assertFalse(self.child_alive(pidfile))
+
+    def test_activity_that_cannot_be_read_is_not_idleness(self):
+        kept = self.cp.session_activity
+        self.cp.session_activity = lambda sid: None
+        self.addCleanup(setattr, self.cp, "session_activity", kept)
+        job, th, _ = self.run_with_timeout("sleep 2.5", timeout=60, idle=1.0)
+        self.assertEqual((job.status, job.rc), ("done", 0), job.lines)
+
+    def test_every_lane_comes_whole_on_a_50_mbit_line_within_its_jobs(self):
+        # the most a job downloads, in GiB, where each installer says it, on a line of 50 Mbit/s
+        text = {f: (REPO / f).read_text() for f in ("install.sh", "install-video.sh", "install-image-h3.sh", "install-flash-unsloth.sh",
+                                                    "install-flash-local.sh", "install-nemotron-super.sh", "install-kolibri.sh")}
+        one = lambda f, pat: int(re.search(pat, text[f], re.M).group(1))  # noqa: E731
+        gib = {"flash: its image and its checkpoint (prepare)": one("install.sh", r"^  NEED_GB=(\d+); DOCKER_NEED_GB") + 49,
+               "video": one("install-video.sh", r"^WEIGHTS_GB=(\d+)") + one("install-video.sh", r"RUNTIME_GB=(\d+)"),
+               "image-h3 and its encoder": one("install-image-h3.sh", r"^WEIGHTS_GB=(\d+)") + one("install-image-h3.sh", r"^ENCODER_GB=(\d+)")}
+        sizes = [int(s) for s in re.findall(r'^FLASH_UNSLOTH_(?:IQ3_)?PART\d+="[^"=]+=[0-9a-f]{64}:(\d+)"$', text["install-flash-unsloth.sh"], re.M)]
+        self.assertEqual(len(sizes), 8)
+        gib["flash-unsloth's two targets"] = sum(sizes) / 2**30
+        for action in ("switch", "fetch", "prepare"):
+            spec = self.cp.ACTIONS[action]
+            self.assertGreaterEqual(spec["idle"], 3600, "an hour with nothing moving")
+            for what, n in gib.items():
+                with self.subTest(action=action, what=what):
+                    self.assertLess(n * 2**30 * 8 / 50e6, spec["timeout"])
+
+
+class AJobThatDownloadsCanBeStopped(Base):
+    """The page's Stop: the jobs that download end their process group on it, what came is kept (2026-11-30). A switch
+    takes it until its checkpoint is in the cache: past that it rewrites the unit and moves the boot."""
+
+    child_alive = staticmethod(AJobThatOverrunsIsStoppedWhole.child_alive)
+    kill_child = staticmethod(AJobThatOverrunsIsStoppedWhole.kill_child)
+
+    def started(self, script, action):
+        import threading
+        pidfile = self.tmp / f"child-{time.time_ns()}.pid"
+        job = self.cp.Job(action, ["bash", "-c", script.replace("PIDFILE", str(pidfile))], 60, params={"target": "stock"}, origin="test", idle=30)
+        self.assertTrue(self.cp.JOB_LOCK.acquire(timeout=10))
+        self.cp.JOBS[job.id] = job
+        self.cp.JOB_CURRENT["id"] = job.id
+        th = threading.Thread(target=self.cp.run_job, args=(job,), daemon=True)
+        th.start()
+        self.addCleanup(self.kill_child, pidfile)
+        for _ in range(100):
+            if job.lines:
+                break
+            time.sleep(0.05)
+        return job, th, pidfile
+
+    SLEEPS = "sleep 300 & echo $! > PIDFILE; echo downloading; wait"
+
+    def test_the_jobs_that_download_stop_with_their_children(self):
+        for action in ("fetch", "prepare", "switch"):
+            with self.subTest(action=action):
+                job, th, pidfile = self.started(self.SLEEPS, action)
+                self.assertTrue(job.summary()["stoppable"])
+                self.assertEqual(self.cp.stop_job(job.id)[0], 202)
+                th.join(20)
+                self.assertFalse(th.is_alive())
+                self.assertEqual((job.status, job.result.get("stopped")), ("failed", True))
+                self.assertTrue(any("stopped from the cockpit" in ln for ln in job.lines), job.lines)
+                time.sleep(0.3)
+                self.assertFalse(self.child_alive(pidfile))
+                self.assertFalse(job.summary()["stoppable"])
+                self.assertEqual(self.cp.stop_job(job.id)[0], 409, "it has ended")
+
+    def test_a_switch_past_its_download_goes_to_its_end(self):
+        text = (REPO / "switch-model.sh").read_text()
+        fetched = text[text.index("fetched(){"):text.index("\n}\n", text.index("fetched(){")) + 3]
+        job, th, pidfile = self.started(f"sleep 300 & echo $! > PIDFILE; echo verifying\nFETCH_ONLY=0\n{fetched}fetched 'org/model @ abc'\nwait", "switch")
+        for _ in range(100):
+            if any("is in the cache; switching" in ln for ln in job.lines):
+                break
+            time.sleep(0.05)
+        self.assertFalse(job.summary()["stoppable"], job.lines)
+        code, out = self.cp.stop_job(job.id)
+        self.assertEqual(code, 409)
+        self.assertIn("rewrites", out["error"])
+        self.assertTrue(th.is_alive())
+        self.kill_child(pidfile)
+        th.join(20)
+
+    def test_the_other_jobs_are_not_stopped(self):
+        job, th, pidfile = self.started(self.SLEEPS, "unit")
+        self.assertFalse(job.summary()["stoppable"])
+        self.assertEqual(self.cp.stop_job(job.id)[0], 409)
+        self.assertEqual(self.cp.stop_job("0" * 16)[0], 404)
+        self.assertTrue(th.is_alive())
+        self.kill_child(pidfile)
+        th.join(20)
+
 
 class _Nothing:
     def __enter__(self):

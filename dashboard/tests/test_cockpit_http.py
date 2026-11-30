@@ -398,6 +398,14 @@ class Csrf(Base):
                             cookie=cookie)
         self.assertEqual(st, 403)
 
+    def test_a_jobs_stop_asks_a_session_and_its_token(self):
+        self.assertEqual(self.req("POST", "/api/job/stop", {"id": "0" * 16})[0], 401)
+        cookie = self.login()
+        self.assertEqual(self.req("POST", "/api/job/stop", {"id": "0" * 16}, cookie=cookie)[0], 403)
+        token = json.loads(self.req("POST", "/api/csrf", {}, cookie=cookie)[2])["token"]
+        st, _, data = self.req("POST", "/api/job/stop", {"id": "0" * 16, "csrf": token}, cookie=cookie)
+        self.assertEqual((st, json.loads(data)), (404, {"error": "no such job"}))
+
     def test_bad_json_on_a_mutating_post_is_a_400_not_an_action(self):
         cookie = self.login()
         st, _, _ = self.req("POST", "/api/action", raw_body=b"{",

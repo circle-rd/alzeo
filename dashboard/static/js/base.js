@@ -1283,7 +1283,8 @@ function waitJob(id, onTick){
       const j = F.job || {};
       const cur = j.current, found = (j.recent || []).find(x => x.id === id);
       if (found && (!cur || cur.id !== id)){
-        return resolve(found.status === 'done' ? {ok: true} : {ok: false, why: `failed${found.rc != null ? ' with exit code ' + found.rc : ''}`});
+        return resolve(found.status === 'done' ? {ok: true} : {ok: false, why: (found.result || {}).stopped ? 'was stopped'
+          : `failed${found.rc != null ? ' with exit code ' + found.rc : ''}`});
       }
       if (cur && cur.id === id){
         gone = null;
@@ -1305,7 +1306,7 @@ function waitFor(pred, timeoutMs){
 }
 
 // ── the dock: the job running now, from every view and every browser ─────────
-let dockPinned = false, dockHidden = null, lastFinished;
+let dockPinned = false, dockHidden = null, lastFinished, stopAsked = null;
 const JOBLINES = {id: null, lines: [], final: null, read: null};
 // A job that prints nothing, like systemctl, said "starting…" under "Stop 27B" while it stopped the lane, and its log
 // "(no output yet)" after it had ended (issue #64): it says what it does in its own verb, and its log the command first
@@ -1332,6 +1333,7 @@ function renderJob(d){
     dock.className = 'dock'; $('dock-lamp').className = 'lamp warn live';
     setText('dock-what', describeJob(cur)); setText('dock-time', fmtDur(cur.elapsed));
     show('dock-bar', true);
+    $('dock-stop').disabled = stopAsked === cur.id;
     if (JOBLINES.id !== cur.id){ JOBLINES.id = cur.id; JOBLINES.lines = []; }
     if (cur.lines && cur.lines.length) JOBLINES.lines = cur.lines;
     setText('dock-last', JOBLINES.lines.length ? JOBLINES.lines[JOBLINES.lines.length - 1] : jobDoing(cur));
@@ -1342,7 +1344,7 @@ function renderJob(d){
       dock.className = 'dock ' + (ok ? 'done' : 'failed'); $('dock-lamp').className = 'lamp ' + (ok ? 'ok' : 'err');
       setText('dock-what', describeJob(recent)); setText('dock-time', fmtDur(recent.elapsed)); show('dock-bar', false);
       const r = recent.result || {};
-      setText('dock-last', r.reply ? `reply: ${r.reply}` : r.path ? `written: ${r.path}` : r.reason === 'busy' ? 'the engine refused: requests still running'
+      setText('dock-last', r.stopped ? 'stopped: what came is kept, and starting it again goes on from there' : r.reply ? `reply: ${r.reply}` : r.path ? `written: ${r.path}` : r.reason === 'busy' ? 'the engine refused: requests still running'
         : ok ? (recent.argv ? `finished, exit code ${recent.rc}` : 'finished') : `failed${recent.rc != null ? ` (exit code ${recent.rc})` : ''}: open the log`);
       if (JOBLINES.id !== recent.id){ JOBLINES.id = recent.id; JOBLINES.lines = []; }
       // its last lines are fetched once it ended: the running snapshot stops short of the end
@@ -1353,6 +1355,7 @@ function renderJob(d){
       else if (lastFinished !== recent.id){ lastFinished = recent.id; (HANDLERS.job_finished || []).forEach(f => { try { f(recent); } catch { /* isolated */ } }); }
     }
   }
+  show('dock-stop', !!(cur && cur.stoppable));
   dock.hidden = !showIt;
   renderPip();
   setText('dock-pre', jobLog(shown, JOBLINES.lines, !cur));
@@ -1763,6 +1766,15 @@ function wireShell(){
     const pre = $('dock-pre'), open = pre.hidden; pre.hidden = !open; dockPinned = open;
     $('dock-log').setAttribute('aria-expanded', String(open)); setText($('dock-log'), open ? 'Hide log' : 'Log');
     if (open && JOBLINES.id) fetchJobLines(JOBLINES.id);
+  });
+  $('dock-stop').addEventListener('click', async () => {
+    const id = ((F.job || {}).current || {}).id;
+    if (!id || stopAsked === id) return;
+    stopAsked = id; $('dock-stop').disabled = true;
+    let why = '';
+    try { const r = await postJSON('/api/job/stop', {id}); if (!r.ok) why = r.out.error || 'HTTP ' + r.status; }
+    catch (e){ why = e.message; }
+    if (why){ stopAsked = null; $('dock-stop').disabled = false; toast('Not stopped: ' + why, 'err'); }
   });
   $('dock-close').addEventListener('click', () => {
     const j = F.job || {}; dockHidden = (j.current || (j.recent || [])[0] || {}).id || null; dockPinned = false; $('dock').hidden = true;

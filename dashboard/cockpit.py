@@ -4827,6 +4827,13 @@ def _lane_unit_texts() -> list[str]:
     return texts
 
 
+# The jobs that download (a switch, a Download, a preparation) are ended for not moving, not for taking long: once none
+# of their processes has done anything for JOB_IDLE_S (session_activity), and at JOB_CAP_S whatever they do. Their
+# deadline was a time, 30 min, then 2 h for a checkpoint and 3 with an image: the video lane's 145 GB in 2 h asked
+# 161 Mbit/s of a line, and the person read "failed" over a download that went well (2026-11-30). An hour, since a step
+# may say nothing for long (a layer of an image, a copy of 33 GB, a pip install); a day is 25 Mbit/s for the heaviest.
+JOB_IDLE_S, JOB_CAP_S = 3600, 86400
+
 ACTIONS = {
     # systemd control (privileged: requires the sudoers drop-in, see
     # dashboard/sudoers-cockpit.template)
@@ -4863,11 +4870,10 @@ ACTIONS = {
                               "flash-unsloth", "flash-unsloth-iq3", "image-h3", "transcribe", "lfm25", "lfm3",
                               "inkling"]},
         "argv": lambda p: ["bash", str(REPO_DIR / "switch-model.sh"), p["target"]],
-        # A switch can download a whole checkpoint: 124 GB for flash take about 23 min at
-        # the 89 MB/s the reference box gets, so 30 min failed it on any slower link, and
-        # the download went on after the job said "failed" (found in review, 2026-09-24).
-        # Past the timeout the job's whole process group is stopped (run_job).
-        "timeout": 7200,
+        # A switch can download a whole checkpoint (JOB_IDLE_S). Past its deadline the job's
+        # whole process group is stopped (run_job): the download went on after the job said
+        # "failed" (found in review, 2026-09-24).
+        "timeout": JOB_CAP_S, "idle": JOB_IDLE_S,
     },
     # engine cache flush (harmless, engine-level)
     "flush_cache": {
@@ -4934,7 +4940,7 @@ ACTIONS["fetch"] = {
     "danger": "low",
     "params": {"target": ACTIONS["switch"]["params"]["target"]},
     "argv": lambda p: ["bash", str(REPO_DIR / "switch-model.sh"), p["target"], "--fetch"],
-    "timeout": 7200,
+    "timeout": JOB_CAP_S, "idle": JOB_IDLE_S,
 }
 # The clients of a lane that follow its unit's window (switch-model.sh <target> --clients: opencode, and through its
 # config pi and claude-local), set for the window of its unit in place and nothing else. The Load of such a lane that
@@ -4992,11 +4998,9 @@ ACTIONS["prepare"] = {
     "params": {"target": ACTIONS["switch"]["params"]["target"]},
     "argv": lambda p: ["bash", str(REPO_DIR / "prepare-lane.sh"), target_lane(p["target"])]
                       + ([p["target"]] if target_lane(p["target"]) in ("flash", "27b") else []),
-    # The flash lane's image (15 GB) and its checkpoint (up to 136 GB) in one job: the switch's
-    # 7200 s are for a checkpoint alone, and 5400 failed a first Load under about 30 MB/s
-    # (found in review, 2026-10-15). Past it the job's process group is stopped (run_job); a
-    # Load again resumes what came.
-    "timeout": 10800,
+    # The flash lane's image (15 GB) and its checkpoint (up to 136 GB) in one job. Past its
+    # deadline the job's process group is stopped (run_job); a Load again resumes what came.
+    "timeout": JOB_CAP_S, "idle": JOB_IDLE_S,
 }
 
 
@@ -5150,9 +5154,13 @@ def target_unit(target: str) -> Path:
     return UNIT_PATHS["qwen38-sglang.service"]
 
 
+# the line switch-model.sh prints once its checkpoint is in the cache (its fetched())
+SWITCHING = "is in the cache; switching"
+
+
 class Job:
     def __init__(self, action: str, argv: list[str] | None, timeout: float,
-                 params: dict | None = None, fn=None, origin: str = "ui"):
+                 params: dict | None = None, fn=None, origin: str = "ui", idle: float | None = None):
         self.id = secrets.token_hex(8)
         self.action = action
         self.argv = argv
@@ -5160,6 +5168,9 @@ class Job:
         self.params = params or {}
         self.origin = origin             # ui | autoheal | autofit | zombie | boot (the GPU clock cap)
         self.timeout = timeout
+        self.idle = idle                 # seconds with nothing of it moving after which it is ended; None: its timeout alone
+        self.end = None                  # ends its process group, saying why, while it has one (run_job)
+        self.committed = False           # a switch past its download: it rewrites the unit and moves the boot
         self.lines: list[str] = []
         self.status = "running"
         self.rc: int | None = None
@@ -5167,7 +5178,14 @@ class Job:
         self.ended: float | None = None
         self.result: dict = {}
 
+    @property
+    def stoppable(self) -> bool:
+        """What the page's Stop ends: a job that downloads, whose re-run resumes what came, until it changes the box."""
+        return self.action in ("fetch", "prepare", "switch") and self.end is not None and not self.committed
+
     def append(self, line: str):
+        if self.action == "switch" and line.endswith(SWITCHING):
+            self.committed = True
         self.lines.append(line[:500])
         if len(self.lines) > 2000:  # bounded memory, always
             del self.lines[:500]
@@ -5176,7 +5194,7 @@ class Job:
         d = {"id": self.id, "action": self.action, "params": self.params, "origin": self.origin,
              "status": self.status, "rc": self.rc, "started": self.started, "ended": self.ended,
              "elapsed": round((self.ended or time.time()) - self.started, 1),
-             "argv": self.argv, "result": self.result, "dry_run": DRY_RUN}
+             "argv": self.argv, "result": self.result, "dry_run": DRY_RUN, "stoppable": self.stoppable}
         if tail:
             d["lines"] = self.lines[-tail:]
         return d
@@ -5254,6 +5272,47 @@ def _end_group(proc, grace: float = 10.0) -> str:
     return f"killed (SIGKILL after {grace:.0f} s)"
 
 
+def session_activity(sid: int):
+    """What the processes of a job's session have done so far, to tell a job that moves from one that is stuck: their CPU
+    time and the bytes they read and wrote. Its lines would not say it: a docker pull prints none for as long as a layer
+    takes, while its client reads the daemon's progress. None when no process can be read, which is not known, not idle."""
+    seen = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                st = f.read().rpartition(")")[2].split()
+            if int(st[3]) != sid:
+                continue
+            cpu, io = st[11:15], ""
+            try:
+                with open(f"/proc/{pid}/io") as f:
+                    io = f.read()
+            except OSError:
+                pass                      # a root process (sudo): its CPU time alone is readable
+            seen[pid] = (cpu, io)
+        except (OSError, ValueError, IndexError):
+            continue
+    return seen or None
+
+
+def stop_job(job_id: str) -> tuple[int, dict]:
+    """The page's Stop on the running job: its process group is ended (run_job's way past a deadline), by a thread, as it
+    may take the group's 10 s to go."""
+    job = JOBS.get(job_id)
+    if job is None:
+        return 404, {"error": "no such job"}
+    end = job.end
+    if job.status != "running" or end is None:
+        return 409, {"error": "this job has ended"}
+    if not job.stoppable:
+        return 409, {"error": "its download is done and it rewrites the lane's unit now: it goes to its end" if job.committed
+                     else "this action is not one that can be stopped"}
+    audit({"kind": "job_stop", "action": job.action, "id": job.id})
+    job.result = {"ok": False, "stopped": True}
+    threading.Thread(target=end, args=("stopped from the cockpit",), daemon=True).start()
+    return 202, {"ok": True}
+
+
 def run_job(job: Job):
     status = "failed"
     recovery = None                       # (unit, its run) of a recovery restart this job marks (decision 1049)
@@ -5300,9 +5359,9 @@ def run_job(job: Job):
                                     stderr=subprocess.STDOUT, text=True,
                                     cwd=str(REPO_DIR), start_new_session=True)
             assert proc.stdout is not None
-            expired = threading.Event()
+            expired, over = threading.Event(), threading.Event()
 
-            def expire():
+            def expire(why):
                 proc.poll()               # a leader that just ended is not a timeout
                 try:
                     os.killpg(proc.pid, 0)
@@ -5311,16 +5370,29 @@ def run_job(job: Job):
                 except PermissionError:
                     pass
                 expired.set()
-                job.append(f"[cockpit] job timeout after {job.timeout:.0f} s: stopping its process group")
+                job.append(f"[cockpit] {why}: stopping its process group")
                 job.append(f"[cockpit] {_end_group(proc)}")
-            timer = threading.Timer(job.timeout, expire)
-            timer.daemon = True
-            timer.start()
+
+            def watch():
+                deadline = time.monotonic() + job.timeout
+                seen, moved = None, time.monotonic()
+                while not over.wait(max(0.0, min(deadline - time.monotonic(), job.idle / 20 if job.idle else job.timeout))):
+                    now = time.monotonic()
+                    if now >= deadline:
+                        return expire(f"job timeout after {job.timeout:.0f} s")
+                    does = session_activity(proc.pid) if job.idle else None
+                    if does is None or does != seen:
+                        seen, moved = does, now
+                    elif now - moved >= job.idle:
+                        return expire(f"nothing of it has moved for {job.idle:.0f} s (no processor time, no byte read or written)")
+            job.end = expire
+            threading.Thread(target=watch, daemon=True).start()
             try:
                 for line in proc.stdout:
                     job.append(line.rstrip())
             finally:
-                timer.cancel()
+                job.end = None
+                over.set()
                 proc.stdout.close()
             job.rc = proc.wait(timeout=30)
             status = "done" if job.rc == 0 and not expired.is_set() else "failed"
@@ -8262,7 +8334,7 @@ def start_action(name: str, params: dict, origin: str = "ui") -> tuple[int, dict
                                 + (f": {cur.action}" if cur else "") + "; wait for it to finish"}
     try:
         argv = spec["argv"](clean) if spec["argv"] else None
-        job = Job(name, argv, spec["timeout"], params=clean, fn=JOB_FUNCS.get(name), origin=origin)
+        job = Job(name, argv, spec["timeout"], params=clean, fn=JOB_FUNCS.get(name), origin=origin, idle=spec.get("idle"))
         with JOBS_MUTEX:
             JOBS[job.id] = job
             JOB_CURRENT["id"] = job.id
@@ -9064,6 +9136,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/action":
             code, out = start_action(str(payload.get("name", "")),
                                      payload.get("params") or {})
+            return self.send_json(out, code)
+        if path == "/api/job/stop":
+            code, out = stop_job(str(payload.get("id", "")))
             return self.send_json(out, code)
         if path == "/api/systemone":
             code, out = systemone_call(payload)

@@ -89,7 +89,9 @@ case "${2:-}" in
   *) die "unknown option: $2 (the options are --fetch, and --clients for flash-local, flash-unsloth and flash-unsloth-iq3)" ;;
 esac
 fetched(){  # $1 what: in --fetch mode the checkpoint is in the cache, and the run ends here
-  [ "$FETCH_ONLY" -eq 1 ] || return 0
+  # The cockpit offers to stop a switch until this line (its Job.committed): past it the unit is rewritten and
+  # the boot moved, and a switch stopped between the two leaves a box with no lane at boot.
+  if [ "$FETCH_ONLY" -eq 0 ]; then echo "── $1 is in the cache; switching"; return 0; fi
   printf '\n\033[1;32m── %s is in the cache; nothing else was changed (--fetch)\033[0m\n' "$1"
   exit 0
 }

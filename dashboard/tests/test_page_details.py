@@ -196,6 +196,48 @@ class AFinishedJobsLogIsReadToItsEnd(unittest.TestCase):
         self.assertTrue(r["shown"])
 
 
+class ADownloadCanBeStoppedFromTheDock(unittest.TestCase):
+    """A download is no longer ended for taking long (2026-11-30), so the dock offers to stop one: while the job says it can
+    be (the server's word: a switch past its download goes to its end)."""
+
+    JOB = """const job = (status, extra) => Object.assign({id: 'j4', action: 'fetch', params: {target: 'flash'}, status,
+            argv: ['bash', '/r/switch-model.sh', 'flash', '--fetch'], lines: ['downloading'], started: Date.now() / 1000 - 9, elapsed: 9}, extra || {});"""
+
+    def test_stop_shows_for_a_job_that_can_be_and_sends_its_id_once(self):
+        r = run(self, self.JOB + r"""
+        const sent = [];
+        let answer = __response(202, {ok: true});
+        __fetch = async (url, init) => { if (url === '/api/csrf') return __response(200, {token: 't'});
+          if (url === '/api/job/stop'){ sent.push(JSON.parse(init.body)); return answer; } return __response(200, {}); };
+        feed({job: {current: job('running', {stoppable: false}), recent: []}});
+        const hidden = $('dock-stop').hidden;
+        feed({job: {current: job('running', {stoppable: true}), recent: []}});
+        const shown = !$('dock-stop').hidden;
+        $('dock-stop').click();
+        const asked = $('dock-stop').disabled;
+        $('dock-stop').click();
+        await __settle();
+        feed({job: {current: job('running', {stoppable: true}), recent: []}});
+        const still = $('dock-stop').disabled;
+        feed({job: {current: null, recent: [job('failed', {rc: -15, ended: Date.now() / 1000, result: {ok: false, stopped: true}, stoppable: false})]}});
+        report({hidden, shown, asked, still, sent, after: $('dock-stop').hidden, last: txt('dock-last')});
+        """)
+        self.assertEqual((r["hidden"], r["shown"], r["asked"], r["still"], r["after"]), (True, True, True, True, True))
+        self.assertEqual([s["id"] for s in r["sent"]], ["j4"])
+        self.assertEqual(r["last"], "stopped: what came is kept, and starting it again goes on from there")
+
+    def test_a_refusal_is_said_and_the_button_comes_back(self):
+        r = run(self, self.JOB + r"""
+        __fetch = async url => url === '/api/csrf' ? __response(200, {token: 't'})
+          : url === '/api/job/stop' ? __response(409, {error: 'its download is done'}) : __response(200, {});
+        feed({job: {current: job('running', {stoppable: true}), recent: []}});
+        $('dock-stop').click();
+        await __settle();
+        report({disabled: $('dock-stop').disabled, said: document.body.textContent.includes('its download is done')});
+        """)
+        self.assertEqual((r["disabled"], r["said"]), (False, True))
+
+
 class AStopSaysItStops(unittest.TestCase):
     """Issue #64 (2026-11-08, a user's capture on a wide screen): a Stop said "starting…" in the dock at the bottom
     right while systemctl stopped the lane, its toast "started", and its log "(no output yet)" after it had ended with
