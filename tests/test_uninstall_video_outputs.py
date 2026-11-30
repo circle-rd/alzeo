@@ -43,47 +43,45 @@ def run(files, block=BLOCK):
 
 
 class TheVideoLanesFolderGoesWithIt(unittest.TestCase):
-    block = BLOCK
+    """By uninstall.sh, and by install-video.sh's own --uninstall."""
 
-    def run_block(self, files):
-        return run(files, self.block)
+    def each(self, files):
+        for name, block in (("uninstall.sh", BLOCK), ("install-video.sh", IV_BLOCK)):
+            with self.subTest(script=name):
+                yield run(files, block)
 
     def test_a_lane_never_loaded_leaves_nothing(self):
-        d, out = self.run_block(["outputs/"])
-        self.assertFalse(d.exists(), out)
-        self.assertNotIn("kept", out)
-        self.assertIn("BLOCK-END", out)
+        for d, out in self.each(["outputs/"]):
+            self.assertFalse(d.exists(), out)
+            self.assertNotIn("kept", out)
+            self.assertIn("BLOCK-END", out)
 
     def test_a_lane_used_and_removed_leaves_nothing_of_its_own(self):
-        d, out = self.run_block(["outputs/", "venv/bin/python", "sglang/setup.py", "sglang-wheel", "sglang-source",
-                                 "runtime-changed", "frames/"])
-        self.assertFalse(d.exists(), out)
-        self.assertNotIn("kept", out)
+        for d, out in self.each(["outputs/", "venv/bin/python", "sglang/setup.py", "sglang-wheel", "sglang-source",
+                                 "runtime-changed", "frames/"]):
+            self.assertFalse(d.exists(), out)
+            self.assertNotIn("kept", out)
 
     def test_the_keyframes_of_a_call_that_died_go_and_nothing_else_there(self):
         """frames/ is the cockpit's (#76): its files go by the name it gives them."""
-        d, out = self.run_block(["outputs/", "frames/qwen38-first-frame-x1.png", "frames/qwen38-last-frame-x2.png"])
-        self.assertFalse(d.exists(), out)
-        d, out = self.run_block(["outputs/", "frames/qwen38-first-frame-x1.png", "frames/mine.png"])
-        self.assertEqual(["mine.png"], [p.name for p in (d / "frames").iterdir()])
-        self.assertIn(f"kept {d}: it holds files the video lane did not put there", out)
+        for d, out in self.each(["outputs/", "frames/qwen38-first-frame-x1.png", "frames/qwen38-last-frame-x2.png"]):
+            self.assertFalse(d.exists(), out)
+        for d, out in self.each(["outputs/", "frames/qwen38-first-frame-x1.png", "frames/mine.png"]):
+            self.assertEqual(["mine.png"], [p.name for p in (d / "frames").iterdir()])
+            self.assertIn(f"kept {d}: it holds files the video lane did not put there", out)
 
     def test_the_videos_it_made_stay_and_are_said_to(self):
-        d, out = self.run_block(["outputs/clip.mp4", "venv/bin/python"])
-        self.assertTrue((d / "outputs/clip.mp4").exists())
-        self.assertFalse((d / "venv").exists())
-        self.assertIn(f"kept {d}/outputs: the videos the lane generated (delete them by hand: rm -r {d}/outputs)", out)
-        self.assertNotIn("did not put there", out)
+        for d, out in self.each(["outputs/clip.mp4", "venv/bin/python"]):
+            self.assertTrue((d / "outputs/clip.mp4").exists())
+            self.assertFalse((d / "venv").exists())
+            self.assertIn(f"kept {d}/outputs: the videos the lane generated (delete them by hand: rm -r {d}/outputs)", out)
+            self.assertNotIn("did not put there", out)
 
     def test_a_file_of_someone_else_keeps_the_folder_said_as_such(self):
-        d, out = self.run_block(["outputs/", "notes.txt"])
-        self.assertTrue((d / "notes.txt").exists())
-        self.assertFalse((d / "outputs").exists())
-        self.assertIn(f"kept {d}: it holds files the video lane did not put there", out)
-
-
-class TheInstallersOwnUninstallToo(TheVideoLanesFolderGoesWithIt):
-    block = IV_BLOCK
+        for d, out in self.each(["outputs/", "notes.txt"]):
+            self.assertTrue((d / "notes.txt").exists())
+            self.assertFalse((d / "outputs").exists())
+            self.assertIn(f"kept {d}: it holds files the video lane did not put there", out)
 
 
 class TheImageLanesFolderGoesWithIt(unittest.TestCase):

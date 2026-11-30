@@ -144,6 +144,8 @@ class TheEngineGetsThem(Base):
         threading.Thread(target=engine.serve_forever, daemon=True).start()
         cls.addClassCleanup(engine.server_close)
         cls.addClassCleanup(engine.shutdown)
+        saved = dict(os.environ)            # before its own are set: Base's copy is of these
+        cls.addClassCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
         os.environ.update(UPSTREAM=f"http://127.0.0.1:{engine.server_port}", PROXY_HOLD_UNITS="", QWEN38_UPSTREAM_API_KEY="k" * 20)
         super().setUpClass()
         cls.journal = []

@@ -130,7 +130,7 @@ def run_suite(cmds, cwd):
 # one. The numbers are what was measured on 2026-09-10, minus a small margin for
 # the equivalent mutants any walk of this kind produces.
 TARGETS = {
-    "dashboard/lifecycle.py": ("python3 dashboard/tests/test_lifecycle.py;python3 dashboard/tests/test_boot_watch.py", 91.0),
+    "dashboard/lifecycle.py": ("python3 dashboard/tests/test_lifecycle.py;python3 dashboard/tests/test_boot_watch.py", 95.0),
     "dashboard/recipes.py": ("python3 dashboard/tests/test_recipes.py", 79.0),
 }
 
