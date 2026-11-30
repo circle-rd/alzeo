@@ -306,7 +306,7 @@ PY
 }
 TABLE_MOUNTS=""
 lane_table(){  # $1 copy: make the copies whole first; mounts: only name the copies already there
-  local rc=0
+  local rc=0 named
   if [ "$1" = copy ]; then
     python3 "$HERE/ple-table.py" "$HF_CACHE" "$MODEL" "$MODEL_REV" --home "$HOME" "${TABLE_DIR_ARG[@]}" copy \
       || die "the n-gram table could not be put on the home directory's disk (the lines above say why)"
@@ -315,8 +315,19 @@ lane_table(){  # $1 copy: make the copies whole first; mounts: only name the cop
   case "$rc" in
     0) ;;
     2) TABLE_MOUNTS="" ;;   # no checkpoint in the cache yet
-    *) TABLE_MOUNTS=""
-       echo "NOTE: the n-gram table's copies are not all there: the lane reads the table from the cache's disk until its next Load (or ./switch-model.sh flash-local) makes them" ;;
+    *) # Copies the unit in place mounts, and that went since (deleted from the cockpit's Library, or by hand): it keeps
+       # naming them. Its start says what it lacks, and its Load copies them again. Rendered without them, the unit
+       # lacked nothing: the lane read its table from the cache's disk with no word of it, five times slower from a USB
+       # SSD, and the Load of a lane already at boot, which only starts a unit that lacks nothing, never made them again
+       # (found with discussion 78, 2026-11-30).
+       named="$(python3 "$HERE/ple-table.py" "$HF_CACHE" "$MODEL" "$MODEL_REV" --home "$HOME" "${TABLE_DIR_ARG[@]}" named 2>/dev/null || true)"
+       if [ -n "$named" ] && grep -qsF -- "$named" "$INSTALLED"; then
+         TABLE_MOUNTS="$named"
+         echo "NOTE: the n-gram table's copies this lane reads are not all there any more: it does not start until its next Load (or ./switch-model.sh flash-local) copies them again, about $FLASH_LOCAL_TABLE_GB GB"
+       else
+         TABLE_MOUNTS=""
+         echo "NOTE: the n-gram table's copies are not all there: the lane reads the table from the cache's disk until its next Load (or ./switch-model.sh flash-local) makes them"
+       fi ;;
   esac
 }
 

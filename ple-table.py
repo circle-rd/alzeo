@@ -15,6 +15,7 @@ over the cache's own, file by file. The cache itself is never touched.
     ple-table.py HF_CACHE REPO REV --home HOME [--dir DIR] plan     what goes where, in bytes
     ple-table.py HF_CACHE REPO REV --home HOME [--dir DIR] copy     make the copies whole
     ple-table.py HF_CACHE REPO REV --home HOME [--dir DIR] mounts   the unit's -v arguments, one line
+    ple-table.py HF_CACHE REPO REV --home HOME [--dir DIR] named    the same line, the copies there or not
     ple-table.py HF_CACHE REPO REV --home HOME [--dir DIR] check    the folder refused or not, no checkpoint needed
     ple-table.py HF_CACHE REPO REV --home HOME [--dir DIR] --need-gb N room
                                                                    the copies' room on their disk, before any download
@@ -186,7 +187,7 @@ def main() -> None:
     ap.add_argument("--home", required=True)
     ap.add_argument("--dir", default="")
     ap.add_argument("--need-gb", type=int, default=0)
-    ap.add_argument("action", choices=("plan", "copy", "mounts", "check", "room"))
+    ap.add_argument("action", choices=("plan", "copy", "mounts", "named", "check", "room"))
     args = ap.parse_args()
     repo_dir = pathlib.Path(args.hf_cache) / "hub" / ("models--" + args.repo.replace("/", "--"))
     if args.action == "check":
@@ -212,11 +213,11 @@ def main() -> None:
         missing = sum(b.stat().st_size for _, b in files if not whole_copy(folder / b.name, b))
         print(f"copies: {len(files)} files, {total} bytes, {missing} to copy into {folder}")
         return
-    if args.action == "mounts":
+    if args.action in ("mounts", "named"):
         if folder is None:
             return
         absent = [b.name for _, b in files if not whole_copy(folder / b.name, b)]
-        if absent:
+        if absent and args.action == "mounts":
             print(f"{len(absent)} copies are not in {folder}: run the copy first", file=sys.stderr)
             sys.exit(1)
         mount = f"{CONTAINER_HUB}/{repo_dir.name}/blobs"

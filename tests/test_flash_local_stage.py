@@ -706,6 +706,78 @@ class TheEffortARequestThatNamesNoneGets(unittest.TestCase):
         self.assertEqual((rc, self.choice.read_text()), (0, "xhigh\n"), out)
 
 
+class CopiesDeletedAreTheLoadsToMakeAgain(unittest.TestCase):
+    """The cockpit's Library deletes the lane's copies of its n-gram table (2026-11-30, discussion 78). --units-only, which
+    every update runs, rendered the unit without them: the lane read its table from the cache's disk with no word of it,
+    five times slower from a USB SSD, and the Load of a lane already at boot, which only starts a unit that lacks
+    nothing, never made them again; an update with the room copied 32 GB back instead. The unit keeps naming the copies
+    it read, lanes.sh's unit_needs says they are missing, and the lane's Load (its --stage) makes them again."""
+
+    run_lines = TheEffortARequestThatNamesNoneGets.run_lines
+
+    def setUp(self):
+        self.box = Box()
+        self.cfg = self.box.home / ".config" / "qwen38"
+        self.folder = self.box.t / "copies"
+        rc, out = self.box.stage(FLASH_LOCAL_PLE_DIR=str(self.folder))
+        self.assertEqual(rc, 0, out)
+        self.unit = self.box.units / "qwen38-flash-local.service"
+        shutil.copy(self.box.out, self.unit)          # its first Load put it in place
+
+    def tearDown(self):
+        shutil.rmtree(self.box.t, ignore_errors=True)
+
+    def units_only(self):
+        """The table's mounts and the unit, by --units-only's own lines."""
+        rc, out = self.run_lines("units", f'lane_table mounts\nrender_unit "{self.box.out}"', INSTALLED=str(self.unit),
+                                 FLASH_LOCAL_TABLE_GB=PINS["FLASH_LOCAL_TABLE_GB"])
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def needs(self):
+        r = subprocess.run(["bash", "-c", f'set -euo pipefail; CONFIG_DIR="{self.cfg}"; . "{REPO}/lanes.sh"; unit_needs "{self.unit}"'],
+                           capture_output=True, text=True, timeout=60,
+                           env={"PATH": f"{self.box.t}/bin:/usr/bin:/bin", "HOME": str(self.box.home)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [ln for ln in r.stdout.splitlines() if ln.startswith("table ")]
+
+    def test_the_unit_keeps_naming_them_until_its_load_makes_them_again(self):
+        (self.box.t / "bin").mkdir()
+        (self.box.t / "bin" / "docker").write_text("#!/bin/bash\nexit 0\n")      # its image is here
+        (self.box.t / "bin" / "docker").chmod(0o755)
+        want = [str(self.folder / s) for s in self.box.table]
+        self.assertEqual(self.needs(), [])
+        for gone in (self.box.table[:1], self.box.table):           # one of the two, then both
+            with self.subTest(gone=len(gone)):
+                for s in gone:
+                    (self.folder / s).unlink(missing_ok=True)
+                out = self.units_only()
+                self.assertEqual(self.box.mounts(), want, out)
+                self.assertIn("it does not start until its next Load", out)
+                # (the harness names its image img)
+                self.assertEqual(self.box.out.read_text().replace("\n  img \\", f"\n  {PINS['FLASH_LOCAL_IMAGE']} \\"),
+                                 self.unit.read_text(), "the update changed the unit in place")
+                self.assertEqual(self.needs(),
+                                 [f"table {self.folder} ({len(gone)} of the 2 copies of its n-gram table)"])
+        rc, out = self.box.stage()                                  # its Load: they are there again, the unit the same
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir() if not p.name.startswith(".")), sorted(self.box.table))
+        self.assertEqual((self.box.mounts(), self.needs()), (want, []))
+
+    def test_a_unit_that_never_named_them_is_rendered_as_before(self):
+        self.unit.write_text(self.unit.read_text().replace(str(self.folder), str(self.box.t / "elsewhere")))
+        for s in self.box.table:
+            (self.folder / s).unlink()
+        out = self.units_only()
+        self.assertEqual(self.box.mounts(), [], out)
+        self.assertIn("the lane reads the table from the cache's disk until its next Load", out)
+
+    def test_a_copy_whose_original_is_not_in_the_cache_is_not_its_lack(self):
+        # the checkpoint deleted, its copies kept: unit_needs says the checkpoint, not its copies
+        shutil.rmtree(self.box.hf / "hub" / HUB)
+        self.assertEqual(self.needs(), [])
+
+
 class TheLoadSetsTheClientsForTheWindow(unittest.TestCase):
     """A Load of the FP4-Local lane gives opencode (and through its config pi and claude-local) the pair of the window its
     unit runs (FLASH_LOCAL_CONTEXT=1m, v1.45.2). It added the provider when it was missing and never touched one already

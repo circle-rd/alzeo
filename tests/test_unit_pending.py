@@ -161,6 +161,30 @@ class UnitNeeds(unittest.TestCase):
         tmpl.write_text("{{ messages }}\n")
         self.assertEqual(self.b.needs(text), [])
 
+    def test_the_copies_of_the_table_the_fp4_local_lane_mounts(self):
+        # deleted from the cockpit's Library, they were no lack of the unit: install.sh then updated the lane whole, and
+        # copied 32 GB back onto the disk they had just left (2026-11-30). One line for them all.
+        hub = "hub/models--nvidia--Qwen3.8-Flash-Next-FP4-Local"
+        self.b.ckpt("nvidia/Qwen3.8-Flash-Next-FP4-Local", REV1)
+        (self.b.hf / hub / "blobs").mkdir()
+        copies = self.b.d / "flash-local-ple"
+        copies.mkdir()
+        names = [c * 64 for c in "ab"]
+        for n in names:
+            (self.b.hf / hub / "blobs" / n).write_bytes(b"table")
+            (copies / n).write_bytes(b"table")
+        text = (f"ExecStart=/bin/bash -c 'exec /usr/bin/docker run -v {self.b.hf}:/root/.cache/huggingface \\\n  "
+                + " ".join(f"-v {copies}/{n}:/root/.cache/huggingface/{hub}/blobs/{n}:ro" for n in names)
+                + f" \\\n  {OLD_IMG} \\\n  vllm serve nvidia/Qwen3.8-Flash-Next-FP4-Local --revision {REV1} \\\n    --port 30000'\n")
+        self.assertEqual(self.b.needs(text), [])
+        (copies / names[0]).write_bytes(b"tab")                       # cut short
+        self.assertEqual(self.b.needs(text), [f"table {copies} (1 of the 2 copies of its n-gram table)"])
+        for n in names:
+            (copies / n).unlink()
+        self.assertEqual(self.b.needs(text), [f"table {copies} (2 of the 2 copies of its n-gram table)"])
+        # nothing of it is read of a unit that names none
+        self.assertEqual(self.b.needs(self.b.text()), [])
+
     def test_a_text_encoder_the_unit_names_by_its_path(self):
         # the image-h3 lane's unit loads MiniMax-H3's text_encoder by its folder at the pinned revision
         # (qwen38-image-h3.service.template's --text-encoder-path): a pin that moved and was never fetched is a

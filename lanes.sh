@@ -280,11 +280,12 @@ unit_path_needs(){  # $1 the path as the unit names it, $2 the cache the unit mo
 # What a lane's unit (or launcher) reads that this box does not have: one line each, "image <ref>" (by its digest or
 # its local build's tag, as docker names it), "checkpoint <repo>@<revision>" (whole, as ckpt_cached reads it, in the
 # cache the unit mounts), "draft <repo>@<revision>" (the 27B's DFlash2 draft, draft_in_cache, and the Nemotron lanes'
-# vLLM drafter), "path <path>" (a model the unit names by its path: a GGUF part, a snapshot folder), "unreadable
-# <file>" (a unit this user cannot read), "unknown ..." (this cannot conclude: docker did not answer, the
-# cache cannot be read; unit_put keeps the unit in place on such a line, never the reverse). Nothing when it has it all.
+# vLLM drafter), "path <path>" (a model the unit names by its path: a GGUF part, a snapshot folder), "table <folder>
+# (...)" (the FP4-Local lane's copies of its n-gram table), "unreadable <file>" (a unit this user cannot read), "unknown
+# ..." (this cannot conclude: docker did not answer, the cache cannot be read; unit_put keeps the unit in place on such a
+# line, never the reverse). Nothing when it has it all.
 unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
-  local hf img repo rev f seen=" " hf_known=1
+  local hf img repo rev f seen=" " hf_known=1 want copies=0 gone=0 dir=""
   # a unit this user cannot read (root's 0600, as the image lane's were before a fix) is not taken for whole: its
   # new unit goes in place as before v1.52.0 (Vibe's blind review of v1.52.0, Mistral Large 4)
   [ -r "$1" ] || { echo "unreadable $1"; return 0; }
@@ -357,6 +358,18 @@ unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
   done < <({ grep -oE '/[^ \"=]*/hub/models--[^ \"/]+/snapshots/[0-9a-f]{40}/[^ \"]+' "$1" || true; }
             { grep -oE '"[^"]*/hub/models--[^"]+/snapshots/[0-9a-f]{40}/[^"]+"' "$1" \
                 | sed -e 's/^"//' -e 's/"$//' || true; } | sort -u)
+  # The copies of its n-gram table the Qwen3.8 Flash-Next FP4-Local lane's unit mounts over the cache's own files, each
+  # there with its original's size, as its start reads them (flash-local-files.sh) and as the cockpit does
+  # (lane_startable). Deleted from the cockpit's Library, they are its Load's to copy again: an update that did not see
+  # them missing copied 32 GB back onto the disk they had just left (2026-11-30). One line for them all, and none for a
+  # copy whose original is not there: the checkpoint's own line says that.
+  while IFS= read -r f; do
+    copies=$((copies + 1)); dir="${f%%:*}"; dir="${dir%/*}"
+    want="$(stat -L -c %s "$hf${f#*:/root/.cache/huggingface}" 2>/dev/null || true)"; f="${f%%:*}"
+    if [ ! -f "$f" ] || [ ! -s "$f" ] || { [ -n "$want" ] && [ "$(stat -c %s "$f")" != "$want" ]; }; then gone=$((gone + 1)); fi
+  done < <({ grep -oE -- '-v [^ :]+:/root/\.cache/huggingface/hub/[^ :]+/blobs/[0-9a-f]{64}:ro' "$1" || true; } \
+             | sed -e 's/^-v //' -e 's/:ro$//')
+  [ "$gone" -eq 0 ] || echo "table $dir ($gone of the $copies copies of its n-gram table)"
   fi
   # a file the unit bind-mounts by its own source (--mount type=bind,source=...): the vLLM lanes' chat template
   # and api key, mounted that way on purpose so that a missing source fails the start where -v made a
