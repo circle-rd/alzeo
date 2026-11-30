@@ -10,8 +10,8 @@ States (a strict superset of what the UI shows):
 Flags: restarting (a crash loop between two attempts); held and refused (engine-preflight.sh
 waits for, or would not start on, GPU memory the last engine has not given back); cannot (the
 flash launcher's GPU is outside its ATS addressing mode, issue #54); zombie (a server process
-alive with no scheduler, which nothing restarts). The cockpit adds overdue (a stage that took
-more than twice the ETA).
+alive with no scheduler, which nothing restarts). A start under way is watched as well: normal, longer
+than usual, or barely moving (boot_usual, boot_watch).
 """
 from __future__ import annotations
 
@@ -746,6 +746,56 @@ def record_boot(history: dict, unit: str, seconds: float, keep: int = 12,
     return history
 
 
+# The starts of a lane, beside its series of durations and under keys of their own, which an older cockpit neither reads
+# nor touches: the ones that served (when, driver, kernel, what they took) and the ones that ended before.
+STATE_WORDS = {"starting": "starting", "loading-weights": "loading its weights", "loading-draft": "loading its draft head",
+               "allocating-kv": "allocating its KV pool", "capturing-graphs": "capturing its CUDA graphs",
+               "warming-up": "warming up"}
+
+
+def _dicts(history: dict, key: str) -> list[dict]:
+    lst = history.get(key)
+    return [x for x in lst if isinstance(x, dict) and isinstance(x.get("at"), (int, float))] if isinstance(lst, list) else []
+
+
+def record_start(history: dict, unit: str, start: dict, keep: int = 12) -> dict:
+    """A start that served. The same run again (a cockpit that restarted meets it serving) changes nothing."""
+    lst = _dicts(history, f"{unit}:starts")
+    if not any(x.get("run") == start.get("run") for x in lst):
+        history[f"{unit}:starts"] = (lst + [start])[-keep:]
+    return history
+
+
+def record_cut(history: dict, unit: str, cut: dict, keep: int = 6) -> dict:
+    """A start that ended before it was ready."""
+    history[f"{unit}:cuts"] = (_dicts(history, f"{unit}:cuts") + [cut])[-keep:]
+    return history
+
+
+def last_start(history: dict, unit: str) -> dict | None:
+    """The last start of a lane that served, with its day."""
+    lst = _dicts(history, f"{unit}:starts")
+    return {**lst[-1], "day": datetime.fromtimestamp(lst[-1]["at"]).strftime("%Y-%m-%d")} if lst else None
+
+
+def last_cut(history: dict, unit: str) -> dict | None:
+    lst = _dicts(history, f"{unit}:cuts")
+    return lst[-1] if lst else None
+
+
+def cut_words(cut: dict) -> str:
+    """stopped after 7 min 33 s while loading its weights, barely moving, NVIDIA driver 615.71.09"""
+    return (f"{cut.get('how', 'stopped')} after {dur_words(cut.get('s') or 0)} while "
+            f"{STATE_WORDS.get(cut.get('stage'), 'starting')}" + (", barely moving" if cut.get("still") else "")
+            + (f", NVIDIA driver {cut['driver']}" if cut.get("driver") else ""))
+
+
+def cut_since(history: dict, unit: str) -> str | None:
+    """What the last start was, in words, when it ended before it was ready; None when a later one served."""
+    cut, start = last_cut(history, unit), last_start(history, unit)
+    return cut_words(cut) if cut and (start is None or start.get("end", start["at"]) < cut.get("end", cut["at"])) else None
+
+
 def pool_key(unit: str, target: str | None) -> str:
     """History key for one unit's KV pool, per served target.
 
@@ -1131,7 +1181,7 @@ def boot_causes(*, held: dict | None, driver: str | None, kernel: str | None, la
         out.append(held_words(held, "this lane loads"))
     if xid and xid.get("n"):
         out.append(f"The GPU driver logged {xid['n']} Xid error{'s' if xid['n'] > 1 else ''} since this start, the last: "
-                   f"{xid['last']}.")
+                   f"{xid['last'].rstrip('.')}.")
     if refused:
         out.append(f"The GPU driver refused {refused} allocation{'s' if refused > 1 else ''} since this start "
                    "(NV_ERR_NO_MEMORY in the kernel log).")

@@ -18,6 +18,7 @@ import calendar
 import hashlib
 import hmac
 import concurrent.futures
+import datetime
 import http.server
 import importlib.util
 import json
@@ -680,15 +681,86 @@ def gpu_clock_state(mhz) -> dict:
 GPU_REST_W = 25.0
 
 
+# What nvidia-smi is asked, in one call: the four first, then what the driver says limits the clock, its version and the
+# GPU's maximum clock. An nvidia-smi that has no such field refuses the whole query, power and temperature with it: the
+# four are then asked alone for as long as this cockpit runs.
+GPU_FIELDS = "power.draw,temperature.gpu,clocks.current.graphics,utilization.gpu"
+GPU_MORE_FIELDS = ",clocks_event_reasons.active,driver_version,clocks.max.graphics"
+GPU_QUERY = {"more": True}
+NVIDIA_MODULE_VERSION = Path("/sys/module/nvidia/version")     # the driver loaded, when nvidia-smi does not say
+GPU_READS: deque = deque(maxlen=60)          # the last 3 minutes of reads, for a clock held low (lc.gpu_held)
+GPU_BUSY: dict = {"unit": None, "what": None, "since": None}
+
+
+def mono() -> float:
+    return time.monotonic()
+
+
+def _smi_num(txt: str) -> float | None:
+    """A number nvidia-smi printed, None for "[N/A]" or anything else that is none."""
+    try:
+        v = float(txt)
+    except ValueError:
+        return None
+    return v if abs(v) < 1e6 else None
+
+
+def _smi_mhz(txt: str) -> int | None:
+    return int(txt) if txt.isascii() and txt.isdigit() and len(txt) <= 5 else None
+
+
+def smi_query() -> tuple[list[str], str | None]:
+    """(the values of one nvidia-smi query, "" for one it did not give; why it did not answer, in its own words, or
+    None)."""
+    while True:
+        q = run(["nvidia-smi", "--query-gpu=" + GPU_FIELDS + (GPU_MORE_FIELDS if GPU_QUERY["more"] else ""),
+                 "--format=csv,noheader,nounits"])
+        if not answered(q) and GPU_QUERY["more"] and "not a valid field" in q:
+            GPU_QUERY["more"] = False
+            continue
+        break
+    said = q.strip().splitlines()[0].strip() if q.strip() else ""
+    if not answered(q):
+        return [""] * 7, said[:160] or "no answer"
+    return ([v.strip() for v in said.split(", ")] + [""] * 7)[:7], None
+
+
+def nvidia_driver(said: str = "") -> str | None:
+    """The NVIDIA driver's version: what nvidia-smi said, else the loaded module's own file."""
+    if re.fullmatch(r"\d+(\.\d+)+", said or ""):
+        return said
+    try:
+        txt = NVIDIA_MODULE_VERSION.read_text().strip()
+    except OSError:
+        return None
+    return txt if re.fullmatch(r"\d+(\.\d+)+", txt) else None
+
+
+def gpu_busy(now: float) -> tuple:
+    """(unit, "loading" or "serving", since when) of the lane the GPU works for, (None, None, None) with none: loading
+    from its weights on (a container that starts holds no CUDA context yet), serving once it answers."""
+    with LIFE_LOCK:
+        states = dict(LIFE.get("states") or {})
+    unit, what = None, None
+    for u in lc.ENGINE_UNITS:
+        st = states.get(u)
+        if st in lc.TRANSITIONAL and st not in ("starting", "stopping"):
+            unit, what = u, "loading"
+            break
+        if st in ("ready", "degraded", "wedged"):
+            unit, what = u, "serving"
+    if (GPU_BUSY["unit"], GPU_BUSY["what"]) != (unit, what):
+        GPU_BUSY.update(unit=unit, what=what, since=now if unit else None)
+    return unit, what, GPU_BUSY["since"]
+
+
 @guard
 def collect_gpu():
     # GB10 traps (measured): memory.used/total report [N/A]; utilization.gpu can
     # freeze stale. Power draw, temperature and compute-apps are trustworthy.
     # The graphics clock rides the same query (the cap's panel says it), read as a whole number of MHz or
     # not at all: "[N/A]" or anything else is no reading, and power and temperature stay as they were.
-    q = run(["nvidia-smi", "--query-gpu=power.draw,temperature.gpu,clocks.current.graphics,utilization.gpu",
-             "--format=csv,noheader,nounits"]).strip()
-    power, temp, mhz, use = (q.split(", ") + [""] * 4)[:4] if q else ("", "", "", "")
+    (power, temp, mhz, use, mask, version, top), smi = smi_query()
     # None when nvidia-smi did not answer: an empty list is a GPU with nothing on it, and the
     # page said "No process on the GPU" of a query that timed out (found 2026-10-02)
     apps = run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader"])
@@ -701,16 +773,24 @@ def collect_gpu():
         except OSError:
             pass
         procs.append({"pid": int(pid), "mem": memtxt, "name": name})
-    mhz, use = mhz.strip(), use.strip()
-    watts = float(power) if power else None
+    watts = _smi_num(power)
     use = int(use) if use.isascii() and use.isdigit() and int(use) <= 100 else None
     # The frozen reading (96 % for good at 17 W, the process that caused it gone, 2026-08-04): with no process on the
     # GPU and the power of one at rest, nothing uses it.
     if use and procs == [] and watts is not None and watts < GPU_REST_W:
         use = 0
-    return {"node_id": "local", "power_w": watts, "use_pct": use,
-            "temp_c": float(temp) if temp else None, "procs": procs,
-            "clock": gpu_clock_state(int(mhz) if mhz.isascii() and mhz.isdigit() and len(mhz) <= 5 else None)}
+    now, mhz, top = mono(), _smi_mhz(mhz), _smi_mhz(top)
+    reasons = int(mask, 16) if re.fullmatch(r"0x[0-9a-fA-F]{1,16}", mask) else None
+    GPU_READS.append({"t": now, "mhz": mhz, "max_mhz": top, "watts": watts, "use": use, "reasons": reasons})
+    unit, what, since = gpu_busy(now)
+    held = lc.gpu_held(list(GPU_READS), now, busy=what, since=since)
+    resting = what != "loading" and (use or 0) <= lc.STILL_USE_PCT and (watts or 0.0) < GPU_REST_W
+    return {"node_id": "local", "power_w": watts, "use_pct": use, "temp_c": _smi_num(temp), "procs": procs, "smi": smi,
+            # what limits the clock, in words, and the clock held low while a lane loads or serves (lc.gpu_held)
+            "driver": nvidia_driver(version), "kernel": os.uname().release, "max_mhz": top,
+            "limits": None if reasons is None else lc.clock_limits(reasons, resting),
+            "held": {**held, "unit": unit, "doing": what, "limits": lc.clock_reasons(held["reasons"])} if held else None,
+            "clock": gpu_clock_state(mhz)}
 
 
 @guard
@@ -865,11 +945,29 @@ def kolibri_healthy() -> bool:
         return False
 
 
-def boot_kept(unit: str, life: str, boot: dict) -> dict:
+CONTAINER_ID: dict = {}        # container -> its id, as docker last gave it: its cgroup is named by it
+LOG_LINE: dict = {}            # unit -> (the last line its log says something in, when this cockpit first saw it last)
+
+
+def container_id(cont: str) -> str:
+    """The running container's id, "" when none runs under that name."""
+    CONTAINER_ID[cont] = (run(["docker", "ps", "-q", "-f", f"name=^{cont}$"]).split() or [""])[0]
+    return CONTAINER_ID[cont]
+
+
+def note_line(unit: str, lines: list) -> None:
+    line = lc.last_log_line(lines)
+    if line and line != (LOG_LINE.get(unit) or ("",))[0]:
+        LOG_LINE[unit] = (line, mono())
+
+
+def boot_kept(unit: str, life: str, lines: list, parse) -> dict:
     """The stage a boot reached, kept for its activation: a lane's log is read by its last 300 lines, and what it
     prints under its compile, or the cockpit's own /health lines, push every milestone out of them, so the parse read no
     stage and the lane went back to "starting" (13 boots of the Bolt lane, the last on 2026-11-23, and the image lane's
     warm-up). What the log proves wins; a new activation starts from what its own log says."""
+    note_line(unit, lines)
+    boot = parse(lines)
     if boot["stage"] is not None:
         BOOT_SEEN[unit] = (life, boot)
         return boot
@@ -888,7 +986,7 @@ def kolibri_engine_state(unit: str, *, active: str, sub: str, prev_state: str | 
     hysteresis: once it served in this activation, one slow probe keeps it ready and three in
     a row make it degraded. None of the SGLang belts apply (pool guard, canary, autoheal,
     zombie): they read routes and log lines vLLM does not have."""
-    running = bool(run(["docker", "ps", "-q", "-f", "name=^qwen38-kolibri$"]).strip())
+    running = bool(container_id("qwen38-kolibri"))
     healthy = running and kolibri_healthy()
     UNHEALTHY_TICKS[unit] = 0 if healthy else UNHEALTHY_TICKS.get(unit, 0) + 1
     served_here = KOLIBRI_READY_ENTER.get(unit) == enter_key and enter_key != "0"
@@ -898,7 +996,7 @@ def kolibri_engine_state(unit: str, *, active: str, sub: str, prev_state: str | 
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.KOLIBRI_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = boot_kept(unit, enter_key, lc.parse_kolibri_boot_log(_kolibri_log()))
+            boot = boot_kept(unit, enter_key, _kolibri_log(), lc.parse_kolibri_boot_log)
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1062,7 +1160,7 @@ def nemotron_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
                           enter_key: str) -> tuple:
     """(state, boot, running) for a Nemotron lane, from its own facts, as the Kolibri lane's."""
     container = TABLE_LANES[unit][0]
-    running = bool(run(["docker", "ps", "-q", "-f", f"name=^{container}$"]).strip())
+    running = bool(container_id(container))
     healthy = running and kolibri_healthy()          # vLLM's /health, on the same port
     UNHEALTHY_TICKS[unit] = 0 if healthy else UNHEALTHY_TICKS.get(unit, 0) + 1
     served_here = NEMOTRON_READY_ENTER.get(unit) == enter_key and enter_key != "0"
@@ -1072,12 +1170,9 @@ def nemotron_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.NEMOTRON_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            if unit == LFM3_UNIT:
-                boot = lc.parse_nemotron_boot_log(_nemotron_log(container), lc.LFM3_MARKERS)
-            else:
-                parse = lc.parse_flash_local_boot_log if unit in (FLASH_LOCAL_UNIT, ORNITH_UNIT) else lc.parse_nemotron_boot_log
-                boot = parse(_nemotron_log(container))
-            boot = boot_kept(unit, enter_key, boot)
+            parse = (lc.parse_flash_local_boot_log if unit in (FLASH_LOCAL_UNIT, ORNITH_UNIT) else
+                     (lambda lines: lc.parse_nemotron_boot_log(lines, lc.LFM3_MARKERS if unit == LFM3_UNIT else None)))
+            boot = boot_kept(unit, enter_key, _nemotron_log(container), parse)
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1321,7 +1416,7 @@ def llamacpp_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
     """(state, boot, running) for a llama.cpp lane, from its own facts, as the Kolibri lane's: its container, its /health
     (open, generating nothing, 503 until the model is loaded), and its boot read in its log while it is not healthy."""
     container = LLAMACPP_LANES[unit][0]
-    running = bool(run(["docker", "ps", "-q", "-f", f"name=^{container}$"]).strip())
+    running = bool(container_id(container))
     healthy = running and kolibri_healthy()          # its /health, on the same port, asks no key
     UNHEALTHY_TICKS[unit] = 0 if healthy else UNHEALTHY_TICKS.get(unit, 0) + 1
     served_here = LLAMACPP_READY_ENTER.get(unit) == enter_key and enter_key != "0"
@@ -1331,7 +1426,7 @@ def llamacpp_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.LLAMACPP_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = boot_kept(unit, enter_key, lc.parse_llamacpp_boot_log(_llamacpp_log(container)))
+            boot = boot_kept(unit, enter_key, _llamacpp_log(container), lc.parse_llamacpp_boot_log)
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1406,7 +1501,7 @@ def transcribe_engine_state(unit: str, *, active: str, sub: str, prev_state: str
     """(state, boot, running) for the NVIDIA Nemotron Transcribe lane, from its own facts, as llamacpp_engine_state
     reads the llama.cpp text lane's: its container, its /health on its own port, and its boot read in its log while it
     is not healthy (the same llama-server, the same milestones)."""
-    running = bool(run(["docker", "ps", "-q", "-f", f"name=^{TRANSCRIBE_CONTAINER}$"]).strip())
+    running = bool(container_id(TRANSCRIBE_CONTAINER))
     healthy = running and transcribe_healthy()
     UNHEALTHY_TICKS[unit] = 0 if healthy else UNHEALTHY_TICKS.get(unit, 0) + 1
     served_here = LLAMACPP_READY_ENTER.get(unit) == enter_key and enter_key != "0"
@@ -1416,7 +1511,7 @@ def transcribe_engine_state(unit: str, *, active: str, sub: str, prev_state: str
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.LLAMACPP_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = boot_kept(unit, enter_key, lc.parse_llamacpp_boot_log(_llamacpp_log(TRANSCRIBE_CONTAINER)))
+            boot = boot_kept(unit, enter_key, _llamacpp_log(TRANSCRIBE_CONTAINER), lc.parse_llamacpp_boot_log)
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1770,6 +1865,17 @@ def collect_engine_fast():
 
 
 KERNEL_LAST = {"count": None}
+# when the kernel logged each refusal and each Xid of the last hour: what a start's own are counted from
+KERNEL_SEEN: dict = {"refused": [], "xid": []}
+_XID = re.compile(r"NVRM: Xid \([^)]*\): (.{1,160})")
+
+
+def _kernel_at(line: str) -> float | None:
+    """When a kernel line was written (journalctl -o short-iso, with the zone), None when it does not say."""
+    try:
+        return datetime.datetime.strptime(line.split(None, 1)[0], "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except (ValueError, IndexError):
+        return None
 
 
 @guard
@@ -1785,6 +1891,8 @@ def collect_kernel():
         return {"node_id": "local", "nvrm_oom_1h": None, "nvrm_last": None}
     lines = [ln for ln in out.splitlines() if "NV_ERR_NO_MEMORY" in ln]
     last = lines[-1].split()[0] if lines else None
+    xids = [(_kernel_at(ln), m.group(1)) for ln in out.splitlines() for m in [_XID.search(ln)] if m]
+    KERNEL_SEEN.update(refused=[t for t in map(_kernel_at, lines) if t], xid=[(t, x) for t, x in xids if t])
     count = len(lines)
     # New lines, not a bigger count: over a window that slides, as many old refusals left
     # it as new ones came in and the count stood still, with the event unsaid (found in
@@ -1796,7 +1904,8 @@ def collect_kernel():
             add_event("kernel", f"GPU driver refused {len(fresh)} allocation(s): memory edge during a prefill")
     KERNEL_LAST["count"] = count
     KERNEL_LAST["lines"] = set(lines)
-    return {"node_id": "local", "nvrm_oom_1h": count, "nvrm_last": last}
+    return {"node_id": "local", "nvrm_oom_1h": count, "nvrm_last": last, "xid_1h": len(xids),
+            "xid_last": xids[-1][1] if xids else None}
 
 
 @guard
@@ -3287,6 +3396,178 @@ def on_demand_unit_path(unit: str) -> Path:
     return named if isinstance(named, Path) else SYSTEMD_DIR / unit
 
 
+# ── A start, followed: what moves, what it leaves behind (the rules are lifecycle.py's) ─────────────────────
+CGROUP_DIR = Path("/sys/fs/cgroup")
+BOOT_WATCH: dict = {}          # unit -> the start it is in: its life, its first reads, lc.boot_watch's own
+NOTED_READY: dict = {}         # unit -> the life whose ready the history already has
+WATCHED_FROM_S = 15.0          # a start seen this soon after it began was watched from its beginning
+# what a line of an engine's log may hold that is nobody else's: a key by its name, a Hugging Face token
+_SECRETS = re.compile(r"""((?:api[-_]?key|token|secret|password)["']?\s*[=:]\s*["']?)[^\s"',)}]+|\bhf_[A-Za-z0-9]{20,}""", re.I)
+
+
+def masked_line(line: str) -> str:
+    key = api_key()
+    if key:
+        line = line.replace(key, "<masked>")
+    return _SECRETS.sub(lambda m: (m.group(1) or "") + "<masked>", line)
+
+
+def lane_cgroup(unit: str) -> Path | None:
+    """The cgroup of what a lane runs: its container's, which docker names by the container's id, or its unit's for a lane
+    that runs natively. None when it is not there (another cgroup driver, cgroup v1)."""
+    cont = UNIT2CONT.get(unit)
+    if cont is None:
+        own = CGROUP_DIR / "system.slice" / unit
+        return own if own.is_dir() else None
+    cid = CONTAINER_ID.get(cont)
+    if not cid or not cid.isalnum():
+        return None
+    return next((hit for pat in (f"system.slice/docker-{cid}*.scope", f"docker/{cid}*") for hit in CGROUP_DIR.glob(pat)), None)
+
+
+def cgroup_reads(cg: Path | None) -> dict:
+    """{read, written, own}: the bytes the lane read and wrote on disks and the memory it holds, None when unread."""
+    out = {"read": None, "written": None, "own": None}
+    if cg is None:
+        return out
+    try:
+        stat = (cg / "io.stat").read_text()
+        out.update({k: sum(int(x) for x in re.findall(rf"\b{f}=(\d+)", stat)) for k, f in (("read", "rbytes"), ("written", "wbytes"))})
+    except OSError:
+        pass
+    try:
+        out["own"] = int((cg / "memory.current").read_text())
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def checkpoint_bytes(unit: str) -> int | None:
+    """The bytes of the weight files in the snapshot a lane's unit names, None for a lane that loads a part of its
+    repository (the GGUF, video and H3-Image lanes) or a checkpoint that cannot be found."""
+    what = unit_target(unit)
+    if what.get("target") in ("video", "image-h3", "transcribe") or unit in LLAMACPP_LANES:
+        return None
+    try:
+        text = (UNIT_PATHS.get(unit) or on_demand_unit_path(unit)).read_text(errors="replace")
+        model = what.get("model")
+        snap = served_snapshot(text, model)[1] if model and not model.startswith(("/", ".")) else None
+        return sum(p.stat().st_size for p in snap.rglob("*.safetensors")) or None if snap else None
+    except OSError:
+        return None
+
+
+def gpu_now(max_age: float = 15.0) -> dict:
+    """The GPU panel's last read, {} when it is older than that."""
+    with STATE_LOCK:
+        wrap = STATE.get("gpu") or {}
+    return (wrap.get("data") or {}) if time.time() - wrap.get("ts", 0.0) <= max_age else {}
+
+
+def proc_mib(p: dict) -> int:
+    m = re.match(r"(\d+) MiB", str(p.get("mem", "")))
+    return int(m.group(1)) if m else 0
+
+
+def foreign_procs(unit: str, cg: Path | None, procs: list) -> list[dict]:
+    """The processes that hold 1 GiB of GPU memory or more and are not this lane's, told by their cgroup."""
+    out = []
+    for p in procs if cg is not None else []:
+        try:
+            path = Path(f"/proc/{p['pid']}/cgroup").read_text()
+        except OSError:
+            continue
+        if proc_mib(p) >= 1024 and cg.name not in path:
+            out.append({"name": p.get("name"), "pid": p["pid"], "bytes": proc_mib(p) * 2 ** 20})
+    return out
+
+
+def follow_start(unit: str, state: str, life: str, elapsed: float, usual: dict, history: dict, target, held: bool) -> dict:
+    """One tick of a start the cockpit follows: what the page says of it (lc.boot_watch's level, and the facts)."""
+    now, gpu = mono(), gpu_now()
+    avail = mem_available_gib()
+    avail = None if avail is None else int(avail * 2 ** 30)
+    w = BOOT_WATCH.get(unit)
+    if not w or w["life"] != life:
+        seen = elapsed <= WATCHED_FROM_S
+        w = BOOT_WATCH[unit] = {"life": life, "at": time.time() - elapsed, "t0": now - elapsed, "avail0": avail if seen else None, "said": False,
+                                "line0": LOG_LINE.get(unit) if not seen else None, "target": target, "watch": {}, "cg": None}
+    if w["cg"] is None or not w["cg"].is_dir():
+        w["cg"] = lane_cgroup(unit)
+    reads = cgroup_reads(w["cg"])
+    line = LOG_LINE.get(unit)
+    if line and line[1] < now - elapsed - 2:
+        line = None                                  # another start's
+    procs = gpu.get("procs")
+    sample = {"t": now, "avail": avail, "line": line[0] if line else None, "use": gpu.get("use_pct"),
+              "watts": gpu.get("power_w"), "gpu_mem": None if procs is None else sum(map(proc_mib, procs)) * 2 ** 20, **reads}
+    clock = gpu.get("held") if (gpu.get("held") or {}).get("unit") == unit else None
+    xids = [x for t, x in KERNEL_SEEN["xid"] if t >= w["at"]]
+    out = lc.boot_watch(w["watch"], sample, state=state, elapsed=elapsed, usual=usual, fault=bool(clock or xids), held=held)
+    if state in lc.STILL_STATES and "size" not in w:
+        w["size"] = checkpoint_bytes(unit)
+    last = lc.last_start(history, unit)
+    say = {"level": out["level"], "still_s": out["still_s"], "line": masked_line(line[0]) if line else None,
+           "line_age": round(now - line[1]) if line else None, "line_least": bool(line) and line == w["line0"],
+           "taken": w["avail0"] - avail if None not in (w["avail0"], avail) else None,
+           "took": (last or {}).get("took"), "read": reads["read"], "size": w.get("size"),
+           "read_rate": out["rates"]["read"], "mem_rate": out["rates"]["memory"], "gpu_w": gpu.get("power_w"),
+           "gpu_use": gpu.get("use_pct"), "causes": [], "todo": []}
+    if out["level"] != "normal":
+        disk = None
+        if state in lc.STILL_STATES and w.get("size") and out["rates"]["read"] and 0 < reads["read"] < w["size"] \
+                and out["rates"]["read"] < 20e6:
+            disk = {"rate": out["rates"]["read"], "read": reads["read"], "size": w["size"]}
+        facts = dict(held=clock, driver=gpu.get("driver") or nvidia_driver(), kernel=os.uname().release, last=last)
+        say["causes"] = lc.boot_causes(**facts, smi=gpu.get("smi"), foreign=foreign_procs(unit, w["cg"], procs or []),
+                                       xid={"n": len(xids), "last": xids[-1]} if xids else None,
+                                       refused=sum(1 for t in KERNEL_SEEN["refused"] if t >= w["at"]), disk=disk)
+        say["pace_s"] = lc.boot_pace(out["rates"], w.get("size")) if state in lc.STILL_STATES else None
+        if out["level"] == "still":
+            say["todo"] = lc.boot_todo(**facts)
+            if not w["said"]:
+                w["said"] = True
+                add_event("boot", f"{unit.replace('.service', '')}: it barely moves while {lc.STATE_WORDS[state]}"
+                          + (f"; {say['causes'][0]}" if say["causes"] else ""))
+    return say
+
+
+def note_ready(unit: str, life: str, history: dict, target, elapsed, watched: bool) -> dict:
+    """A start that served, in the history once: when, under which driver and kernel, how long it took when this cockpit
+    saw it begin, and what it took. The one that came with the box is in it too, which no cockpit saw begin."""
+    if not life or NOTED_READY.get(unit) == life:
+        return history
+    NOTED_READY[unit] = life
+    w, avail = BOOT_WATCH.get(unit) or {}, mem_available_gib()
+    took = w["avail0"] - int(avail * 2 ** 30) if w.get("life") == life and w.get("avail0") and avail is not None else None
+    history = lc.record_start(history, unit, {
+        "run": life, "at": round(time.time() - (elapsed or 0.0)), "end": round(time.time(), 1), "s": round(elapsed, 1) if elapsed and watched else None,
+        "target": target, "driver": gpu_now(60.0).get("driver") or nvidia_driver(), "kernel": os.uname().release,
+        "took": took, "read": cgroup_reads(w.get("cg")).get("read") if w.get("life") == life else None})
+    save_history(history)
+    return history
+
+
+def note_cut(unit: str, was: str, st: dict, history: dict) -> dict:
+    """A start that ended before it was ready, in the history and the timeline: after how long, at which stage, under
+    which driver. A crash loop's attempts count in the history and say themselves once in the timeline."""
+    w = BOOT_WATCH.pop(unit, None)
+    if not w:
+        return history
+    last = lc.last_cut(history, unit) or {}
+    cut = {"run": w["life"], "at": round(w["at"]), "end": round(time.time(), 1), "s": round(mono() - w["t0"], 1), "stage": was,
+           "target": w["target"],
+           "how": "stopped" if st["state"] in ("stopping", "stopped") else "failed",
+           "still": bool((w["watch"] or {}).get("still_at")), "driver": gpu_now(60.0).get("driver") or nvidia_driver(),
+           "kernel": os.uname().release}
+    history = lc.record_cut(history, unit, cut)
+    save_history(history)
+    looping = st.get("restarting") and last.get("stage") == was and cut["at"] - last.get("at", 0) < 600
+    if not looping:
+        add_event("boot", f"{unit.replace('.service', '')}: start {lc.cut_words(cut)}, before it was ready")
+    return history
+
+
 @guard
 def collect_lifecycle():
     """Explicit per-engine state + progress + ETA + action gates (2s tier)."""
@@ -3367,13 +3648,13 @@ def collect_lifecycle():
                 enter_key=d.get("ActiveEnterTimestampMonotonic", "0"))
         else:
             cont = UNIT2CONT[unit]
-            running = bool(run(["docker", "ps", "-q", "-f",
-                                f"name=^{cont}$"]).strip())
+            running = bool(container_id(cont))
         if not own_facts and running and not healthy:
             # A mature server's tail is pure decode noise: only read logs
             # while health is down (boot or trouble), where markers live.
             tail = run(["docker", "logs", "--tail", "300", cont],
                        timeout=6, merge_err=True).splitlines()
+            note_line(unit, tail)
             boot = lc.parse_boot_log(tail)
             # Within one activation a boot does not go back to "no evidence". These are the
             # last 300 lines, and some boots flood them: inductor compile errors during the
@@ -3620,9 +3901,20 @@ def collect_lifecycle():
                 LAST_PROGRESS["ts"] = None
                 READY_SINCE.pop(unit, None)
             witnessed = LIFE["witnessed"].get(unit, False)
-        eta = lc.eta_for(history, unit, booted)
-        overdue = bool(eta and elapsed and st["state"] in lc.TRANSITIONAL
-                       and elapsed > 2 * eta)
+        eta, usual = lc.eta_for(history, unit, booted), lc.boot_usual(history, unit, booted)
+        # this activation's own name: its InvocationID, its enter timestamp where systemd gave none
+        life = d.get("InvocationID") or (enter_key if enter_key != "0" else "")
+        starting = st["state"] in lc.TRANSITIONAL and st["state"] != "stopping"
+        watch = None
+        if starting and active == "active" and elapsed is not None:
+            watch = follow_start(unit, st["state"], life, elapsed, usual, history, booted, bool(st.get("held")))
+        elif st["state"] == "ready":
+            history = note_ready(unit, life, history, booted, elapsed, witnessed and prev.get(unit) in lc.TRANSITIONAL)
+            BOOT_WATCH.pop(unit, None)
+        elif prev.get(unit) in lc.TRANSITIONAL and prev[unit] != "stopping" and st["state"] in ("stopping", "stopped", "failed"):
+            history = note_cut(unit, prev[unit], st, history)
+        elif not starting:
+            BOOT_WATCH.pop(unit, None)
         # the image engine's own answer to which checkpoint it serves (the unit's file says
         # what the NEXT start loads), read once per life of the unit
         served = image_served_model(enter_key) if unit == lc.IMAGE_UNIT and st["state"] in ("ready", "degraded") else None
@@ -3657,7 +3949,11 @@ def collect_lifecycle():
                          "restarts": int(d.get("NRestarts") or 0) if str(d.get("NRestarts", "")).isdigit() else 0,
                          "elapsed": round(elapsed, 1) if elapsed else None,
                          "state_elapsed": round(state_elapsed, 1) if state_elapsed is not None else None,
-                         "eta": eta, "overdue": overdue,
+                         "eta": eta,
+                         # what a start usually takes here, and the one under way as it goes
+                         "usual": usual, "watch": watch,
+                         # the last one, when it ended before it was ready
+                         "cut": lc.cut_since(history, unit) if st["state"] in ("stopped", "failed") else None,
                          "boots": lc.boots_for(history, unit, booted)[-5:],
                          "pools": lc.pool_spread(history, unit, booted)}
         states[unit] = st["state"]
@@ -5389,7 +5685,7 @@ def image_engine_state(unit: str, *, active: str, sub: str, prev_state: str | No
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
             parse = lc.parse_image_h3_boot_log if unit == IMAGE_H3_UNIT else lc.parse_image_boot_log
-            boot = boot_kept(unit, enter_key, parse(_image_journal(invocation)))
+            boot = boot_kept(unit, enter_key, _image_journal(invocation), parse)
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -5949,7 +6245,9 @@ def video_engine_state(unit: str, *, active: str, sub: str, prev_state: str | No
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.VIDEO_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = lc.parse_video_boot_log(_video_journal(invocation))
+            lines = _video_journal(invocation)
+            note_line(unit, lines)
+            boot = lc.parse_video_boot_log(lines)
             # The tail is 300 lines and the cockpit's own /health probe writes one every
             # 2 s through the warm-up: its markers leave the window before it ends (the
             # reference box, 2026-09-30: FastAPI's start at line 74 of 395), the parse
