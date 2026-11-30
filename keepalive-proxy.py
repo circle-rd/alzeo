@@ -1269,6 +1269,19 @@ if CLIENT_KEYS_FILE:
         sys.exit(1)
 
 
+def presented_key(headers):
+    """The Authorization value a request brings: its header, or, when it has none, its x-api-key, where
+    Anthropic clients send a key, read as the bearer it stands for (v6.63: the engines read Authorization
+    alone, so such a client got a 401 with the right key: anthropic 1.12.1, the AI SDK's provider, Claude
+    Code with ANTHROPIC_API_KEY; anthropic 2.14.0 sends Authorization; 2026-11-30). The door, the wall and
+    the engine get the same value."""
+    value = headers.get("Authorization")
+    if value and value.strip(" \t"):
+        return value
+    key = (headers.get("x-api-key") or "").strip(" \t")
+    return "Bearer " + key if key else value
+
+
 def _upstream_auth(handler):
     """The Authorization value the engine must see on a forwarded request.
 
@@ -1286,7 +1299,7 @@ def _upstream_auth(handler):
         return "Bearer " + key if key else None
     if CLIENT_KEYS and UPSTREAM_API_KEY:
         return "Bearer " + UPSTREAM_API_KEY
-    value = handler.headers.get("Authorization")
+    value = presented_key(handler.headers)
     # v6.38: without the whitespace around it, which is not part of a header's value (RFC 9110,
     # 5.5): SGLang reads it so, vLLM compares the value as it comes
     if not value:
@@ -6161,7 +6174,7 @@ class H(BaseHTTPRequestHandler):
         # b12291), so a client that left, and the memory floor's stop, left it generating to its end. Nothing here
         # reads it, and SGLang and vLLM ignore it.
         h = {k: v for k, v in self.headers.items() if k.lower() not in HOP and k.lower() != PAIR_HOP.lower()
-             and k.lower() != "x-conversation-id"
+             and k.lower() not in ("x-conversation-id", "x-api-key")   # its key goes on as Authorization (presented_key)
              and not (k.lower().startswith("x-override-") and (k.lower() != "x-override-rid" or not_its_own))
              and not (not_its_own and k.lower() == "x-request-id")}
         auth = _upstream_auth(self)
@@ -9539,7 +9552,7 @@ class H(BaseHTTPRequestHandler):
         # The scheme in any case, as the engine and the door read it (RFC 9110, 11.1): only
         # "Bearer " was read here, so a listed key sent as "bearer <key>" got the wall's 401
         # where the engine admits it (found in a cloud review, 2026-10-18).
-        scheme, _, token = (self.headers.get("Authorization") or "").strip().partition(" ")
+        scheme, _, token = (presented_key(self.headers) or "").strip().partition(" ")
         token = token.strip()
         self._client_label = CLIENT_KEYS.get(token) if scheme.lower() == "bearer" and token else None
         if self._client_label is not None:
@@ -9598,7 +9611,7 @@ class H(BaseHTTPRequestHandler):
         if CLIENT_KEYS or route in ENGINE_OPEN_ROUTES or getattr(self, "_pair_box", None):
             return False                # the pair port: its certificate admitted it (_pair_port_refused)
         key = _door_key()
-        return bool(key) and not engine_admits(self.headers.get("Authorization"), key)
+        return bool(key) and not engine_admits(presented_key(self.headers), key)
 
     def _door_refused(self):
         """True when this request was answered 401 because it does not carry the key the
