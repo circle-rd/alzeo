@@ -192,7 +192,7 @@ def run_job(job, steps, cwd):
                 print(f"  {tag}ok   {name} ({dt:.0f} s)"); ok += 1
             else:
                 print(f"  {tag}FAIL {name} (rc={r.returncode}, {dt:.0f} s)")
-                print("       " + (r.stdout + r.stderr).strip().replace("\n", "\n       ")[-600:]); fail += 1
+                print("       " + (r.stdout + r.stderr).strip().replace("\n", "\n       ")[-4000:]); fail += 1
     return ok, fail, skip
 
 
@@ -257,7 +257,7 @@ try:
                 return wt
             with say:
                 print(f"  [{n}] FAIL git worktree add (rc={a.returncode}): none of {n}'s steps ran")
-                print("       " + (a.stdout + a.stderr).strip().replace("\n", "\n       ")[-600:])
+                print("       " + (a.stdout + a.stderr).strip().replace("\n", "\n       ")[-4000:])
             results[n] = (0, 1, 0)
             return None
 
