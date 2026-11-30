@@ -5647,11 +5647,62 @@ def sse_error_openai(msg, kind="corrupted_output", code=None):
     return b"data: " + data.encode() + b"\n\n"
 
 
-# Role 1's keepalives. Anthropic dialect: the official ping event. OpenAI dialect: an
-# AUTHENTIC empty chunk (choices: []), because client stall detectors (opencode/AI SDK,
-# deaths measured at ~140-180 s) ignore comments.
+# Role 1's keepalives, one for each route's dialect (v6.63). Anthropic: the official ping event.
+# Chat: an AUTHENTIC chunk, because client stall detectors (opencode/AI SDK, deaths measured at
+# ~140-180 s) ignore comments, with one empty delta: until v6.62 its choices were [], and the
+# commonest loop there is, chunk.choices[0].delta.content, raised an IndexError on the first one
+# (openai-python 3.60.0 and 2.54.0, 2026-11-30). Completions: the same in that route's shape.
 KA_ANTHROPIC = b'event: ping\ndata: {"type": "ping"}\n\n'
-KA_OPENAI = b'data: {"id":"keepalive","object":"chat.completion.chunk","created":0,"model":"keepalive","choices":[]}\n\n'
+KA_COMMENT = b": keepalive\n\n"
+KA_RESPONSES = b'event: keepalive\ndata: {"type":"keepalive"}\n\n'
+KA_CHAT_ROUTES = ("/v1/chat/completions", "/invocations")
+
+
+def ka_openai(model="keepalive", text=False):
+    """The keepalive chunk of a chat stream, or of a /v1/completions one (text), under the model its
+    request named: the first chunk names the whole answer in a client that puts the chunks together."""
+    choice = {"index": 0, "text": "", "finish_reason": None, "logprobs": None} if text else \
+             {"index": 0, "delta": {}, "finish_reason": None}
+    return b"data: " + json.dumps({"id": "keepalive", "object": "text_completion" if text else "chat.completion.chunk",
+                                   "created": 0, "model": model, "choices": [choice]},
+                                  separators=(",", ":")).encode() + b"\n\n"
+
+
+KA_OPENAI = ka_openai()
+# The model a body names, read on its raw bytes (a body can be megabytes): in JSON a quote inside a
+# string is escaped, so this is a key of the body's, the top one's as clients write it, first.
+MODEL_KEY = re.compile(rb'"model"\s*:\s*("(?:[^"\\]|\\.){0,200}")')
+
+
+def asked_model(body):
+    """The model a request's body names, for its keepalives ("keepalive" when it names none)."""
+    m = MODEL_KEY.search(body or b"")
+    try:
+        return str(json.loads(m.group(1))) if m else "keepalive"
+    except ValueError:
+        return "keepalive"
+
+
+def keepalive_for(route, model="keepalive", begun=False, agent=""):
+    """Role 1's keepalive for a stream of this route. /v1/responses has no empty event its clients
+    take before response.created: openai-python's .stream() raised "Expected to have received
+    `response.created`" on any event there, and the AI SDK called a chat chunk an error at any time
+    (3.60.0 and 6.0.174, 2026-11-30). So a comment until the engine's first event went out (begun),
+    which every SSE parser skips, and after it the typed event OpenAI's own server sends. Codex reads
+    its streams with an idle timer (300 s) that only an event resets, and skips a type it does not
+    know (0.144.4): it gets the event from the start. A route with a shape of its own (/generate)
+    gets the comment."""
+    if route.startswith("/v1/messages"):
+        return KA_ANTHROPIC
+    if route in KA_CHAT_ROUTES:
+        return ka_openai(model)
+    if route == "/v1/completions":
+        return ka_openai(model, text=True)
+    if route == "/v1/responses":
+        return KA_RESPONSES if begun or (agent or "").lower().startswith("codex") else KA_COMMENT
+    return KA_COMMENT
+
+
 # Decision 1031 (2026-11-04): a request the other box of a pair sent on, ended here by order (this box's Abort all, its
 # memory floor, a stop of its lane's unit), is said so to that box before the cut, and it binds nothing (decision
 # 1019): a 503 with PAIR_ENDED when no byte of an answer went out, else, in a stream already open, that stream's own
@@ -6283,6 +6334,12 @@ class H(BaseHTTPRequestHandler):
         if b:
             self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n"); self.wfile.flush()
 
+    def _keepalive(self):
+        """Role 1's keepalive for this request's stream, as it stands now (keepalive_for)."""
+        return keepalive_for(self.path.split("?", 1)[0], getattr(self, "_ka_model", "keepalive"),
+                             getattr(self, "_first", None) is not None,
+                             self.headers.get("User-Agent") if getattr(self, "headers", None) else "")
+
     def _finish(self):
         try: self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
         except Exception: pass
@@ -6813,7 +6870,6 @@ class H(BaseHTTPRequestHandler):
                 log(f"{self._peer} the engine answers and failed this request {HOLD_ROUNDS_MAX} more "
                     f"times ({why[:120]}); not waiting any longer")
                 return False
-        anthropic = self.path.startswith("/v1/messages")
         if streamed and not getattr(self, "_held_sse", False):
             # the 200 and the stream's headers now, then role 1's keepalives: a client hears
             # from the proxy at once, as it does during a long prefill
@@ -6826,7 +6882,7 @@ class H(BaseHTTPRequestHandler):
         while time.time() < self._hold_until:
             if streamed:
                 if time.time() >= next_ka:
-                    try: self._chunk(KA_ANTHROPIC if anthropic else KA_OPENAI)
+                    try: self._chunk(self._keepalive())
                     except Exception:
                         self._caller_left = True; return False
                     next_ka = time.time() + KEEPALIVE_S
@@ -6957,7 +7013,6 @@ class H(BaseHTTPRequestHandler):
             poller.register(sock, select.POLLIN)
         except (OSError, ValueError):
             peek = False                 # its keepalives still go, on done.wait() ticks
-        anthropic = self.path.startswith("/v1/messages")
         next_ka = start + KEEPALIVE_S
         while not done.is_set():
             if self._stopped_while_routed(done):
@@ -6977,7 +7032,7 @@ class H(BaseHTTPRequestHandler):
                             self._held_sse = True
                             log(f"{self._peer} the engine has not answered in {now - start:.0f}s: stream "
                                 f"opened, keepalives until it does")
-                        self._chunk(KA_ANTHROPIC if anthropic else KA_OPENAI)
+                        self._chunk(self._keepalive())
                     except Exception:
                         self._caller_left = True
                 if getattr(self, "_caller_left", False):
@@ -7302,7 +7357,6 @@ class H(BaseHTTPRequestHandler):
             self._done("CLIENT TOO SLOW")
 
         anthropic = self.path.startswith("/v1/messages")
-        ka_bytes = KA_ANTHROPIC if anthropic else KA_OPENAI
         silence = 0.0
         died = False                        # vLLM ended the stream on its engine's death: no "ok" (the delta's review)
         while True:
@@ -7326,7 +7380,7 @@ class H(BaseHTTPRequestHandler):
                         try: self._chunk(sse_error(f"upstream silent for {silence:.0f}s, request dropped"))
                         except Exception: pass
                     self._finish(); self._done("DROPPED upstream silent"); return
-                try: self._chunk(ka_bytes)
+                try: self._chunk(self._keepalive())
                 except Exception:
                     if spool.over:
                         cut_too_slow(); return  # the upstream is the pump's to end (the 2nd review of v1.44.0)
@@ -7573,6 +7627,8 @@ class H(BaseHTTPRequestHandler):
         # 2026-09-24).
         count_only = self.path.split("?", 1)[0] in COUNT_ONLY_PATHS
         streamed = held_as_stream(self.path, body)
+        if streamed:
+            self._ka_model = asked_model(asked)     # the name its client knows, whatever this lane serves
         self._hold_until = None
         self._held_sse = False
         while True:

@@ -160,11 +160,11 @@ class Base(unittest.TestCase):
         cls.engine.shutdown()
         cls.engine.server_close()
 
-    def ask(self, prompt, path="/v1/chat/completions", read_for=None):
+    def ask(self, prompt, path="/v1/chat/completions", read_for=None, headers="", **fields):
         """Send a request and read everything the proxy writes until it closes."""
-        raw = json.dumps({"messages": [{"role": "user", "content": prompt}]}).encode()
+        raw = json.dumps({**fields, "messages": [{"role": "user", "content": prompt}]}).encode()
         s = socket.create_connection(("127.0.0.1", self.port), timeout=30)
-        s.sendall(f"POST {path} HTTP/1.1\r\nHost: p\r\nContent-Type: application/json\r\n"
+        s.sendall(f"POST {path} HTTP/1.1\r\nHost: p\r\nContent-Type: application/json\r\n{headers}"
                   f"Content-Length: {len(raw)}\r\n\r\n".encode() + raw)
         s.settimeout(read_for or 30)
         got = b""
@@ -210,16 +210,20 @@ class KeepaliveInjection(Base):
 
     def test_the_openai_keepalive_is_an_authentic_empty_chunk(self):
         """A comment (`: ping`) is ignored by opencode's stall detector, which is
-        why this is a real chunk with an empty choices list. A client parsing it
-        must find valid JSON and no content."""
-        got = self.ask(f"silent:{KEEPALIVE_S * 3:.2f}")
-        kas = [r for r in self.sse_records(got) if b'"keepalive"' in r]
+        why this is a real chunk. A client parsing it must find valid JSON, no
+        content, and a choice to read: the commonest loop of all reads
+        chunk.choices[0].delta.content, and raised an IndexError on an empty list
+        (openai-python, 2026-11-30)."""
+        got = self.ask(f"silent:{KEEPALIVE_S * 3:.2f}", model="qwen3.8-27b", stream=True)
+        kas = [r for r in self.sse_records(got) if b'"id":"keepalive"' in r]
         self.assertTrue(kas, self.sse_records(got))
         for rec in kas:
             self.assertTrue(rec.startswith(b"data: "), rec)
             payload = json.loads(rec[len(b"data: "):].strip())
-            self.assertEqual(payload["choices"], [])
+            self.assertEqual(payload["choices"], [{"index": 0, "delta": {}, "finish_reason": None}])
+            self.assertIsNone(payload["choices"][0]["delta"].get("content"))
             self.assertEqual(payload["object"], "chat.completion.chunk")
+            self.assertEqual(payload["model"], "qwen3.8-27b", "the model the request named")
 
     def test_the_anthropic_keepalive_is_the_official_ping_event(self):
         got = self.ask(f"silent:{KEEPALIVE_S * 3:.2f}", path="/v1/messages")
@@ -246,6 +250,65 @@ class KeepaliveInjection(Base):
         got = self.ask("now")
         self.assertIn(b"hello", got)
         self.assertNotIn(b"keepalive", got, "a keepalive was injected into a fast answer")
+
+
+class EachRouteHasItsOwnKeepalive(Base):
+    """One shape went to every route but Anthropic's: a chat chunk inside a /v1/responses stream
+    raised in openai-python's .stream() and read as an error in the AI SDK (2026-11-30)."""
+    SILENT = f"silent:{KEEPALIVE_S * 3:.2f}"
+
+    def records(self, *a, **k):
+        return [r for r in self.sse_records(self.ask(*a, **k)) if b"keepalive" in r]
+
+    def test_a_completions_stream_gets_a_text_completion_chunk(self):
+        kas = self.records(self.SILENT, path="/v1/completions", model="m", stream=True)
+        self.assertTrue(kas)
+        for rec in kas:
+            payload = json.loads(rec[len(b"data: "):].strip())
+            self.assertEqual(payload["object"], "text_completion")
+            self.assertEqual(payload["choices"], [{"index": 0, "text": "", "finish_reason": None, "logprobs": None}])
+            self.assertEqual(payload["model"], "m")
+
+    def test_a_responses_stream_gets_comments_before_its_first_event(self):
+        """No event may come before response.created; a comment is no event."""
+        recs = self.sse_records(self.ask(self.SILENT, path="/v1/responses"))
+        first = next(i for i, r in enumerate(recs) if b"hello" in r)
+        self.assertGreaterEqual(first, 2, recs)
+        self.assertEqual(set(recs[:first]), {b": keepalive\n\n"})
+
+    def test_a_responses_stream_gets_the_typed_event_after_its_first_event(self):
+        h = self.mod.H.__new__(self.mod.H)
+        h.path, h._first = "/v1/responses?x=1", None
+        self.assertEqual(h._keepalive(), b": keepalive\n\n")
+        h._first = 0.1
+        self.assertEqual(h._keepalive(), b'event: keepalive\ndata: {"type":"keepalive"}\n\n')
+
+    def test_codex_gets_the_typed_event_from_the_start(self):
+        """Only an event resets its idle timer, and it skips a type it does not know (0.144.4)."""
+        for agent in ("codex_exec/0.144.4 (Linux; arm64)", "codex_cli_rs/0.172.0", "Codex Desktop/1.0"):
+            recs = self.sse_records(self.ask(self.SILENT, path="/v1/responses", headers=f"User-Agent: {agent}\r\n"))
+            first = next(i for i, r in enumerate(recs) if b"hello" in r)
+            self.assertEqual(set(recs[:first]), {b'event: keepalive\ndata: {"type":"keepalive"}\n\n'}, agent)
+
+    def test_a_route_with_a_shape_of_its_own_gets_comments(self):
+        recs = self.sse_records(self.ask(self.SILENT, path="/generate", stream=True))
+        self.assertIn(b": keepalive\n\n", recs)
+        self.assertFalse([r for r in recs if b'"id":"keepalive"' in r], recs)
+
+    def test_the_model_is_read_as_the_body_writes_it(self):
+        asked = self.mod.asked_model
+        self.assertEqual(asked(b'{"model": "a/b-1.2", "messages": []}'), "a/b-1.2")
+        self.assertEqual(asked(b'{"messages":[{"content":"say \\"model\\": \\"no\\""}],"model":"yes"}'), "yes")
+        self.assertEqual(asked('{"model":"caf\\u00e9"}'.encode()), "caf\u00e9")
+        for body in (b"", None, b"not json", b'{"model": 3}', b'{"model": "\\ud8"}'):
+            self.assertEqual(asked(body), "keepalive", body)
+
+    def test_the_order_of_the_other_box_of_a_pair_is_unchanged(self):
+        """Compared byte for byte between two boxes that may run different versions."""
+        self.assertEqual(self.mod.HOP_ENDED_OPENAI,
+                         b'data: {"id":"keepalive","object":"chat.completion.chunk","created":0,"model":"keepalive",'
+                         b'"choices":[],"x_alzeo_ended":"order"}\n\n')
+        self.assertEqual(self.mod.HOP_ENDED_ANTHROPIC, b'event: ping\ndata: {"type": "ping", "x_alzeo_ended": "order"}\n\n')
 
 
 class SilenceCeiling(Base):
