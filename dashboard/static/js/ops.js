@@ -566,12 +566,12 @@ async function askDeleteImage(id, b){
 // it was said by the job that refused (2026-11-30).
 function deleteRuntimeButton(item){
   const b = el('button', 'btn sm ghost', 'Delete'); b.type = 'button';
-  b.setAttribute('aria-label', `Delete the ${RUNTIME_NAME[item] || item}`);
+  b.setAttribute('aria-label', `Delete the ${runtimeName(item)}`);
   b.addEventListener('click', () => askDeleteRuntime(item, b));
   return b;
 }
 async function askDeleteRuntime(item, b){
-  const was = b.textContent, name = cap1(RUNTIME_NAME[item] || item); b.disabled = true; setText(b, 'Checking…');
+  const was = b.textContent, name = cap1(runtimeName(item)); b.disabled = true; setText(b, 'Checking…');
   try{
     const r = await fetch('/api/registry/runtime-plan?item=' + encodeURIComponent(item)); if (r.status === 401) return login();
     const d = await r.json();
@@ -653,12 +653,12 @@ async function scanRegistry(fresh = true){
     const tr2 = $('reg-runtimes').tBodies[0]; clear(tr2);
     // what it does not delete says why; root's files come with the command that deletes them in a terminal
     (d.runtimes || []).forEach(rt => {
-      const tr = tr2.insertRow(), n = tr.insertCell(); n.textContent = RUNTIME_NAME[rt.item] || rt.item; n.append(' ', el('span', 'muted', `on ${rt.mount}`));
+      const tr = tr2.insertRow(), n = tr.insertCell(); n.textContent = runtimeName(rt.item); n.append(' ', el('span', 'muted', `on ${rt.mount}`));
       const s = tr.insertCell(); s.className = 'r num sz'; s.textContent = fmtRoom(rt.bytes);
       const x = tr.insertCell();
       if (!rt.kept) return x.append(deleteRuntimeButton(rt.item));
       n.append(el('br'), el('span', 'muted', cap1(rt.kept) + (rt.command ? ': this command deletes it in a terminal, with the lane stopped' : '')));
-      if (rt.command) x.append(copyIconButton(rt.command, `Copy the command that deletes the ${RUNTIME_NAME[rt.item] || rt.item}`));
+      if (rt.command) x.append(copyIconButton(rt.command, `Copy the command that deletes the ${runtimeName(rt.item)}`));
     });
     if (!tr2.rows.length) emptyRow(tr2, 3, 'None on this box.');
     labelCells($('reg-runtimes'));

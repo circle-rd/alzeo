@@ -624,7 +624,7 @@ const ACTION_PHRASE = {
   delete_strays: () => 'delete the stray revisions from the model caches',
   delete_repo: p => `delete ${p.repo || 'a repository'} from the model cache`,
   delete_image: p => `delete the engine image ${p.image || ''}`,
-  delete_runtime: p => `delete the ${RUNTIME_NAME[p.item] || p.item || 'runtime'}`,
+  delete_runtime: p => `delete the ${runtimeName(p.item) || 'runtime'}`,
   apply_pending: p => `put in place the update ${LANE_NAME[p.unit] || p.unit || 'a lane'} waited for`,
   fetch: p => `download the checkpoint of ${TARGET_NAME[p.target] || p.target || 'a target'}`,
   clients: p => `set the clients for the window of ${TARGET_NAME[p.target] || p.target || 'a lane'}`,
@@ -743,10 +743,12 @@ const REG_DELETE = {plan: null, image: null, runtime: null};
 const RUNTIME_NAME = {image: 'Qwen-Image 2.1 runtime', 'image-h3': 'MiniMax-H3-Image runtime', video: 'MiniMax-H3 video runtime',
   'diffusion-caches': 'Diffusion caches of the first start', 'flash-table': `${LANE_NAME[UFLASH]} PLE table`,
   'flash-local-table': `${LANE_NAME[FLASH_LOCAL_UNIT]} table copies`, speech: 'Speech lane models and runtime'};
-// the lanes' compile caches, by their folder in ~/.config/qwen38 (cockpit.py, COMPILE_CACHES)
-Object.entries({'sglang-cache': U27, 'lfm25-cache': LFM25_UNIT, 'inkling-cache': INKLING_UNIT, 'kolibri-cache': KOLIBRI_UNIT,
-  'nemotron-cache': NEMOTRON_UNIT, 'nemotron-super-cache': NEMOTRON_SUPER_UNIT, 'flash-local-cache': FLASH_LOCAL_UNIT,
-  'ornith-122b-cache': ORNITH_UNIT, 'lfm3-cache': LFM3_UNIT}).forEach(([k, u]) => { RUNTIME_NAME[k] = `${LANE_NAME[u]} compile cache`; });
+// a lane's compile cache is an item by its folder in ~/.config/qwen38, <lane>-cache (the 27B's is sglang-cache)
+const runtimeName = item => {
+  const lane = item === 'sglang-cache' ? '27b' : String(item || '').replace(/-cache$/, '');
+  const unit = /-cache$/.test(item) && Object.keys(SIDE_LANE).find(u => SIDE_LANE[u] === lane);
+  return RUNTIME_NAME[item] || (unit ? `${LANE_NAME[unit]} compile cache` : item);
+};
 // the lane a Load's target belongs to, by prepare-lane.sh's names (the cockpit's target_lane)
 const laneOfTarget = t => SIDE_LANE[TARGET_UNIT(t)];
 EXPLAIN.prepare = p => {
@@ -790,7 +792,7 @@ const TITLE = {unit: p => `${cap1(p.verb)} ${laneLabel(p.unit)}`,
   delete_strays: () => 'Delete the stray revisions',
   delete_repo: p => `Delete ${String(p.repo || '').split('/').pop()}`,
   delete_image: p => `Delete the image ${p.image}`,
-  delete_runtime: p => `Delete the ${RUNTIME_NAME[p.item] || p.item}`,
+  delete_runtime: p => `Delete the ${runtimeName(p.item)}`,
   fetch: p => `Download ${TARGET_NAME[p.target] || p.target}`,
   clients: p => `Set the clients for the window of ${TARGET_NAME[p.target] || p.target}`,
   prepare: p => `Build the ${laneOfTarget(p.target)} lane's runtime`,

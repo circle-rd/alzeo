@@ -7312,7 +7312,7 @@ DIFFUSION_UNITS = ("qwen38-image.service", "qwen38-image-h3.service", "qwen38-vi
 # each item in a job's line and in the feed (the page has its own names, base.js RUNTIME_NAME)
 RUNTIME_LABEL = {"image": "image runtime", "image-h3": "image-h3 runtime", "video": "video runtime",
                  "diffusion-caches": "diffusion caches", "flash-table": "flash lane's PLE table",
-                 "flash-local-table": "FP4-Local lane's copies of its n-gram table",
+                 "flash-local-table": "Qwen3.8 Flash-Next FP4-Local lane's copies of its n-gram table",
                  **{name: f"{'27b' if name == 'sglang-cache' else name[:-6]} lane's compile cache" for name in COMPILE_CACHES},
                  "speech": "speech lane's models and runtime"}
 RUNTIME_ITEMS = tuple(RUNTIME_LABEL)
@@ -7324,8 +7324,8 @@ RUNTIME_BACK["diffusion-caches"] = ("The diffusion runtime writes them again at 
                                     "which then takes longer.")
 RUNTIME_BACK["flash-table"] = ("The flash lane removes it and writes it again at each of its starts: the next one takes no "
                                "longer, and needs that room free again on this disk.")
-RUNTIME_BACK["flash-local-table"] = ("The FP4-Local lane's next Load copies them again from its checkpoint, each checked by "
-                                     "its sha256. Until then the lane does not start.")
+RUNTIME_BACK["flash-local-table"] = ("The Qwen3.8 Flash-Next FP4-Local lane's next Load copies them again from its "
+                                     "checkpoint, each checked by its sha256. Until then the lane does not start.")
 RUNTIME_BACK.update({name: "Its engine builds it again at the lane's next start, which then takes longer, as its first did."
                      for name in COMPILE_CACHES})
 # the items without which their lane does not start, until its Load: said when that lane starts with the box

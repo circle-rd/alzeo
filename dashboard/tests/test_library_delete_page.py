@@ -277,7 +277,9 @@ class LibrarySaysWhyARuntimeHasNoDelete(unittest.TestCase):
         items = set(re.findall(r'"([a-z0-9-]+)": (?:")', label)) | set(re.findall(r'"([a-z0-9-]+-cache)":', caches))
         self.assertTrue({"image", "flash-table", "flash-local-table", "speech", "sglang-cache", "nemotron-super-cache"} <= items,
                         items)
-        self.assertEqual(set(run(self, "report(Object.keys(RUNTIME_NAME));")), items)
+        named = run(self, "report(%s.map(i => [i, runtimeName(i)]));" % json.dumps(sorted(items)))
+        self.assertEqual([i for i, n in named if n == i or "undefined" in n], [], named)
+        self.assertEqual(dict(named)["sglang-cache"], "Qwen3.8 27B compile cache")
 
 
 class LibraryShowsWhatAnotherProjectKeeps(unittest.TestCase):
