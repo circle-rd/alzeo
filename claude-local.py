@@ -80,7 +80,8 @@ def proxy_base(cfg: dict) -> str:
     launcher was written with (QWEN38_PROXY_URL): the default one missed a box on another port
     (found in review, 2026-10-24)."""
     if os.environ.get("CLAUDE_LOCAL_URL"):
-        return os.environ["CLAUDE_LOCAL_URL"].rstrip("/")
+        # as the OpenAI clients write the same address, too
+        return os.environ["CLAUDE_LOCAL_URL"].rstrip("/").removesuffix("/v1")
     for prov in (cfg.get("provider") or {}).values():
         url = ((prov or {}).get("options") or {}).get("baseURL") or ""
         if isinstance(url, str) and url:
@@ -94,6 +95,15 @@ def proxy_base(cfg: dict) -> str:
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def proxy_words(error: urllib.error.HTTPError) -> str:
+    """What the proxy says of an answer that is no list of models: its message, or nothing."""
+    try:
+        message = json.loads(error.read())["error"]["message"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return message.removeprefix("keepalive-proxy: ") if isinstance(message, str) else ""
+
+
 def served_model(base: str, key: str) -> tuple[str, int]:
     """The model the proxy serves, and its window when the engine says it (vLLM does)."""
     req = urllib.request.Request(base + "/v1/models", headers={"Authorization": f"Bearer {key}"})
@@ -101,12 +111,17 @@ def served_model(base: str, key: str) -> tuple[str, int]:
         with DIRECT.open(req, timeout=10) as r:
             body = json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        # an answer, so not a lane missing: a key this proxy refuses, or an engine booting
-        why = "the box's key was refused (another box's proxy?)" if e.code in (401, 403) else "a lane may be starting"
+        # the proxy's own words: it knows a lane that starts from none at all, where this said "a lane may be
+        # starting" of both, and of an address that is no proxy's (v1.59.2, 2026-11-30)
+        why = proxy_words(e) or ("the box's key was refused (another box's proxy?)" if e.code in (401, 403) else
+                                 "a lane may be starting" if e.code >= 500 else "no proxy of this box there")
         say(f"{base}/v1/models answered HTTP {e.code}: {why}")
         raise SystemExit(1)
     except (urllib.error.URLError, OSError, ValueError) as e:
-        say(f"no lane answers at {base} ({type(e).__name__}): load one from the cockpit first")
+        # nothing listens there, or it is no HTTP server of ours: the proxy answers whatever lane serves
+        cause = getattr(e, "reason", None) or e
+        say(f"nothing of this box answers at {base} ({type(cause).__name__}): is its proxy running? "
+            f"(systemctl status qwen38-keepalive; CLAUDE_LOCAL_URL names another address)")
         raise SystemExit(1)
     data = body.get("data") if isinstance(body, dict) else None
     first = data[0] if isinstance(data, list) and data and isinstance(data[0], dict) else {}
