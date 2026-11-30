@@ -50,6 +50,11 @@ That moves the page only. The Agent view's relay keeps its own address,
 the same drop-in (`Environment=COCKPIT_AGENT_BIND=tailscale`, or an address), or re-run
 that script with `AGENT_BIND=`.
 
+The cockpit talks to the engine and to the proxy where the proxy's unit says they answer, read at
+its start with the unit's drop-ins: `PORT=` and `PROXY_PORT=` of the installer, and a certificate
+named in `QWEN38_TLS_CERT` (a proxy that speaks TLS is spoken to over TLS on loopback). The unit's
+`COCKPIT_ENGINE` and `COCKPIT_PROXY` win where they are set.
+
 ## What it looks like
 
 ![The cockpit's Now view: one pool of unified memory and what holds it, the lanes in their rack with their makers' marks and the serving one edged in green, and below them the requests and the timeline](img/cockpit-now.png)

@@ -30,6 +30,7 @@ import shlex
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import threading
@@ -58,8 +59,33 @@ CONFIG_DIR = Path(os.environ.get("COCKPIT_CONFIG_DIR", Path.home() / ".config/qw
 SYSTEMD_DIR = Path(os.environ.get("COCKPIT_SYSTEMD_DIR", "/etc/systemd/system"))
 BIND = os.environ.get("COCKPIT_BIND", "127.0.0.1")
 PORT = int(os.environ.get("COCKPIT_PORT", "30090"))
-ENGINE_BASE = os.environ.get("COCKPIT_ENGINE", "http://127.0.0.1:30000")
-PROXY_BASE = os.environ.get("COCKPIT_PROXY", "http://127.0.0.1:30001")
+
+
+def proxy_unit_bases() -> tuple:
+    """(engine, proxy): where the keepalive proxy's unit says each answers, its file then its drop-ins (systemctl edit),
+    the last word of each; the defaults on a box with no such unit. PORT=, PROXY_PORT= and a certificate of the operator's
+    (docs/clients.md) were followed by every unit and not here: :30000 and :30001 over plain HTTP, whatever the box was
+    installed with (found 2026-11-30)."""
+    unit, lines = SYSTEMD_DIR / "qwen38-keepalive.service", []
+    for path in [unit, *sorted(Path(f"{unit}.d").glob("*.conf"))]:
+        try:
+            lines += [ln for ln in path.read_text(errors="replace").splitlines() if not ln.lstrip().startswith(("#", ";"))]
+        except OSError:
+            continue
+
+    def last(pattern, default):
+        return (re.findall(pattern, "\n".join(lines)) or [default])[-1]
+    engine = last(r"(?<![A-Za-z0-9_])UPSTREAM=(https?://[^\s\"']+)", "http://127.0.0.1:30000").rstrip("/")
+    tls = last(r"(?<![A-Za-z0-9_])QWEN38_TLS_CERT=([^\s\"']*)", "")
+    return engine, f"http{'s' if tls else ''}://127.0.0.1:{last(r'keepalive-proxy.py ([0-9]+)', '30001')}"
+
+
+ENGINE_BASE, PROXY_BASE = (os.environ.get(name) or base
+                           for name, base in zip(("COCKPIT_ENGINE", "COCKPIT_PROXY"), proxy_unit_bases()))
+# this machine's own proxy, reached on its loopback: the certificate it serves names the box, never 127.0.0.1
+PROXY_TLS = {"context": ssl._create_unverified_context()} if PROXY_BASE.startswith("https:") else {}
+ENGINE_PORT, PROXY_PORT = (urllib.parse.urlsplit(base).port or (443 if base.startswith("https:") else 80)
+                           for base in (ENGINE_BASE, PROXY_BASE))
 # Agent tab: a relay to opencode's web interface, gated by the cockpit session
 # (dashboard/agent_relay.py). Port 0 = no relay, no tab content. The bind is
 # "tailscale" (the tailnet address, resolved when the interface is up) or an address.
@@ -1214,7 +1240,7 @@ def engine_abort_all(timeout: float = 8.0, why: str = "", floor: bool = True) ->
                                           "Authorization": f"Bearer {api_key()}"})
     t0 = time.monotonic()
     try:
-        out = json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
+        out = json.loads(urllib.request.urlopen(req, timeout=timeout, **PROXY_TLS).read() or b"{}")
         done = {"via": "proxy", "stopped": int(out.get("stopped") or 0), "abort_all": bool(out.get("abort_all")),
                 "finishing": int(out.get("finishing") or 0)}
     except Exception as e:  # noqa: BLE001 (the way of before follows, and says why)
@@ -2249,7 +2275,8 @@ def collect_pair():
     names = [p["name"] for p in (peers or []) if isinstance(p, dict) and isinstance(p.get("name"), str)
              and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}", p["name"])]
     boxes = {}
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # this machine's proxy, straight
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),   # this machine's proxy, straight
+                                         urllib.request.HTTPSHandler(**PROXY_TLS))
     for name in names[:4]:
         req = urllib.request.Request(f"{PROXY_BASE}/proxy/pair/{name}/state",
                                      headers={"Authorization": f"Bearer {api_key()}"})
@@ -4598,7 +4625,7 @@ def collect_api() -> dict:
         if len(f) >= 4 and f[2] == "inet" and not f[1].startswith(("docker", "br-", "veth", "virbr", "cni", "flannel")):
             addrs.append({"iface": f[1], "addr": f[3].split("/")[0]})
     addrs.sort(key=lambda a: not a["iface"].startswith("tailscale"))
-    return {"node_id": "local", "known": bool(port), "port": int(port.group(1)) if port else 30001,
+    return {"node_id": "local", "known": bool(port), "port": int(port.group(1)) if port else PROXY_PORT,
             "bind": env.get("PROXY_BIND") or "0.0.0.0", "tls": bool(env.get("QWEN38_TLS_CERT")),
             "client_keys": bool(env.get("QWEN38_CLIENT_KEYS_FILE")), "key_file": str(CONFIG_DIR / "api-key"),
             "env_unread": unread, "addresses": addrs,
@@ -4643,6 +4670,8 @@ PERIODS = {name: period for period, cols in TIERS for name in cols}
 STATE["config"] = {"data": {"usable_frac": USABLE_FRAC, "version": VERSION, "dry_run": DRY_RUN,
                             "repo_dir": str(REPO_DIR), "periods": PERIODS,
                             "agent_port": AGENT_PORT,
+                            # where the box's engine and its proxy answer, as the page names them (PORT=, PROXY_PORT=)
+                            "ports": {"engine": ENGINE_PORT, "proxy": PROXY_PORT},
                             # the channel this box's updates follow (get.sh, decision 1529):
                             # stable, the latest published release, or edge, main. The page
                             # says which one this box is on and how to switch
@@ -5382,7 +5411,7 @@ def systemone_available(max_age: float = 60.0) -> dict:
                                      {"Content-Type": "application/json",
                                       "Authorization": f"Bearer {api_key()}"})
         try:
-            urllib.request.urlopen(req, timeout=20).read()
+            urllib.request.urlopen(req, timeout=20, **PROXY_TLS).read()
             out.update(available=True, status=200)      # answered a stateless call: it serves
         except urllib.error.HTTPError as e:
             out["status"] = e.code
@@ -5419,7 +5448,7 @@ def systemone_call(payload: dict) -> tuple[int, dict]:
                                   "Authorization": f"Bearer {api_key()}"})
     t0 = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=600) as r:
+        with urllib.request.urlopen(req, timeout=600, **PROXY_TLS) as r:
             out = json.loads(r.read().decode())
             # The two headers the contract has no room for are the interesting part of a
             # readout, so the tab gets them rather than only the answer.
@@ -7033,7 +7062,7 @@ def job_smoke(job: Job):
                                  {"Content-Type": "application/json", "X-Alzeo-Here": "1",
                                   "Authorization": f"Bearer {api_key()}"})
     t0 = time.time()
-    out = json.loads(urllib.request.urlopen(req, timeout=280).read())
+    out = json.loads(urllib.request.urlopen(req, timeout=280, **PROXY_TLS).read())
     txt = (out["choices"][0]["message"].get("content") or "").strip()
     ok = "SMOKE-OK" in txt
     return ok, [f"reply in {time.time() - t0:.1f} s: {txt[:120]!r}",
@@ -8121,7 +8150,7 @@ def start_action(name: str, params: dict, origin: str = "ui") -> tuple[int, dict
     # text action has no engine to answer it (the page refuses it too, base.js's NEEDS_ENGINE)
     if name in ("flush_cache", "abort_all", "smoke") and transcribe_serving():
         why = ("The NVIDIA Nemotron Transcribe lane is serving: it answers on its own port, and this "
-               "talks to the text engine on :30000, which is not running.")
+               f"talks to the text engine on :{ENGINE_PORT}, which is not running.")
         audit({"kind": "action_blocked", "action": name, "params": clean, "reasons": [why]})
         return 409, {"error": "blocked", "reasons": [why]}
     warnings = []
@@ -8133,7 +8162,7 @@ def start_action(name: str, params: dict, origin: str = "ui") -> tuple[int, dict
             audit({"kind": "action_blocked", "action": name,
                    "params": clean, "reasons": reasons})
             return 409, {"error": "blocked", "reasons": reasons}
-        warnings = lc.warn_reasons(name, clean, states)
+        warnings = lc.warn_reasons(name, clean, states, proxy_port=PROXY_PORT)
     # one job at a time: the second click, the second tab, the autoheal, all wait
     if not JOB_LOCK.acquire(blocking=False):
         cur = JOBS.get(JOB_CURRENT["id"]) if JOB_CURRENT["id"] else None

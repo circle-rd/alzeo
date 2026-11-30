@@ -2087,7 +2087,7 @@ class WhereAClientSendsItsRequests(Base):
         self.assertEqual((d["port"], d["bind"], d["tls"], d["client_keys"]), (30011, "0.0.0.0", False, False))
         self.box({})
         d = self.cp.collect_api()
-        self.assertEqual((d["known"], d["port"], d["bind"]), (False, 30001, "0.0.0.0"))
+        self.assertEqual((d["known"], d["port"], d["bind"]), (False, self.cp.PROXY_PORT, "0.0.0.0"))
 
 
 class ALaneTheBoxDoesNotHoldHasNoCardPillOrGate(Base):

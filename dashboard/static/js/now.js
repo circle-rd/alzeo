@@ -284,11 +284,11 @@ function renderApi(){
     d.env_unread ? ['Not read', "the proxy's environment file: if it sets a certificate the address is https, and with client keys only those are taken", 'wrap'] : [null, null]];
   if (tr) rows.unshift(['Speech to text', tr.base, 'wrap', tr.base, 'Copy the transcribe address'],
                        ['Its routes', '/v1/audio/transcriptions, /v1/realtime (websocket)', 'wrap'],
-                       ['Proxy :30001', 'has no text engine behind it now and does not relay this lane: it answers 503', 'wrap'],
+                       [`Proxy ${proxyPort()}`, 'has no text engine behind it now and does not relay this lane: it answers 503', 'wrap'],
                        // a copied test reads the box's key from its file, never an argument of the command
                        ['Transcribe test', 'a curl call to the lane, with the key read from its file on the box', 'wrap', trCmd, 'Copy a transcribe test']);
   // the unit not read: the proxy's usual port, said as a guess (review of v1.45.1)
-  const aside = !d.known ? 'its port not read: 30001 assumed' : boxOnly ? 'from this box only' : 'OpenAI and Anthropic APIs';
+  const aside = !d.known ? `its port not read: ${d.port} assumed` : boxOnly ? 'from this box only' : 'OpenAI and Anthropic APIs';
   // built again only when what it says changed: rebuilt at every tick of the lanes (2 s), a selection or a focus on
   // it was lost within two seconds (review of v1.45.1)
   const said = JSON.stringify([rows, aside]);
@@ -353,7 +353,7 @@ function renderActivity(){
     const tr = (API.d && API.d.transcribe) || {};
     setText('act-title', 'Speech to text');
     setText('act-v', 'on its own port');
-    setText('act-k', 'the proxy on :30001 is a text client and does not relay it');
+    setText('act-k', `the proxy on ${proxyPort()} is a text client and does not relay it`);
     facts(fx, [['Listens on', tr.base || 'http://127.0.0.1:30036', 'wrap'], ['Up', e.elapsed ? fmtDur(e.elapsed) : null]]);
     SERIES.act = []; drawSpark($('act-spark'), 'act', cssVar('--brand'), 4, {empty: 'not counted on this page'});
     return;

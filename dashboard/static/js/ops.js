@@ -195,8 +195,8 @@ function renderTraffic(){
   const shown = (eng == null ? inflight : Math.max(eng, inflight)) + trN;
   badge('traffic', shown ? String(shown) : '', shown ? 'live' : '');
   const b = $('bdg-traffic');
-  if (b) b.title = !shown ? '' : [eng != null ? `${eng} in flight, counted by the engine on :30000` : null,
-                                  inflight ? `${inflight} relayed by the proxy on :30001` : null,
+  if (b) b.title = !shown ? '' : [eng != null ? `${eng} in flight, counted by the engine on ${enginePort()}` : null,
+                                  inflight ? `${inflight} relayed by the proxy on ${proxyPort()}` : null,
                                   trN ? `${trN} on the NVIDIA Nemotron Transcribe lane, on :${tr.port}` : null]
                                  .filter(Boolean).join('; ');
   // "direct" only when the gap outlived a journal read (gapOutlivedFeed), over several engine
@@ -211,11 +211,11 @@ function renderTraffic(){
     c = er.insertCell(); c.colSpan = 6; c.setAttribute('id', 'feed-empty');
   }
   if (c) c.textContent = direct > 0
-    ? `${eng} request${eng > 1 ? 's are' : ' is'} running on the engine, sent to :30000 directly, not through the proxy: their details are not in this table.`
-    : 'No request has gone through the proxy yet. Agent clients use :30001.';
+    ? `${eng} request${eng > 1 ? 's are' : ' is'} running on the engine, sent to ${enginePort()} directly, not through the proxy: their details are not in this table.`
+    : `No request has gone through the proxy yet. Agent clients use ${proxyPort()}.`;
   const note = $('feed-note'), parts = [];
   if (rows.length && direct > 0)
-    parts.push(`${direct} of the ${eng} in flight on the engine were sent to :30000 directly, not through the proxy: their details are not in this table`);
+    parts.push(`${direct} of the ${eng} in flight on the engine were sent to ${enginePort()} directly, not through the proxy: their details are not in this table`);
   if (trN > 0)
     parts.push(`${[tr.running ? `${tr.running} running` : '', tr.waiting ? `${tr.waiting} waiting` : ''].filter(Boolean).join(', ')} on the NVIDIA Nemotron Transcribe lane, which answers on its own port :${tr.port}, not through the proxy`);
   else if (tr.serving && tr.read === false)

@@ -646,7 +646,7 @@ def blocked_reasons(action: str, params: dict, states: dict) -> list[str]:
 
 
 def warn_reasons(action: str, params: dict, states: dict,
-                 lane_of_unit: dict | None = None) -> list[str]:
+                 lane_of_unit: dict | None = None, proxy_port: int = 30001) -> list[str]:
     """Truthful warnings for allowed-but-consequential actions."""
     warns = []
     if action == "unit" and params.get("verb") in ("stop", "restart"):
@@ -675,10 +675,10 @@ def warn_reasons(action: str, params: dict, states: dict,
                           "tab has nothing to talk to until this lane is back (about 12 min)")
         elif state == "ready" and params.get("verb") == "restart":
             # the proxy holds what reaches it while a lane's unit is on its way back (v6.28)
-            warns.append("requests on :30001 wait for it while it boots (a streamed one hears "
+            warns.append(f"requests on :{proxy_port} wait for it while it boots (a streamed one hears "
                          "keepalives) and go to it once it answers")
         elif state == "ready":
-            warns.append("clients on :30001 will get errors until an engine "
+            warns.append(f"clients on :{proxy_port} will get errors until an engine "
                          "is back")
     return warns
 

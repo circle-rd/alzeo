@@ -318,7 +318,7 @@ class ATextActionIsRefusedWhileItServes(Base):
                 self.assertEqual(code, 409, out)
                 self.assertEqual(out["error"], "blocked")
                 self.assertIn("The NVIDIA Nemotron Transcribe lane is serving", out["reasons"][0])
-                self.assertIn(":30000", out["reasons"][0])
+                self.assertIn(f":{self.ck.ENGINE_PORT}", out["reasons"][0])
                 self.assertFalse(self.ck.JOB_LOCK.locked(), "a refusal holds no job lock")
 
     def test_a_text_action_is_allowed_again_once_it_does_not_serve(self):

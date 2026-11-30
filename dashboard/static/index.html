@@ -236,7 +236,7 @@
         </section>
         <section class="panel" data-src="units,repo,canary,containers" id="lanes-proxy">
           <header><h2>Keepalive proxy</h2><span class="aside age"></span></header>
-          <p class="muted">Fronts the text engine for agent clients on :30001: keeps streams alive, refuses prompts the lane cannot serve, aborts generations whose client left.</p>
+          <p class="muted">Fronts the text engine for agent clients on <span data-port="proxy">:30001</span>: keeps streams alive, refuses prompts the lane cannot serve, aborts generations whose client left.</p>
           <dl class="facts" style="margin-top:var(--s-4)">
             <dt>State</dt><dd><span id="px-state">…</span></dd>
             <dt>Version</dt><dd id="px-ver">…</dd>
@@ -252,7 +252,7 @@
     <!-- ══ TRAFFIC ══════════════════════════════════════════════════════════ -->
     <section class="view" id="view-traffic" aria-labelledby="h-traffic">
       <div class="vhead">
-        <div class="vhead-title"><h1 id="h-traffic">Traffic</h1><p>What goes through the proxy on :30001, and what the engine on :30000 is doing with everything it was sent.</p></div>
+        <div class="vhead-title"><h1 id="h-traffic">Traffic</h1><p>What goes through the proxy on <span data-port="proxy">:30001</span>, and what the engine on <span data-port="engine">:30000</span> is doing with everything it was sent.</p></div>
         <div class="side"><span class="cap" id="tr-cap">…</span></div>
       </div>
       <section class="panel" data-src="engine_fast,decode">

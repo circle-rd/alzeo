@@ -2,6 +2,7 @@
 """Fit the opencode limits to the engine that is actually serving.
 
 Usage: oc-fit-limits.py [--dry-run] [--restart-agent | --restart-agent-if-lowered] [--engine http://127.0.0.1:30000]
+(without --engine: the one the keepalive proxy's unit relays to)
 
 opencode's `limit.context` is what it grows a conversation up to before it
 compacts, and `limit.output` is what it asks the engine to generate. Both are
@@ -304,6 +305,13 @@ def ceiling_from_env(text: str, served=None, window: int = 0) -> int:
     return ceiling
 
 
+def upstream_from_env(text: str) -> str:
+    """The engine the proxy relays to, as its unit names it (install.sh's PORT=), "" when it names none: the cockpit's
+    button and this command run by hand asked :30000 on a box installed on another port (found 2026-11-30)."""
+    m = re.search(r"(?<![A-Za-z0-9_])UPSTREAM=(https?://[^\s\"']+)", text or "")
+    return m.group(1).rstrip("/") if m else ""
+
+
 def main(argv: list[str]) -> int:
     dry = "--dry-run" in argv
     restart = "--restart-agent" in argv
@@ -312,7 +320,9 @@ def main(argv: list[str]) -> int:
     # limits a smaller pool of an earlier boot had set (the reference box, v1.44.3, 2026-11-08: 498000/166000 ->
     # 555000/185000). The server reads the higher ones at its next start
     restart_lowered = "--restart-agent-if-lowered" in argv
-    base = "http://127.0.0.1:30000"
+    env = subprocess.run(["systemctl", "show", "qwen38-keepalive.service", "-p", "Environment"],
+                         capture_output=True, text=True).stdout
+    base = upstream_from_env(env) or "http://127.0.0.1:30000"
     if "--engine" in argv:
         base = argv[argv.index("--engine") + 1]
     if (CONFIG_DIR / "opencode.off").exists():
@@ -338,8 +348,6 @@ def main(argv: list[str]) -> int:
     if not pool or not provider:
         print(f"cannot fit: pool={pool}, served model={served!r} is not one of {sorted(LANE_MODEL)}")
         return 1
-    env = subprocess.run(["systemctl", "show", "qwen38-keepalive.service", "-p", "Environment"],
-                         capture_output=True, text=True).stdout
     window = int(info.get("context_length") or 0)
     ceiling = ceiling_from_env(env, served, window)
     cap = cap_for(served, window)

@@ -59,7 +59,7 @@ function laneCard(unit){
     const warns = [];
     if (TRANSITIONAL.has(e.state) && unit === UFLASH) warns.push('This boot is thrown away: every flash boot writes its 47.7 GiB table from scratch, so the next start takes a whole boot again (' + readyIn(unit) + ').');
     if (e.state === 'ready') warns.push(isImageLane(unit) ? 'An image being made right now is lost.' : unit === VIDEO_UNIT ? 'A video being made right now is lost: the runtime cancels it as it stops.'
-      : 'Clients on :30001 get "engine unavailable" until an engine answers again.');
+      : `Clients on ${proxyPort()} get "engine unavailable" until an engine answers again.`);
     askAction('unit', {verb: 'stop', unit}, warns);
   });
   start.addEventListener('click', () => askAction('unit', {verb: 'start', unit}, []));
@@ -273,7 +273,7 @@ function renderProxy(){
   b.className = 'btn sm ' + (onl ? 'danger' : '');
   b.disabled = !!busyWhy(); b.title = busyWhy();
   b.onclick = () => askAction('unit', {verb: onl ? 'stop' : 'start', unit: PROXY_UNIT},
-    onl ? ['Agent clients on :30001 lose the proxy until it is back; the engine itself keeps running.'] : []);
+    onl ? [`Agent clients on ${proxyPort()} lose the proxy until it is back; the engine itself keeps running.`] : []);
 }
 /* The speech lane (v1.58): speech recognition and synthesis on the CPU, beside whichever lane serves. It is no lane
    of the rack above: it takes no turn on the GPU, has no Load and no boot to follow, so its card says its unit's
