@@ -5784,6 +5784,12 @@ def _video_unit_env(name: str) -> str:
     return ""
 
 
+def _video_lane_dir() -> str:
+    """The lane's own folder, its unit's WorkingDirectory; '' when no unit says one."""
+    return next((ln.strip().split("=", 1)[1].strip() for ln in _video_unit_text().splitlines()
+                 if ln.strip().startswith("WorkingDirectory=")), "")
+
+
 VIDEO_STALE_RUNTIME = ("the video lane still runs the runtime it started with, from before this box's "
                        "last update: the Turbo waits for its next start (sudo systemctl restart "
                        "qwen38-video.service)")
@@ -5808,8 +5814,7 @@ def video_runtime_stale() -> str:
     d = dict(ln.split("=", 1) for ln in raw.splitlines() if "=" in ln)
     if d.get("ActiveState") != "active":
         return ""                       # nothing runs: its next start runs what is installed
-    lane = next((ln.strip().split("=", 1)[1] for ln in _video_unit_text().splitlines()
-                 if ln.strip().startswith("WorkingDirectory=")), "")
+    lane = _video_lane_dir()
     try:
         notes = [Path(lane) / "sglang-source", Path(lane) / "sglang-wheel"] if lane else []
         source = notes[0].read_text().strip()
@@ -6268,6 +6273,16 @@ def _release_video_lock_when_done(life0: tuple, vid: str, timeout: float,
         VIDEO_LOCK.release()
 
 
+def _frames_dir() -> Path | None:
+    """Where a call's keyframes are staged: frames/ in the lane's own folder, None when no lane is installed. The
+    lane opens a file:// URI in its own mount namespace, and ~/.config/qwen38, where they were staged up to
+    v1.59.0, is an empty tmpfs there since v1.35.1 (its unit's TemporaryFileSystem=, which keeps the serving key
+    out of a lane that takes paths): every keyframe call ended in the lane's 500, "material source does not exist"
+    (issue #76, 2026-11-26). Its own folder is in its sight as it is, under the unit already running too."""
+    lane = _video_lane_dir()
+    return Path(lane) / "frames" if lane else None
+
+
 def video_call(payload: dict) -> tuple[int, dict]:
     """One video request, made to the lane on loopback and waited on to the end. This
     process is the gate: the route checked the session before the body was read."""
@@ -6408,13 +6423,18 @@ def video_call(payload: dict) -> tuple[int, dict]:
         # The lane reads keyframes by URI, not by bytes: decoded frames are staged as
         # files this user owns and named file://, then removed with the call. Data URLs
         # are never sent: whether the pipeline accepts one was never measured.
+        frames_dir = _frames_dir()
+        if frames_dir is None:
+            return 503, {"error": "the video lane is not installed on this box, so a keyframe has no folder the "
+                                  "lane reads; nothing was sent"}
         import tempfile
         try:
+            frames_dir.mkdir(mode=0o700, exist_ok=True)
             for raw, tag in ((first, "first"), (last, "last")):
                 if raw is None:
                     continue
                 fd, path = tempfile.mkstemp(prefix=f"qwen38-{tag}-frame-", suffix=".png",
-                                            dir=str(CONFIG_DIR))
+                                            dir=str(frames_dir))
                 # Named before it is filled: a write that dies half-way (ENOSPC) must
                 # leave no PNG behind either (found in review, 2026-09-28).
                 keyframe_paths.append(path)
@@ -6465,7 +6485,7 @@ def video_call(payload: dict) -> tuple[int, dict]:
     if not VIDEO_LOCK.acquire(blocking=False):
         # The finally below belongs to the try that has not started yet: a refused
         # call must leave no keyframe behind either, or every retry of a busy lane
-        # quietly piles two PNGs in the config dir (the image lane stages after
+        # quietly piles two PNGs in the lane's folder (the image lane stages after
         # acquiring, which is why it never had this hole).
         for path in keyframe_paths:
             try:
@@ -8388,11 +8408,13 @@ def _sweep_staged_frames() -> None:
     until that job is done (found in review, 2026-09-29)."""
     if _video_lane_busy():
         return
-    for stale in CONFIG_DIR.glob("qwen38-*-frame-*.png"):
-        try:
-            stale.unlink()
-        except OSError:
-            pass
+    # the config dir too: they were staged there up to v1.59.0
+    for folder in (_frames_dir(), CONFIG_DIR):
+        for stale in folder.glob("qwen38-*-frame-*.png") if folder else ():
+            try:
+                stale.unlink()
+            except OSError:
+                pass
 
 
 def start_samplers(tiers=None, first="engine_fast", wait_s=None, spawn=None) -> None:

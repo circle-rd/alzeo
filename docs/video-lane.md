@@ -128,7 +128,9 @@ id in a queued state, and `GET /v1/videos` says when it is completed;
 `GET /v1/videos/{id}/content` downloads the MP4. Both `task` and `target` are
 required by the lane (measured 2026-09-25: absent, each 400s), so the cockpit always
 sends them. Keyframes travel as `conditions` with keyframe roles, staged as files
-this user owns and removed with the call.
+this user owns in the lane's own folder (`frames/`, beside `outputs/`) and removed with
+the call. They were staged in `~/.config/qwen38` until v1.59.0, which the lane's unit has
+hidden from it since v1.35.1, so every keyframe call ended in the lane's 500 (issue #76).
 
 One request at a time: the cookbook sizes one 480P request near what this box holds,
 and on unified memory running out hangs the machine rather than failing the request.
