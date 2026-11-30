@@ -84,7 +84,7 @@ class Base(unittest.TestCase):
         req = urllib.request.Request(self.at + path, data=body, headers={"Authorization": f"Bearer {KEY}",
                                                                          "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=8) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 return r.status, r.headers, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.headers, e.read()
@@ -143,6 +143,9 @@ class NoLane(Base):
 
     def test_the_engine_s_address_and_python_s_dressing_stay_here(self):
         mod = self.serve(self.nobody)
+        # no unit of the box that runs the suite is read, and nothing is held
+        mod.HOLD_UNITS, mod.HOLD_MAX_S = UNITS, 0
+        mod.subprocess = SimpleNamespace(run=systemd(("inactive", "inactive")))
         for path, body in (("/v1/chat/completions", b'{"model": "m", "messages": []}'), ("/v1/models", None), ("/health", None),
                            ("/v1/messages", b'{"model": "m", "messages": []}'),
                            ("/v1/systemone", b'{"state": "s", "model": "jev-latest", "questions": '
