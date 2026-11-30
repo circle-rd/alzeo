@@ -54,6 +54,7 @@ def load(upstream):
     spec.loader.exec_module(mod)
     mod.journal = []
     mod.log = mod.journal.append
+    mod._api_key = lambda: KEY              # never the key of the box that runs the suite, nor its absence
     for name in ("image_lane_serving", "video_lane_serving", "transcribe_lane_serving"):
         setattr(mod, name, lambda: None)
     return mod
@@ -158,6 +159,21 @@ class NoLane(Base):
                 self.assertIn(b"Connection refused", raw)
                 self.assertIn(b"once GET /health on this address answers 200", raw)
         self.assertTrue([ln for ln in mod.journal if ln == "engine unreachable: Connection refused"], mod.journal)
+
+
+    def test_a_path_of_the_box_stays_here(self):
+        mod = self.serve(self.nobody)
+        mod.HOLD_UNITS, mod.HOLD_MAX_S = UNITS, 0
+        mod.subprocess = SimpleNamespace(run=systemd(("inactive", "inactive")))
+
+        def missing():
+            raise FileNotFoundError(2, "No such file or directory", "/home/someone/.config/qwen38/api-key")
+        mod._api_key = missing
+        status, _, raw = self.ask("/v1/systemone", b'{"state": "s", "model": "jev-latest", "questions": '
+                                                   b'{"a": {"type": "noul", "instructions": "x?"}}}')
+        self.assertEqual(status, 503, raw)
+        self.assertNotIn(b"/home/someone", raw)
+        self.assertIn(b"No such file or directory", raw)
 
 
 class WhatTheEngineSaid(Base):

@@ -845,7 +845,9 @@ def engine_gone():
 def why_unreachable(why):
     """What an engine that does not answer is said by, in words: an exception's, without Python's dressing,
     or what a caller of this wrote, a secret masked."""
-    text = str(getattr(why, "reason", None) or why)
+    why = getattr(why, "reason", None) or why
+    # an error of a file names it: a path of the box is no client's
+    text = why.strerror if isinstance(why, OSError) and why.filename and why.strerror else str(why)
     text = re.sub(r"<urlopen error (.*)>", r"\1", text)
     return mask_text(re.sub(r"\[Errno -?\d+\] ", "", text))[:400]
 
