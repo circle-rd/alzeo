@@ -75,7 +75,7 @@ vlane_uninstall_clients(){
     qwen38-flash.service) oc_lane=flash ;;
     *) oc_lane=27b ;;
   esac
-  oc_sum_before="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+  oc_sum_before="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
   for oc_json in "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json"; do
     [ -f "$oc_json" ] || continue
     was_default=0
@@ -116,7 +116,7 @@ PYCTX
   # A restart that fails (no ticket, no terminal) is said: the uninstall goes on. As this function's
   # last line it was its return code, and set -e stopped the installer half done (found in review,
   # 2026-10-16).
-  if [ "$oc_sum_before" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+  if [ "$oc_sum_before" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
      && systemctl is-active --quiet opencode-web.service 2>/dev/null; then
     if sudo systemctl restart opencode-web.service; then
       echo "opencode-web.service restarted so it reads the change"

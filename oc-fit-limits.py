@@ -22,6 +22,7 @@ generated artifact and the config opencode really reads, through
 oc-merge-limits.py, and does nothing at all when the integration is off.
 """
 import hashlib
+import importlib.util
 import json
 import re
 import os
@@ -234,6 +235,16 @@ def keep_agent(rewritten: list, started: str) -> None:
                 pass
 
 
+def shadow_config() -> list:
+    """The user's opencode.jsonc, when it names a provider of this box (oc-merge-limits.py, shadow): one that names none, or
+    cannot be read, is not this fit's to fail on."""
+    spec = importlib.util.spec_from_file_location("oc_merge_limits", REPO_DIR / "oc-merge-limits.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    beside = mod.shadow(str(Path.home() / ".config/opencode/opencode.json"))
+    return [Path(beside)] if beside else []
+
+
 def engine_info(base: str) -> dict:
     """/server_info, and the deprecated /get_server_info only on an engine that answers
     404 to it: SGLang logs a warning for each call of the old route and says it will go."""
@@ -241,7 +252,8 @@ def engine_info(base: str) -> dict:
     for path in ("/server_info", "/get_server_info"):
         req = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {key}"})
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            # this box's own engine, never through a proxy of the environment's, which got the key (2026-11-30)
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             if e.code != 404 or path == "/get_server_info":
@@ -379,7 +391,7 @@ def main(argv: list[str]) -> int:
     started, rewritten = (agent_started() if restart_lowered else ""), []
     for which, target in (("artifact", CONFIG_DIR / "opencode.json"),
                           ("user", Path.home() / ".config/opencode/opencode.json"),
-                          ("user", Path.home() / ".config/opencode/opencode.jsonc")):     # it wins over the one above
+                          *(("user", p) for p in shadow_config())):     # it wins over the one above
         if not target.exists():
             continue
         before = (int(target.stat().st_mtime), file_sha(target))

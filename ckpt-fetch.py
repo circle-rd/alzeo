@@ -136,6 +136,15 @@ def download(repo, rev, kw):
             constants.HF_HUB_DISABLE_XET = True
 
 
+def whole_here(repo, rev, kw):
+    """The revision's folder in the cache when it is whole there, None otherwise."""
+    try:
+        path = snapshot_download(repo, revision=rev, local_files_only=True, **kw)
+        return path if complete(path, kw.get("allow_patterns")) else None
+    except Exception:
+        return None
+
+
 def left_to_fetch(repo, rev, kw):
     """The bytes of this revision's files that the cache does not hold, by the sizes the Hub gives; None when it does not
     answer, or gives no size for one of them: never what a fetch waits on."""
@@ -158,7 +167,7 @@ def disk_left(path):
         return None
 
 
-def room(repo, rev, kw, need_gb, free_gb):
+def room(repo, rev, kw, need_gb, free_gb, known=False):
     """Refused before the first byte rather than stopped by a full disk halfway. First by what this
     revision lacks (left_to_fetch), with a twentieth more, 1 GB at most, on the disk as it is: the
     blobs of the repository's other revisions do not count, as they did for a pin that moved, whose
@@ -171,6 +180,10 @@ def room(repo, rev, kw, need_gb, free_gb):
     if lacks is not None:
         free = free_gb * 2**30 if free_gb else disk_left(constants.HF_HUB_CACHE)
         if lacks and free is not None and free < lacks + min(lacks // 20, 10**9):
+            # refused, unless it is whole (known: looked for already): in a cache with no links (exFAT, a share), the blobs
+            # say nothing of it
+            if not known and whole_here(repo, rev, kw) is not None:
+                return
             raise SystemExit(f"{free // 2**30} GiB free in the cache, and {repo} needs about {-(-lacks // 10**9)} GB more: "
                              "free some space first")
         return
@@ -180,6 +193,8 @@ def room(repo, rev, kw, need_gb, free_gb):
     have = sum(e.stat().st_size for e in os.scandir(blobs) if e.is_file()) if os.path.isdir(blobs) else 0
     rest = max(need_gb * 10**9 - have, 10**9)
     if free_gb * 2**30 < rest:
+        if not known and whole_here(repo, rev, kw) is not None:
+            return
         raise SystemExit(f"{free_gb} GiB free in the cache, and {repo} needs about {-(-rest // 10**9)} GB more: "
                          "free some space first")
 
@@ -225,16 +240,11 @@ def main():
     kw = {"allow_patterns": a.allow.split()} if a.allow.split() else {}
     path = None
     if a.offline_first:
-        try:
-            path = snapshot_download(a.repo, revision=a.rev, local_files_only=True, **kw)
-            if not complete(path, kw.get("allow_patterns")):
-                path = None
-        except Exception:
-            path = None
+        path = whole_here(a.repo, a.rev, kw)
         if path is None:
             print("not complete in the cache, fetching the rest", flush=True)
     if path is None:
-        room(a.repo, a.rev, kw, a.need_gb, a.free_gb)
+        room(a.repo, a.rev, kw, a.need_gb, a.free_gb, known=a.offline_first)
         with reporting(a.repo, revision=a.rev, **kw):
             for attempt in range(1, ATTEMPTS + 1):  # a new attempt keeps every file already whole
                 try:

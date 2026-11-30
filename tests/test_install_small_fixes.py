@@ -49,15 +49,15 @@ class TheDownloadHintNamesTheDraftPin(unittest.TestCase):
 class PathsTheUnitsCannotCarry(unittest.TestCase):
     """HOME, HF_CACHE and PLE_DIR go into the units as they are: inside a quoted bash -c
     line, in a docker -v src:dst, and in systemd's syntax, where % is a specifier."""
-    START = TEXT.index('_paths=("HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR")')
-    BLOCK = TEXT[START:TEXT.index("unset _p _paths\n", START)]
+    START = TEXT.index('for _p in "HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR"; do')
+    BLOCK = TEXT[START:TEXT.index("\nfor _p in \"$HF_CACHE\"", START)]
 
     def check(self, home="/home/u", hf="/home/u/.cache/huggingface", ple="/home/u/flashnext-ple", repo="/home/u/dgx-spark-qwen38",
-              no_cockpit=0):
-        script = (f"set -euo pipefail\nNO_COCKPIT={no_cockpit}; REPO_DIR='{repo}'\ndie(){{ echo \"DIE: $*\"; exit 1; }}\n"
-                  + self.BLOCK + "\necho FINE\n")
+              cockpit=1):
+        script = "set -euo pipefail\ndie(){ echo \"DIE: $*\"; exit 1; }\n" + self.BLOCK + "\necho FINE\n"
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
-                           env={"PATH": "/usr/bin:/bin", "HOME": home, "HF_CACHE": hf, "PLE_DIR": ple})
+                           env={"PATH": "/usr/bin:/bin", "HOME": home, "HF_CACHE": hf, "PLE_DIR": ple, "REPO_DIR": repo,
+                                "COCKPIT": str(cockpit)})
         return r.stdout
 
     def test_ordinary_paths_pass(self):
@@ -73,8 +73,13 @@ class PathsTheUnitsCannotCarry(unittest.TestCase):
         self.assertIn("DIE: PLE_DIR=", self.check(ple="/data/ple:x"))
 
     def test_the_clone_too_which_the_cockpits_unit_runs_from(self):
-        self.assertIn("DIE: REPO_DIR=", self.check(repo="/home/u/my clones/alzeo"))
-        self.assertIn("FINE", self.check(repo="/home/u/my clones/alzeo", no_cockpit=1))
+        for bad in ("/home/u/my clones/alzeo", "/home/u/a'b", '/home/u/a"b', "/home/u/$x", "/home/u/100%", "/home/u/a:b", "/home/u/a|b",
+                    "/home/u/a&b", "/home/u/a\\b", "/home/u/a\tb"):
+            self.assertIn("DIE: this clone's path", self.check(repo=bad), bad)
+            self.assertIn("FINE", self.check(repo=bad, cockpit=0), "no cockpit, or one cut: nothing runs from it")
+        # what v1.59.0 took, and systemd takes (found in review, 2026-11-30)
+        for good in ("/home/u/Téléchargements/alzeo", "/home/u/a,b", "/home/u/a=b", "/home/u/a#b", "/home/u/a[1]", "/home/u/a~b"):
+            self.assertIn("FINE", self.check(repo=good), good)
 
 
 class TheBindsAreCheckedAgainOnceReadBack(unittest.TestCase):

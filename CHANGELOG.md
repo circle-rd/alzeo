@@ -53,7 +53,8 @@ uninstalled), `./install.sh` and the one-liner took the 27B for the box's lane, 
 weights again when Library had deleted them. Beside a lane started by hand they stopped it (the other text lane) or died at
 step 9 with the 27B enabled (a side lane): systemd refuses a restart beside an active unit it conflicts with both ways
 ("Transaction order is cyclic", proved with stand-in units on systemd 255). Such a run now starts, enables and stops nothing,
-downloads nothing it was not asked for, keeps opencode's default on the lane it names, and says how to load one;
+downloads nothing it was not asked for, says how to load one, and with no lane at boot keeps opencode's default on the lane
+it names;
 `MODEL_CHOICE=` and `--recommended` still name the lane to serve. A lane is stopped then started, never restarted beside
 another, and a new box's install cut before its own unit is no flash box to the next run, which asked 230 GiB and fetched
 152 GB. Held by a bench that runs install.sh whole against a systemd that refuses what the real one refuses.

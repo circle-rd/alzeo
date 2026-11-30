@@ -331,7 +331,7 @@ if [ "$CHOICE" = "kolibri" ] || [ "$CHOICE" = "kolibri-nvfp4" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    KOL_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    KOL_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     KOL_PAIR="$("$REPO_DIR/oc-limits.sh" "$CHOICE")" || KOL_PAIR=""
     KOL_NAME="$(python3 "$REPO_DIR/oc-point-default.py" --label "$CHOICE" 262144 || true)"
     KOL_PORT="$({ grep -m1 -oE 'PROXY_PORT=[0-9]+|keepalive-proxy.py [0-9]+' /etc/systemd/system/qwen38-keepalive.service 2>/dev/null || true; } | grep -oE '[0-9]+$' || true)"
@@ -357,7 +357,7 @@ if [ "$CHOICE" = "kolibri" ] || [ "$CHOICE" = "kolibri-nvfp4" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$KOL_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$KOL_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -601,7 +601,7 @@ if [ "$CHOICE" = "nemotron" ] || [ "$CHOICE" = "nemotron-super" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    NEM_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    NEM_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     NEM_PAIR="$("$REPO_DIR/oc-limits.sh" "$CHOICE")" || NEM_PAIR=""
     NEM_NAME="$(python3 "$REPO_DIR/oc-point-default.py" --label "$CHOICE" "$NEM_WINDOW" || true)"
     NEM_PORT="$({ grep -m1 -oE 'PROXY_PORT=[0-9]+|keepalive-proxy.py [0-9]+' /etc/systemd/system/qwen38-keepalive.service 2>/dev/null || true; } | grep -oE '[0-9]+$' || true)"
@@ -625,7 +625,7 @@ if [ "$CHOICE" = "nemotron" ] || [ "$CHOICE" = "nemotron-super" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$NEM_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$NEM_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -738,7 +738,7 @@ if [ "$CHOICE" = "flash-local" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    FLL_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    FLL_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     # the pair and the window of the unit just staged: 1,048,576 tokens with FLASH_LOCAL_CONTEXT=1m (v1.45.2)
     FLL_WINDOW="$({ grep -oE -- '--max-model-len [0-9]+' "$FLASH_LOCAL_UNIT" 2>/dev/null || true; } | awk 'NR == 1 {print $2}')"
     FLL_PAIR="$("$REPO_DIR/oc-limits.sh" flash-local --from "$FLASH_LOCAL_UNIT")" || FLL_PAIR=""
@@ -776,7 +776,7 @@ if [ "$CHOICE" = "flash-local" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$FLL_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$FLL_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -884,7 +884,7 @@ if [ "$CHOICE" = "ornith-122b" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    ORN_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    ORN_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     ORN_PAIR="$("$REPO_DIR/oc-limits.sh" ornith-122b)" || ORN_PAIR=""
     ORN_NAME="$(python3 "$REPO_DIR/oc-point-default.py" --label ornith-122b 1048576 || true)"
     ORN_PORT="$({ grep -m1 -oE 'PROXY_PORT=[0-9]+|keepalive-proxy.py [0-9]+' /etc/systemd/system/qwen38-keepalive.service 2>/dev/null || true; } | grep -oE '[0-9]+$' || true)"
@@ -908,7 +908,7 @@ if [ "$CHOICE" = "ornith-122b" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$ORN_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$ORN_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -1010,7 +1010,7 @@ if [ "$CHOICE" = "flash-unsloth" ] || [ "$CHOICE" = "flash-unsloth-iq3" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    FLU_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    FLU_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     # the window of the unit just staged (its -c, a window for each request), and its pair: 262,144 by default,
     # 1,048,576 with FLASH_UNSLOTH_CONTEXT=1m, the choice its installer kept (decisions 1316 and 1318); and the target it
     # serves, which the entry's name says (lanes.sh): the unit in place's with --clients, the one just staged otherwise
@@ -1051,7 +1051,7 @@ if [ "$CHOICE" = "flash-unsloth" ] || [ "$CHOICE" = "flash-unsloth-iq3" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$FLU_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$FLU_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -1119,6 +1119,8 @@ if [ "$CHOICE" = "image" ] || [ "$CHOICE" = "image-turbo" ]; then
   IMG_HF="$(grep -m1 -E '^Environment=HF_HOME=' "$IMG_SRC" | cut -d= -f3- || true)"
   IMG_MODEL_DIR="${IMG_HF:-$HF_CACHE}/hub/models--${IMG_MODEL//\//--}"
   IMG_REV=""
+  # A Download of Library's (--fetch) brings a revision and moves nothing: refs/main is what the unit in place serves.
+  IMG_REFS=pin; [ "$FETCH_ONLY" -eq 0 ] || IMG_REFS=fill
   # an update that waits for this Load says the revision its unit serves: read after refs/main, which names the one
   # the box has, a pin that had moved came by no Load (2026-11-30)
   if [ "$IMG_SRC" != "$IMAGE_UNIT" ]; then IMG_REV="$(unit_checkpoint_rev "$IMG_SRC" "$IMG_MODEL")"; fi
@@ -1151,7 +1153,7 @@ if [ "$CHOICE" = "image" ] || [ "$CHOICE" = "image-turbo" ]; then
   HF_HOME="${IMG_HF:-$HF_CACHE}" HF_HUB_DOWNLOAD_TIMEOUT=30 HF_HUB_DISABLE_XET=1 \
     HF_HUB_DISABLE_PROGRESS_BARS="$DL_NO_BARS" \
     "$IMG_PY" "$REPO_DIR/ckpt-fetch.py" "$IMG_MODEL" "$IMG_REV" --offline-first \
-    --need-gb 34 --free-gb "$(dl_free_gb "${IMG_HF:-$HF_CACHE}")" --refs-main pin \
+    --need-gb 34 --free-gb "$(dl_free_gb "${IMG_HF:-$HF_CACHE}")" --refs-main "$IMG_REFS" \
     || die "the image checkpoint could not be verified or fetched (re-run to resume; set HF_TOKEN if it stalls)"
   fetched "$IMG_MODEL @ ${IMG_REV:0:12}"
   # The unit names one checkpoint; a switch between the lane's two rewrites that name and
@@ -1331,6 +1333,7 @@ if [ "$CHOICE" = "video" ]; then
   if [ "$VID_SRC" != "$VIDEO_UNIT" ]; then
     VID_REV="$(unit_checkpoint_rev "$VID_SRC" "$VID_MODEL")"
     if [[ "$VID_REV" =~ ^[0-9a-f]{40}$ ]]; then VID_REFS=pin; else VID_REV=""; fi
+    [ "$FETCH_ONLY" -eq 0 ] || VID_REFS=fill      # a Download moves nothing, as the image lane's
   fi
   if [ -z "$VID_REV" ] && [ -f "$VID_MODEL_DIR/refs/main" ]; then VID_REV="$(cat "$VID_MODEL_DIR/refs/main")"; fi
   [[ "$VID_REV" =~ ^[0-9a-f]{40}$ ]] || VID_REV=""
@@ -1745,7 +1748,7 @@ if [ "$CHOICE" = "lfm25" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    LFM25_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    LFM25_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     LFM25_LIMITS="$("$REPO_DIR/oc-limits.sh" lfm25)" || LFM25_LIMITS=""
     LFM25_NAME="$(python3 "$REPO_DIR/oc-point-default.py" --label lfm25 131072 || true)"
     LFM25_PORT="$({ grep -m1 -oE 'PROXY_PORT=[0-9]+|keepalive-proxy.py [0-9]+' /etc/systemd/system/qwen38-keepalive.service 2>/dev/null || true; } | grep -oE '[0-9]+$' || true)"
@@ -1769,7 +1772,7 @@ if [ "$CHOICE" = "lfm25" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$LFM25_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$LFM25_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -1878,7 +1881,7 @@ if [ "$CHOICE" = "lfm3" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    LFM3_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    LFM3_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     LFM3_LIMITS="$("$REPO_DIR/oc-limits.sh" lfm3)" || LFM3_LIMITS=""
     LFM3_NAME="$(python3 "$REPO_DIR/oc-point-default.py" --label lfm3 262144 || true)"
     LFM3_PORT="$({ grep -m1 -oE 'PROXY_PORT=[0-9]+|keepalive-proxy.py [0-9]+' /etc/systemd/system/qwen38-keepalive.service 2>/dev/null || true; } | grep -oE '[0-9]+$' || true)"
@@ -1902,7 +1905,7 @@ if [ "$CHOICE" = "lfm3" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$LFM3_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$LFM3_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -2012,7 +2015,7 @@ if [ "$CHOICE" = "inkling" ]; then
   if [ -f "$CONFIG_DIR/opencode.off" ]; then
     echo "opencode integration is off on this box (./install.sh --no-opencode): default model left alone"
   else
-    INKLING_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)"
+    INKLING_OC_SUM="$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)"
     INKLING_LIMITS="$("$REPO_DIR/oc-limits.sh" inkling)" || INKLING_LIMITS=""
     INKLING_NAME="$(python3 "$REPO_DIR/oc-point-default.py" --label inkling 1048576 || true)"
     INKLING_PORT="$({ grep -m1 -oE 'PROXY_PORT=[0-9]+|keepalive-proxy.py [0-9]+' /etc/systemd/system/qwen38-keepalive.service 2>/dev/null || true; } | grep -oE '[0-9]+$' || true)"
@@ -2036,7 +2039,7 @@ if [ "$CHOICE" = "inkling" ]; then
       python3 "$REPO_DIR/pi-gen.py" --config "$CONFIG_DIR/opencode.json" --out "$CONFIG_DIR" \
         || echo "NOTE: could not regenerate the pi/omp artifacts; run ./pi-gen.py by hand"
     fi
-    if [ "$INKLING_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum)" ] \
+    if [ "$INKLING_OC_SUM" != "$({ cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum)" ] \
        && systemctl list-unit-files opencode-web.service >/dev/null 2>&1 && systemctl is-active --quiet opencode-web.service; then
       sudo systemctl restart opencode-web.service \
         && echo "opencode-web.service restarted so it reads the new default" \
@@ -2484,7 +2487,7 @@ else
 # what the opencode server reads, before this switch writes any of it (see 4d); a missing
 # file is part of the answer, not a failure (install.sh's first installs died on the same
 # line under pipefail)
-oc_configs_sum(){ { cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum; }
+oc_configs_sum(){ { cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum; }
 SW_OC_SUM_BEFORE="$(oc_configs_sum)"
 if read -r SW_CTX SW_OUT _SW_LABEL \
      <<<"$("$REPO_DIR/oc-limits.sh" "$CHOICE" --from "$INVOCATION")" \

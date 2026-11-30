@@ -132,7 +132,7 @@ class AMovedPinWaits(unittest.TestCase):
 class TheLoadFetchesWhatWaits(unittest.TestCase):
     """The revision a switch fetches, by its own lines: the waiting unit's when one waits, else what refs/main names."""
 
-    def rev(self, repo, waits, refs=OLD, names=NEW):
+    def rev(self, repo, waits, refs=OLD, names=NEW, fetch_only=0):
         b = Box()
         if refs:
             b.snapshot(repo, refs)
@@ -143,18 +143,23 @@ class TheLoadFetchesWhatWaits(unittest.TestCase):
             head = (f'IMG_MODEL="{repo}"; IMAGE_UNIT="{b.d}/in-place"; IMG_SRC="{src if waits else b.d / "in-place"}"; '
                     f'IMG_MODEL_DIR="{b.hf}/hub/models--{repo.replace("/", "--")}"\n'
                     f'IMAGE_MODEL_PIN={BASE}; IMAGE_MODEL_PIN_REV={"a" * 40}; IMAGE_TURBO_PIN={TURBO}; IMAGE_TURBO_PIN_REV={"b" * 40}\n')
-            tail = 'echo "$IMG_REV"'
+            tail = 'echo "$IMG_REV"' + (' "$IMG_REFS"' if fetch_only else '')
         else:
             start, end = SWITCH.index('  VID_REV=""'), SWITCH.index("  # Room first, the law the text branch learned", SWITCH.index('  VID_REV=""'))
             head = (f'VID_MODEL="{repo}"; VIDEO_UNIT="{b.d}/in-place"; VID_SRC="{src if waits else b.d / "in-place"}"; REPO_DIR="{REPO}"\n'
                     f'VID_MODEL_DIR="{b.hf}/hub/models--{repo.replace("/", "--")}"; die(){{ echo "DIE $*"; exit 1; }}\n')
             tail = 'echo "$VID_REV ${VID_REFS:-}"'
-        return b.bash(f'set -euo pipefail\n. "{REPO}/lanes.sh"\n' + head + SWITCH[start:end] + tail).split()
+        return b.bash(f'set -euo pipefail; FETCH_ONLY={fetch_only}\n. "{REPO}/lanes.sh"\n' + head + SWITCH[start:end] + tail).split()
 
     def test_the_waiting_units_revision_comes_before_refs_main(self):
         self.assertEqual(self.rev(BASE, True), [NEW])
         self.assertEqual(self.rev(TURBO, True), [NEW])
         self.assertEqual(self.rev(H3, True), [NEW, "pin"], "and refs/main, which the unit serves, is moved to it")
+
+    def test_a_download_moves_nothing_the_unit_in_place_serves(self):
+        """Library's Download of a lane whose update waits: the revision comes, refs/main stays (found in review, 2026-11-30)."""
+        self.assertEqual(self.rev(BASE, True, fetch_only=1), [NEW, "fill"])
+        self.assertEqual(self.rev(H3, True, fetch_only=1), [NEW, "fill"])
 
     def test_with_nothing_waiting_the_box_keeps_what_refs_main_names(self):
         self.assertEqual(self.rev(BASE, False), [OLD])

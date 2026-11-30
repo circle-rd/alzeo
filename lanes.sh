@@ -15,7 +15,7 @@ LANES_UNIT_DIR="${LANES_UNIT_DIR:-/etc/systemd/system}"
 # Through a company proxy (http_proxy, and no no_proxy), curl sent each local probe there, the box's key in its
 # Authorization header, and took the proxy's page for the engine's answer (found 2026-11-30): this box's own addresses
 # never go through one, for every script that sources this one.
-if [ -n "${http_proxy:-}${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ]; then
+if [ -n "${http_proxy:-}${HTTP_PROXY:-}${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ]; then
   for _v in no_proxy NO_PROXY; do
     case ",${!_v:-}," in *,127.0.0.1,*|",*,") ;; *) export "$_v=127.0.0.1,localhost${!_v:+,${!_v}}" ;; esac
   done
@@ -1205,10 +1205,12 @@ for d in os.listdir("/proc"):
             argv = [a.decode(errors="replace") for a in f.read().split(b"\0")[:-1]]
     except OSError:
         continue
-    for i, a in enumerate(argv[:2]):
-        if os.path.basename(a) in ("switch-model.sh", "prepare-lane.sh"):
-            print(f"{' '.join([os.path.basename(a), *argv[i + 1:i + 3]])} (pid {d})")
-            break
+    # a script that runs, by its name or by a shell, not one an editor has open; and what prepare-lane.sh becomes
+    names = [os.path.basename(a) for a in argv]
+    i = next((k for k, a in enumerate(argv) if k and not a.startswith("-")), 0) if names[:1] and names[0] in ("bash", "sh", "dash") else 0
+    if names[i:i + 1] and (names[i] in ("switch-model.sh", "prepare-lane.sh")
+                           or (re.fullmatch(r"install-[a-z0-9-]+\.sh", names[i]) and "--prepare" in argv)):
+        print(f"{' '.join([names[i], *argv[i + 1:i + 3]])} (pid {d})")
 PY
 }
 # The mount point /etc/fstab has over $1 that is not mounted now; nothing when there is none. A cache on a disk that did not

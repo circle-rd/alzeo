@@ -228,7 +228,7 @@ install_service(){
     same) echo "unit unchanged"
           sudo chmod 644 "$INSTALLED" ;;   # a unit installed before this fix is still 0600
     deps) sudo systemctl daemon-reload
-          echo "unit updated: only the lines naming the other lanes changed, which the lane does not read" ;;
+          echo "unit updated: only lines the lane does not read changed (the other lanes it names, its checkpoint's revision)" ;;
     *)    sudo systemctl daemon-reload
           echo "unit installed at $INSTALLED" ;;
   esac

@@ -340,8 +340,9 @@ ON_DISK="${OC_VERSION##* }"
 KEPT_FILE="$HOME/.config/qwen38/opencode-web.kept"
 STARTED="$(systemctl show -p ExecMainStartTimestamp --value --timestamp=unix "$UNIT" 2>/dev/null | tr -dc '0-9' || true)"
 READ_CONFIGS=()
-for which in artifact user; do
-  case "$which" in artifact) f="$HOME/.config/qwen38/opencode.json" ;; *) f="$HOME/.config/opencode/opencode.json" ;; esac
+# the user's .jsonc too, which wins over their .json and which the limits are written in (2026-11-30)
+for f in "$HOME/.config/qwen38/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc"; do
+  case "$f" in "$HOME/.config/qwen38/"*) which=artifact ;; *) which=user ;; esac
   if [ -n "$STARTED" ] && [ -f "$f" ] && [ -f "$KEPT_FILE" ] \
      && grep -qxF "$which $(sha256sum < "$f" | cut -d' ' -f1) $STARTED" "$KEPT_FILE"; then
     continue

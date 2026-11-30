@@ -20,7 +20,7 @@ INSTALL = (REPO / "install.sh").read_text()
 
 
 def function(name, text=INSTALL):
-    m = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}$", text) or re.search(rf"(?m)^{name}\(\)\s*\{{.*\}}$", text)
+    m = re.search(rf"(?m)^{name}\(\)\s*\{{.*\}}$", text) or re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}$", text)
     assert m, name
     return m.group(0) + "\n"
 
@@ -102,6 +102,7 @@ class TheBoxsOwnAddressesNeverGoThroughAProxy(Tmp):
         show = 'echo "${no_proxy-unset}|${NO_PROXY-unset}"'
         for env, want in (({}, "unset|unset"),
                           ({"http_proxy": "http://p:1"}, "127.0.0.1,localhost|127.0.0.1,localhost"),
+                          ({"HTTP_PROXY": "http://p:1"}, "127.0.0.1,localhost|127.0.0.1,localhost"),     # urllib reads it
                           ({"HTTPS_PROXY": "http://p:1", "NO_PROXY": "corp.lan"}, "127.0.0.1,localhost|127.0.0.1,localhost,corp.lan"),
                           ({"all_proxy": "http://p:1", "no_proxy": "*", "NO_PROXY": "*"}, "*|*"),
                           ({"http_proxy": "http://p:1", "no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"}, "127.0.0.1|127.0.0.1")):
@@ -209,6 +210,29 @@ class AnInstallBesideAnotherOrALoad(Tmp):
         pid = self.sleeper(("bash", str(script), "flash-local"))
         self.assertIn(f"switch-model.sh flash-local (pid {pid})", self.beside())
 
+    def test_what_prepare_lane_becomes(self):
+        """prepare-lane.sh's preparation is an exec of the lane's installer, whose command line no longer names it."""
+        (self.d / "install-image.sh").write_text("sleep 60; :\n")
+        script = self.d / "prepare-lane.sh"
+        script.write_text(f'exec bash "{self.d}/install-image.sh" --prepare image\n')
+        pid = self.sleeper(("bash", str(script), "image", "image"))
+        time.sleep(0.3)
+        self.assertIn(f"install-image.sh --prepare image (pid {pid})", self.beside())
+
+    def test_an_installer_that_prepares_nothing_is_not_a_load(self):
+        script = self.d / "install-image.sh"
+        script.write_text("sleep 60; :\n")
+        self.sleeper(("bash", str(script), "--units-only"))
+        self.assertNotIn("install-image.sh", self.beside())
+
+    def test_a_script_open_in_an_editor_is_not_one(self):
+        script = self.d / "switch-model.sh"
+        script.write_text("sleep 60; :\n")
+        self.sleeper(("tail", "-f", str(script)))
+        self.assertNotIn("switch-model.sh", self.beside())
+        pid = self.sleeper(("bash", "-x", str(script), "flash"))
+        self.assertIn(f"switch-model.sh flash (pid {pid})", self.beside())
+
     def test_a_load_of_another_home_is_not_this_boxs(self):
         """The suite's own, beside an install it runs in another home."""
         script = self.d / "prepare-lane.sh"
@@ -278,6 +302,117 @@ class SudosTimestampLastsAsLongAsTheRun(Tmp):
         for var in ("NO_SERVICE=1; SECONDARY=", "NO_SERVICE=0; SECONDARY=flash"):
             r = bash(f'set -euo pipefail; {var}; SUDO_KEEPER=""; forget_run_mark(){{ :; }}\n' + self.BLOCK + 'echo "[$SUDO_KEEPER]"')
             self.assertEqual(r.stdout.strip(), "[]", r.stderr)
+
+
+class AnInstallBesideALaneStartedByHand(Tmp):
+    """The image lane is restarted to run new files (v1.40.6), but not under a run that says it starts and stops none."""
+    TEXT = (REPO / "install-image.sh").read_text()
+    BLOCK = TEXT[TEXT.index('  if [ "$SMOKE" -eq 0 ] && [ -n "${QWEN38_KEEPS_SERVING:-}" ]'):]
+    BLOCK = BLOCK[:BLOCK.index("\n  fi\n") + 6]
+
+    def run_block(self, **env):
+        return bash('set -euo pipefail; SMOKE=0; UNIT=qwen38-image.service; LANE_FILES=(x)\nlane_serves_older(){ return 0; }\n'
+                    'sudo(){ echo "SUDO $*"; }\n' + self.BLOCK, env=env)
+
+    def test_it_goes_on(self):
+        r = self.run_block(QWEN38_KEEPS_SERVING="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("SUDO", r.stdout)
+        self.assertIn("goes on serving", r.stdout)
+
+    def test_and_is_restarted_as_before_otherwise(self):
+        self.assertIn("SUDO systemctl restart qwen38-image.service", self.run_block().stdout)
+
+    def test_install_sh_says_it_to_the_lanes_installers(self):
+        self.assertIn('[ -z "$STARTS_NONE" ] || export QWEN38_KEEPS_SERVING=1', INSTALL)
+
+
+class TheRecordOfATextLaneWhoseUnitsAreGone(Tmp):
+    LINE = next(ln for ln in INSTALL.splitlines() if ln.startswith('[ -n "$SECONDARY" ] || [ -f "$SGL_UNIT_PATH" ]'))
+
+    def run_line(self, unit, secondary=""):
+        (self.d / "text-lane").write_text("qwen38-sglang.service\n")
+        if unit:
+            (self.d / "u").write_text("x")
+        bash(f'set -euo pipefail; SECONDARY="{secondary}"; SGL_UNIT_PATH="{self.d}/u"; FLASH_UNIT_PATH="{self.d}/v"; CONFIG_DIR="{self.d}"\n{self.LINE}\n')
+        return (self.d / "text-lane").exists()
+
+    def test_goes_with_the_next_run(self):
+        self.assertFalse(self.run_line(unit=False))
+        self.assertTrue(self.run_line(unit=False, secondary="flash"))
+        self.assertTrue(self.run_line(unit=True))
+
+    def test_it_is_after_what_plan_prints(self):
+        self.assertLess(INSTALL.index('if [ "$PLAN_ONLY" -eq 1 ]; then'), INSTALL.index(self.LINE))
+
+
+class TheUsersJsoncCounts(Tmp):
+    def test_in_what_restarts_the_agents_server(self):
+        (self.d / ".config/opencode").mkdir(parents=True)
+        out = []
+        for limit in (999000, 700000):
+            (self.d / ".config/opencode/opencode.jsonc").write_text(f'{{"limit": {limit}}}')
+            out.append(bash(f'set -euo pipefail; CONFIG_DIR="{self.d}/c"; HOME="{self.d}"\n' + function("oc_configs_sum") + "oc_configs_sum").stdout)
+        self.assertNotEqual(*out)
+        for script in ("switch-model.sh", "vllm-lane.sh"):
+            text = (REPO / script).read_text()
+            self.assertNotIn('"$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum', text)
+        agent = (REPO / "dashboard/install-agent.sh").read_text()
+        self.assertIn('"$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc"; do', agent)
+
+    def test_one_that_names_no_provider_of_this_box_is_not_the_fits(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fit_robust", REPO / "oc-fit-limits.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        (self.d / ".config/opencode").mkdir(parents=True)
+        jsonc = self.d / ".config/opencode/opencode.jsonc"
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.d)
+        try:
+            for text, want in ((None, []), ("", []), ("{ broken", []), ('{"theme": "x"}', []),
+                               ('{// mine\n"provider": {"qwen38": {}}}', [jsonc]), ('{"provider": {"anthropic": {}}}', [])):
+                if text is not None:
+                    jsonc.write_text(text)
+                got = mod.shadow_config()
+                self.assertEqual(got, want, text)
+        finally:
+            os.environ["HOME"] = saved
+
+    def test_the_fit_asks_the_engine_straight(self):
+        import importlib.util
+        seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+        servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), H) for _ in range(2)]
+        for s in servers:
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+            self.addCleanup(s.server_close)
+            self.addCleanup(s.shutdown)
+        proxy, engine = (s.server_address[1] for s in servers)
+        spec = importlib.util.spec_from_file_location("fit_robust2", REPO / "oc-fit-limits.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        (self.d / "api-key").write_text("k\n")
+        mod.CONFIG_DIR = self.d
+        saved = {k: os.environ.get(k) for k in ("http_proxy", "no_proxy", "NO_PROXY")}
+        os.environ["http_proxy"] = f"http://127.0.0.1:{proxy}"
+        os.environ.pop("no_proxy", None), os.environ.pop("NO_PROXY", None)
+        try:
+            mod.engine_info(f"http://127.0.0.1:{engine}")
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.assertEqual(seen, ["/server_info"], "through a proxy its path is the whole address")
 
 
 class GetShSaysWhatGitSaid(Tmp):

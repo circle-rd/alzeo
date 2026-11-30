@@ -1245,6 +1245,7 @@ if [ -z "$SECONDARY" ] && [ "$NO_SERVICE" -eq 0 ] && [ -z "$_ENV_MODEL_CHOICE" ]
   fi
   if [ -z "$STARTS_NONE" ] && [ -n "$SERVES" ] && [ "$NO_START" -eq 0 ]; then STARTS_NONE=beside; fi
 fi
+[ -z "$STARTS_NONE" ] || export QWEN38_KEEPS_SERVING=1      # to the image lane's installer, which restarts a lane that serves older files
 if [ "$FLASH_READABLE" -eq 1 ] && [ "$FLASH_ENABLED" -eq 1 ] && [ "$SGL_ENABLED" -eq 1 ]; then
   echo "NOTE: both qwen38-sglang and qwen38-flash are enabled (only one can serve the port)."
   echo "      Following the 27B unit; run ./switch-model.sh to resolve this cleanly."
@@ -2193,15 +2194,18 @@ step "1/10 Preflight checks"
 # `bash -c` line, in a docker `-v src:dst`, and in systemd's own syntax, where % is a
 # specifier. A space, a colon, a quote, a $ or a % in one was accepted and broke the
 # unit it went into, seen only when that failed to start (found in review, 2026-09-24).
-# the clone too, for the cockpit's unit, which runs from it (2026-11-30)
-_paths=("HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR"); [ "$NO_COCKPIT" -eq 1 ] || _paths+=("REPO_DIR=$REPO_DIR")
-for _p in "${_paths[@]}"; do
+for _p in "HOME=$HOME" "HF_CACHE=$HF_CACHE" "PLE_DIR=$PLE_DIR"; do
   case "${_p#*=}" in
     /*) case "${_p#*=}" in *[!A-Za-z0-9._/+@-]*) die "${_p%%=*}=${_p#*=}: the units this installs cannot carry that path. Use an absolute path of letters, digits and . _ / + @ - only." ;; esac ;;
     *) die "${_p%%=*}=${_p#*=}: an absolute path is needed (the units carry it as it is)." ;;
   esac
 done
-unset _p _paths
+unset _p
+# The clone too, for the cockpit's unit, which runs from it: what systemd, or the sed that renders it, reads as its own
+# (2026-11-30). A letter with an accent is none of them.
+if [ "$COCKPIT" -eq 1 ]; then
+  case "$REPO_DIR" in *[[:space:]\"\'\$%\\\|\&:]*) die "this clone's path, $REPO_DIR, has a space, a quote or one of \$ % \\ | & : in it: the cockpit's unit, which runs from it, cannot carry that. Move the clone, or leave the cockpit out (--no-cockpit)." ;; esac
+fi
 for _p in "$HF_CACHE" "$PLE_DIR"; do
   _m="$(unmounted_disk_of "$_p")"
   [ -z "$_m" ] || die "$_p is on $_m, which /etc/fstab mounts and is not mounted now: its weights would be downloaded again onto the system disk. Mount it (sudo mount $_m), then run this again."
@@ -2235,6 +2239,9 @@ docker_grant bash "$REPO_DIR/${BASH_SOURCE[0]##*/}" "$@"
 # this run, said to the cockpit while it lasts (lanes.sh, run_mark); the run it starts for the other
 # text lane is part of it
 [ -n "$SECONDARY" ] || run_mark "$CONFIG_DIR"; trap forget_run_mark EXIT
+# The record of the text lane a box had at boot means nothing on one whose units are gone (an uninstall up to v1.59.0 left
+# it): read by the run after this one, cut before its own unit, it said that somebody had taken that boot away.
+[ -n "$SECONDARY" ] || [ -f "$SGL_UNIT_PATH" ] || [ -f "$FLASH_UNIT_PATH" ] || rm -f "$CONFIG_DIR/text-lane"
 if [ -z "$SECONDARY" ]; then
   BESIDE="$(runs_beside "$CONFIG_DIR")"
   [ -z "$BESIDE" ] || die "this box is busy with $(printf '%s' "$BESIDE" | paste -sd ',' | sed 's/,/, /g'): an install now would cut it or meet it half way. Run this again once it is done (the cockpit's Now view says when)."
@@ -2895,7 +2902,7 @@ step "7/10 opencode provider config + oc launcher"
 # is not there yet is part of the answer, not a failure: cat fails on a missing file, and
 # under pipefail that failed the assignment, so set -e ended every first install here,
 # where neither file exists yet (v1.18.7 on a box with nothing installed, 2026-09-30).
-oc_configs_sum(){ { cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" 2>/dev/null || true; } | sha256sum; }
+oc_configs_sum(){ { cat "$CONFIG_DIR/opencode.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null || true; } | sha256sum; }
 OC_SUM_BEFORE="$(oc_configs_sum)"
 # ── opencode itself, at the pinned version (see the OPENCODE_VERSION pin) ─────────
 # Absent: the release asset is downloaded, checked against its pinned sha256 and put
@@ -4584,6 +4591,7 @@ else
     beside) STAYS="the $SERVES_NAME lane goes on serving" ;;
   esac
   ENDS="$STAYS"; [ -n "$ENDS" ] || ENDS="the $SERVING_LANE lane stays this box's serving lane"
+  [ "${WAITS_LOAD:-0}" -eq 0 ] || ENDS="all but what its next Load downloads and puts in place ($WAITS_WHAT); $ENDS"
   if [ -n "$ATS_CANNOT" ]; then
     step "Done: this box is up to date, and its flash lane, which this GPU cannot start, was not started"
     echo "  why       : $ATS_CANNOT"
@@ -4638,7 +4646,6 @@ else
     esac
   else
     step "Done: the text lane is up to date; $ENDS"
-    [ "$WAITS_LOAD" -eq 0 ] || echo "  its update waits for its next Load, which downloads what it needs: $WAITS_WHAT"
     if [ "$STARTS_NONE" = beside ] && systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
       echo "  text lane : installed as $UNIT_NAME, enabled at boot as before, not started"
     else

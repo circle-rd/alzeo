@@ -289,6 +289,13 @@ class Room(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual([c["local"] for c in calls], [True, False])
 
+    def test_a_whole_snapshot_needs_no_room_without_offline_first_either(self):
+        """On a cache with no links (exFAT, a share), the blobs say nothing of it (found in review, 2026-11-30)."""
+        rc, out, err, calls = Box(["model.safetensors"]).run("--need-gb", "100", "--free-gb", "2")
+        self.assertEqual(rc, 0, err)
+        rc, out, err, calls = Box(["config.json"]).run("--need-gb", "100", "--free-gb", "2")
+        self.assertNotEqual(rc, 0, "the witness: not whole, it is refused")
+
     def test_a_whole_snapshot_needs_no_room(self):
         rc, out, err, calls = Box(["model.safetensors"]).run("--offline-first", "--need-gb", "34", "--free-gb", "1")
         self.assertEqual(rc, 0, err)
@@ -335,7 +342,7 @@ class Room(unittest.TestCase):
         rc, out, err, calls = b.run()
         self.assertNotEqual(rc, 0)
         self.assertIn("27 GiB free in the cache, and org/model needs about 35 GB more", err)
-        self.assertEqual(calls, [], "nothing asked of the network")
+        self.assertEqual([c["local"] for c in calls], [True], "nothing asked of the network")
         b.env["FAKE_FREE"] = str(36 * 10**9)
         rc, out, err, calls = b.run()
         self.assertEqual(rc, 0, err)
