@@ -15,8 +15,9 @@ exception the flash checkpoint needs lived in the text lanes' copies alone.
 --offline-first asks the cache before the network, and a snapshot every shard of which is there
 answers without a single request (a cockpit Load on a box whose cache is complete, offline or
 throttled). Without it the Hub is asked, which finds and fetches any missing file. A fetch is
-refused before the first byte when the room it needs (--need-gb, less what the cache already
-holds of the repo) is over --free-gb. Five attempts, each resuming from the files already
+refused before the first byte when the disk has no room for what it lacks of the revision, by the
+Hub's own sizes, or, when the Hub does not give them, when --need-gb, less what the cache holds
+of the repo, is over --free-gb. Five attempts, each resuming from the files already
 whole, with the byte count of hf-progress.py when it is beside this file. --refs-main says what
 becomes of refs/main, which a download by commit never writes and an offline unit that names
 the repo resolves: pin points it at the commit fetched (the image and video installers and the
@@ -41,14 +42,19 @@ from huggingface_hub import constants, snapshot_download
 ATTEMPTS = 5
 
 
+def progress():
+    """hf-progress.py, beside this file where the caller mounted it."""
+    spec = importlib.util.spec_from_file_location(
+        "hf_progress", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hf-progress.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def reporting(*args, **kwargs):
     """hf-progress.py's byte count while the rest comes; a progress line is never worth a download."""
     try:
-        spec = importlib.util.spec_from_file_location(
-            "hf_progress", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hf-progress.py"))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod.reporting(*args, **kwargs)
+        return progress().reporting(*args, **kwargs)
     except Exception:
         return contextlib.nullcontext()
 
@@ -122,12 +128,44 @@ def download(repo, rev, kw):
             constants.HF_HUB_DISABLE_XET = True
 
 
-def room(repo, need_gb, free_gb):
-    """Refused before the first byte rather than stopped by a full disk halfway. What the cache
+def left_to_fetch(repo, rev, kw):
+    """The bytes of this revision's files that the cache does not hold, by the sizes the Hub gives; None when it does not
+    answer, or gives no size for one of them: never what a fetch waits on."""
+    try:
+        mod = progress()
+        sizes, unsized, blobs = mod.revision_sizes(repo, rev, kw.get("allow_patterns"), timeout=20)
+        return max(sum(sizes.values()) - mod.bytes_here(blobs, sizes), 0) if sizes and not unsized else None
+    except Exception:
+        return None
+
+
+def disk_left(path):
+    """What the disk of a path has left, in bytes, at the nearest folder of it that exists; None when it cannot be read."""
+    while not os.path.exists(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return None
+
+
+def room(repo, rev, kw, need_gb, free_gb):
+    """Refused before the first byte rather than stopped by a full disk halfway. First by what this
+    revision lacks (left_to_fetch), with a twentieth more, 1 GB at most, on the disk as it is: the
+    blobs of the repository's other revisions do not count, as they did for a pin that moved, whose
+    old revision was whole (2026-11-30). Without the Hub's sizes, what the cache
     already holds of the repo comes off the need: a fetch that stopped resumes from there. In
     bytes: the need is the callers' GB (10^9, as the Hub states repository sizes) and the free
     side df -BG's GiB. The copies before subtracted what the cache held in GB in one (Kolibri's)
     and in GiB in the other (the image switch's), against the same GiB of df."""
+    lacks = left_to_fetch(repo, rev, kw)
+    if lacks is not None:
+        free = free_gb * 2**30 if free_gb else disk_left(constants.HF_HUB_CACHE)
+        if lacks and free is not None and free < lacks + min(lacks // 20, 10**9):
+            raise SystemExit(f"{free // 2**30} GiB free in the cache, and {repo} needs about {-(-lacks // 10**9)} GB more: "
+                             "free some space first")
+        return
     if not free_gb:
         return
     blobs = os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--"), "blobs")
@@ -188,7 +226,7 @@ def main():
         if path is None:
             print("not complete in the cache, fetching the rest", flush=True)
     if path is None:
-        room(a.repo, a.need_gb, a.free_gb)
+        room(a.repo, a.rev, kw, a.need_gb, a.free_gb)
         with reporting(a.repo, revision=a.rev, **kw):
             for attempt in range(1, ATTEMPTS + 1):  # a new attempt keeps every file already whole
                 try:

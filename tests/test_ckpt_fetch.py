@@ -36,6 +36,18 @@ class _Constants:
 constants = _Constants()
 
 
+class HfApi:
+    """The revision's files as the Hub lists them (FAKE_TREE: [name, blob, size] each), or no answer without it."""
+
+    def model_info(self, repo, revision=None, files_metadata=False, timeout=None):
+        import types
+        tree = os.environ.get("FAKE_TREE")
+        if not tree or not files_metadata:
+            raise ConnectionError("the Hub does not answer")
+        files = [types.SimpleNamespace(rfilename=n, size=s, blob_id=b, lfs=None) for n, b, s in json.loads(tree)]
+        return types.SimpleNamespace(siblings=files)
+
+
 def snapshot_download(repo, revision=None, local_files_only=False, allow_patterns=None, **kw):
     with open(os.environ["FAKE_LOG"], "a") as f:
         f.write(json.dumps({"repo": repo, "rev": revision, "local": local_files_only,
@@ -61,7 +73,18 @@ def snapshot_download(repo, revision=None, local_files_only=False, allow_pattern
     return str(snap)
 '''
 # no 10 s pause between two attempts in a test: the interpreter of the fake loads this first
-SITECUSTOMIZE = "import time\ntime.sleep = lambda s: None\n"
+SITECUSTOMIZE = """import os, time, types
+time.sleep = lambda s: None
+if os.environ.get("FAKE_FREE"):   # what the cache's disk has left
+    os.statvfs = lambda p: types.SimpleNamespace(f_bavail=int(os.environ["FAKE_FREE"]), f_frsize=1)
+"""
+FAKE_FOLDER = "def repo_folder_name(repo_id, repo_type): return 'models--' + repo_id.replace('/', '--')\n"
+FAKE_UTILS = """import fnmatch
+
+
+def filter_repo_objects(items, allow_patterns=None, ignore_patterns=None, key=None):
+    return [i for i in items if not allow_patterns or any(fnmatch.fnmatchcase(key(i), p) for p in allow_patterns)]
+"""
 
 
 class Box:
@@ -70,6 +93,8 @@ class Box:
         self.d = pathlib.Path(tempfile.mkdtemp(prefix="ckpt-fetch-"))
         (self.d / "py" / "huggingface_hub").mkdir(parents=True)
         (self.d / "py" / "huggingface_hub" / "__init__.py").write_text(FAKE_HUB)
+        (self.d / "py" / "huggingface_hub" / "utils.py").write_text(FAKE_UTILS)
+        (self.d / "py" / "huggingface_hub" / "file_download.py").write_text(FAKE_FOLDER)
         (self.d / "py" / "sitecustomize.py").write_text(SITECUSTOMIZE)
         self.cache = self.d / "hub" / "models--org--model"
         self.snap = self.cache / "snapshots" / SHA
@@ -266,6 +291,62 @@ class Room(unittest.TestCase):
 
     def test_a_whole_snapshot_needs_no_room(self):
         rc, out, err, calls = Box(["model.safetensors"]).run("--offline-first", "--need-gb", "34", "--free-gb", "1")
+        self.assertEqual(rc, 0, err)
+
+    # By the Hub's own sizes, when it gives them: what is missing of THIS revision. A pin that moved in the same
+    # repository had its old revision, whole in the cache, taken for what was to come, and the disk filled instead of
+    # being refused before the first byte (found in an audit, 2026-11-30).
+    TREE = json.dumps([["model-00001-of-00002.safetensors", "a" * 64, 20 * 10**9],
+                       ["model-00002-of-00002.safetensors", "b" * 64, 14 * 10**9], ["README.md", "c" * 40, 5000]])
+
+    def tree(self, held=(), **kw):
+        b = Box(cached=False, **kw)
+        b.env["FAKE_TREE"] = self.TREE
+        for blob, size in held:
+            (b.cache / "blobs").mkdir(parents=True, exist_ok=True)
+            with open(b.cache / "blobs" / blob, "wb") as f:
+                f.truncate(size)
+        return b
+
+    def test_another_revision_whole_in_the_cache_does_not_count(self):
+        b = self.tree(held=[("d" * 64, 33 * 10**9)])            # the old revision's, 33 GB of it
+        rc, out, err, calls = b.run("--offline-first", "--need-gb", "34", "--free-gb", "2")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("2 GiB free in the cache, and org/model needs about 35 GB more: free some space first", err)
+        self.assertEqual([c["local"] for c in calls], [True], "nothing asked of the network")
+
+    def test_what_this_revision_shares_with_another_is_not_asked_again(self):
+        # a new revision that changed one shard of two: 14 GB to come, and 16 GiB free hold it
+        b = self.tree(held=[("a" * 64, 20 * 10**9), ("d" * 64, 14 * 10**9)])
+        rc, out, err, calls = b.run("--offline-first", "--need-gb", "34", "--free-gb", "14")
+        self.assertEqual(rc, 0, err)
+        rc, out, err, calls = self.tree(held=[("a" * 64, 20 * 10**9)]).run("--offline-first", "--free-gb", "13")
+        self.assertIn("needs about 15 GB more", err)
+
+    def test_a_readme_to_come_does_not_ask_for_gigabytes(self):
+        b = self.tree(held=[("a" * 64, 20 * 10**9), ("b" * 64, 14 * 10**9)])
+        rc, out, err, calls = b.run("--offline-first", "--need-gb", "34", "--free-gb", "1")
+        self.assertEqual(rc, 0, err)
+
+    def test_the_disk_is_measured_where_the_caller_gave_nothing(self):
+        # install.sh and the vLLM lanes' installers give neither number: measured here, on the cache's disk
+        b = self.tree()
+        b.env["FAKE_FREE"] = str(30 * 10**9)
+        rc, out, err, calls = b.run()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("27 GiB free in the cache, and org/model needs about 35 GB more", err)
+        self.assertEqual(calls, [], "nothing asked of the network")
+        b.env["FAKE_FREE"] = str(36 * 10**9)
+        rc, out, err, calls = b.run()
+        self.assertEqual(rc, 0, err)
+
+    def test_only_what_the_patterns_cover_is_asked(self):
+        rc, out, err, calls = self.tree().run("--offline-first", "--allow", "*-00002-of-*.safetensors", "--free-gb", "15")
+        self.assertEqual(rc, 0, err)
+
+    def test_a_partial_blob_comes_off_what_is_asked(self):
+        b = self.tree(held=[("a" * 64 + ".1a2b3c4d.incomplete", 19 * 10**9), ("b" * 64, 14 * 10**9)])
+        rc, out, err, calls = b.run("--offline-first", "--free-gb", "1")
         self.assertEqual(rc, 0, err)
 
 

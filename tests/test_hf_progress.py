@@ -278,9 +278,10 @@ FETCH = (REPO / "ckpt-fetch.py").read_text()
 def reporting_from(file):
     """ckpt-fetch.py's reporting(), as it runs from `file`: it loads hf-progress.py beside itself."""
     tree = ast.parse(FETCH)
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "reporting")
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("progress", "reporting")]
     ns = {"__file__": str(file)}
-    exec(compile("import contextlib, importlib.util, os\n" + ast.get_source_segment(FETCH, fn), "ckpt-fetch.py", "exec"), ns)
+    exec(compile("import contextlib, importlib.util, os\n" + "\n".join(ast.get_source_segment(FETCH, fn) for fn in fns),
+                 "ckpt-fetch.py", "exec"), ns)
     return ns["reporting"]
 
 
