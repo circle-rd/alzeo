@@ -2,8 +2,8 @@
 # Rendered by the dashboard installer to /etc/sudoers.d/qwen38-cockpit
 # (validated with visudo -c before install; removed by uninstall).
 # The cockpit runs unprivileged; these lines are the entire privileged
-# surface: start/stop/restart of the units of this repo (the six serving
-# units and the opencode web server of the Agent tab), the
+# surface: start/stop/restart of the units of this repo (each lane's, the speech
+# lane's, the proxy's and the opencode web server of the Agent tab), the
 # operations switch-model.sh performs (27B, image, video, MiniMax-H3-Image, Kolibri and Nemotron
 # unit installs from fixed staging paths, enable/disable, daemon-reload, the keepalive ceiling drop-in), one
 # read-only forensics wrapper, one fixed kernel-journal read, and the GPU clock cap of the

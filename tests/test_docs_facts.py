@@ -17,10 +17,13 @@ import importlib.util
 import math
 import pathlib
 import re
+import sys
 import subprocess
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+import lane_registry  # noqa: E402
 SKIP_DIRS = {".git", ".claude", ".venv", ".venv-test", ".hypothesis", "node_modules", "__pycache__"}
 
 
@@ -398,6 +401,34 @@ class TheOpencode2DefaultInOpencodeMdIsComplete(unittest.TestCase):
         s = self.section()
         self.assertIn("keeps serving the OpenCode already installed", s)
         self.assertIn("writes nothing for the other major", s)
+
+
+class ThePagesNameEveryLane(unittest.TestCase):
+    """The lists a page writes by hand stopped at the lanes there were when it was written: docs/pair.md at seven text lanes
+    of eleven, the README's Operations without MiniMax-H3-Image, and docs/agents-and-network.md called opencode 1.19.6 the
+    version this repo pins six days after 2.3.2 became it (found in an audit, 2026-11-30)."""
+
+    def test_the_pair_page_names_the_models_the_proxy_sends_over(self):
+        text = (REPO / "docs" / "pair.md").read_text()
+        item = re.search(r"- A request that names a model of one of this repo's lanes \((.+?)\)", text, re.S).group(1)
+        proxy = (REPO / "keepalive-proxy.py").read_text()
+        names = set(re.findall(r'"([^"]+)"', re.search(r"^LANE_NAMES = frozenset\(\{(.+?)\}\)", proxy, re.M | re.S).group(1)))
+        self.assertEqual(set(re.findall(r"`([^`]+)`", item)), names)
+        self.assertEqual(names, {f["served"] for f in lane_registry.LANES.values() if f["served"]})
+
+    def test_the_readmes_operations_name_every_unit(self):
+        text = (REPO / "README.md").read_text()
+        block = text[text.index("## Operations"):]
+        named = set(re.findall(r"qwen38-[a-z0-9-]+", "\n".join(ln.split("#")[0] for ln in block.splitlines() if ln.startswith("systemctl status"))))
+        want = {f["unit"][:-len(".service")] for f in lane_registry.LANES.values()} | {"qwen38-keepalive", "qwen38-dashboard"}
+        self.assertEqual(named, want)
+
+    def test_the_opencode_the_agents_page_speaks_of_is_the_one_pinned(self):
+        install = (REPO / "install.sh").read_text()
+        one, two = (re.search(rf'^{v}="\$\{{{v}:-([0-9.]+)\}}"', install, re.M).group(1) for v in ("OPENCODE_VERSION", "OPENCODE2_VERSION"))
+        text = (REPO / "docs" / "agents-and-network.md").read_text()
+        line = next(ln for ln in text.splitlines() if ln.startswith("- **opencode** ("))
+        self.assertIn(f"({two}, the version this repo installs; {one} on a box kept on opencode 1)", line)
 
 
 if __name__ == "__main__":
