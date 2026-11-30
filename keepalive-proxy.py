@@ -1414,7 +1414,7 @@ ENGINE_OPEN_ROUTES = frozenset({"/health", "/ready", "/metrics"})
 # {"error":"Unauthorized"}, whatever was wrong: Claude Code showed "Failed to authenticate. API Error:
 # 401 {"error":"Unauthorized"}" and opencode "Error: Unauthorized" for a key of another box, one sent
 # with quotes and one sent in x-api-key alike (2026-11-30).
-KEY_WHERE = "The key is on the box, in ~/.config/qwen38/api-key, and in its cockpit (Now, Connect a client)."
+KEY_WHERE = "The key is on the box, in ~/.config/qwen38/api-key."
 
 
 def key_refusal(headers, key):

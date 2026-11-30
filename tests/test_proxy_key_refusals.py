@@ -168,7 +168,7 @@ class ARefusalSaysWhatToSend(Base):
 
     def test_no_key(self):
         msg = self.refusal()["error"]["message"]
-        for words in ("carries none", "Authorization: Bearer <key>", "x-api-key", "~/.config/qwen38/api-key", "cockpit"):
+        for words in ("carries none", "Authorization: Bearer <key>", "x-api-key", "~/.config/qwen38/api-key"):
             self.assertIn(words, msg)
 
     def test_the_right_key_in_a_wrong_header(self):
