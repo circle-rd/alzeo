@@ -983,7 +983,7 @@ class TheCapOnTheseTwoRoutes(Base):
         # prompt-plus-two-keyframes is not the image lane's 40 MiB of ten
         # references (found in review, 2026-09-28: a max() had made 40 the video's)
         text = (DASH / "cockpit.py").read_text()
-        self.assertIn('cap = IMAGE_MAX_POST if raised else VIDEO_MAX_POST if video', text)
+        self.assertIn('cap = (IMAGE_MAX_POST if raised else VIDEO_MAX_POST if video', text)
         self.assertIn('raised = path in ("/api/image/edit", "/api/image/generate")', text)
         self.assertIn('video = path == "/api/video/generate"', text)
 

@@ -465,7 +465,7 @@ class TheKeptCapIsSetAgainAtTheStart(Base):
         self.assertIn("gpu_clock_at_start()", body)
         self.assertLess(body.index("gpu_clock_at_start()"), body.index("start_samplers()"),
                         "the autoheal's job could take the lock first")
-        self.assertLess(body.index("gpu_clock_at_start()"), body.index("Server(("))
+        self.assertLess(body.index("gpu_clock_at_start()"), body.index("ar.sync_all(COCKPIT_LISTENERS"), "before it listens")
 
 
 class EachFailureIsSaid(Base):

@@ -255,7 +255,8 @@ class TheKolibriLaneIsSaidAsItIs(unittest.TestCase):
         """)
         self.assertNotIn("proxy ceiling", r["kol"], "the switch to Kolibri never touches it")
         self.assertIn("makes Kolibri-1 opencode's default model", r["kol"])
-        self.assertIn("proxy ceiling", r["q"])
+        self.assertNotIn("proxy ceiling", r["q"], "nor any other, since v1.18.7")
+        self.assertIn("rewrites its unit and the opencode default model", r["q"])
 
     def test_on_a_qwen_lane_nothing_is_refused(self):
         r = run(self, r"""

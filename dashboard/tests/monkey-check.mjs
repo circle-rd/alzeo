@@ -210,7 +210,8 @@ const jobsBefore = await jobIds();
 await openAction('diag_bundle');
 await sleep(200);
 ok('an action opens the sheet', await evalJs("!document.getElementById('scrim').hidden"));
-ok('the sheet shows the exact command', (await evalJs("document.getElementById('sh-cmd').textContent")).length > 3);
+ok('the sheet shows the exact command, or says that this one runs none',
+  await evalJs("document.getElementById('sh-cmd').textContent.length > 3 || /runs no command/.test(document.getElementById('sh-cmd-lbl').textContent)"));
 ok('the sheet explains what happens', (await evalJs("document.getElementById('sh-lede').textContent")).length > 20);
 ok('the sheet names its verb', /bundle/i.test(await evalJs("document.getElementById('sh-go').textContent")), await evalJs("document.getElementById('sh-go').textContent"));
 await ESC(); await sleep(200);

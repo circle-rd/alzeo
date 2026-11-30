@@ -344,7 +344,7 @@ class WhatThePageSaysOfEach(unittest.TestCase):
         r = run(self, r"""
         report(['stock', 'image', 'image-turbo', 'video'].map(t => EXPLAIN.switch({target: t}).split('\n\n').pop()));
         """)
-        self.assertIn("rewrites its unit, the proxy ceiling and the opencode default model", r[0])
+        self.assertIn("rewrites its unit and the opencode default model", r[0])
         for x in r[1:3]:
             self.assertIn("points its unit at this checkpoint", x)
             self.assertNotIn("proxy", x)

@@ -258,14 +258,15 @@ class AnEngineThatLoadsIsWaitedFor(Tmp):
 
 
 class SudosTimestampLastsAsLongAsTheRun(Tmp):
-    BLOCK = INSTALL[INSTALL.index('if [ "$NO_SERVICE" -eq 0 ] && [ -z "$SECONDARY" ]; then\n  ( while sleep 60'):]
+    BLOCK = INSTALL[INSTALL.index('if [ "$NO_SERVICE" -eq 0 ] && [ -z "$SECONDARY" ]; then\n  # (a read that times out'):]
     BLOCK = BLOCK[:BLOCK.index("\nfi\n") + 4]
 
     def test_it_is_renewed_and_ends_with_the_run(self):
         self.fake("sudo", f'echo "$*" >> "{self.d}/sudo.log"\n')
-        self.fake("sleep", 'exec /bin/sleep 0.1\n')
         r = bash('set -euo pipefail; NO_SERVICE=0; SECONDARY=""; SUDO_KEEPER=""; forget_run_mark(){ :; }\n'
-                 + function("forget_sudo_keeper") + self.BLOCK + '/bin/sleep 1; echo "$SUDO_KEEPER"', path=self.bin)
+                 + function("forget_sudo_keeper") + self.BLOCK + '/bin/sleep 1; echo "$SUDO_KEEPER"; pgrep -P "$SUDO_KEEPER" -a sleep || true',
+                 path=self.bin, env={"SUDO_KEEP_S": "0.1"})
+        self.assertNotIn("sleep", r.stdout, "a child that outlives the run")
         self.assertEqual(r.returncode, 0, r.stderr)
         n = (self.d / "sudo.log").read_text().splitlines()
         self.assertGreater(len(n), 2)

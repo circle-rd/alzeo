@@ -6,7 +6,6 @@ update whose pin had moved saw nothing missing and downloaded 34 or 145 GB on th
 large"), and a Load, which reads refs/main before the pin, never fetched the new one (found in an audit, 2026-11-30, with no
 pin moved since the waits came in, v1.52.0). The unit names its revision now, in a line of its own that systemd and the
 engine do not read (X-Checkpoint=). lanes.sh's own functions and switch-model.sh's own lines run here."""
-import json
 import os
 import pathlib
 import re
