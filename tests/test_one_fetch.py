@@ -41,7 +41,7 @@ CALLS = {
         ("install-video.sh", '"$VENV/bin/python" "$HERE/ckpt-fetch.py" "$MODEL" "$MODEL_REV" --allow "$ALLOW" --refs-main pin'),
     "switch-model.sh, the video lane":
         ("switch-model.sh", '"$VID_PY" "$REPO_DIR/ckpt-fetch.py" "$VID_MODEL" "$VID_REV" --allow "$VID_ALLOW" '
-                            '--offline-first --refs-main fill'),
+                            '--offline-first --refs-main "$VID_REFS"'),
     "install-image-h3.sh, its checkpoint":
         ("install-image-h3.sh", '"$VENV/bin/python" "$HERE/ckpt-fetch.py" "$MODEL" "$MODEL_REV" --allow "$ALLOW" --refs-main pin'),
     "install-image-h3.sh, its text encoder":

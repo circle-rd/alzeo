@@ -222,20 +222,28 @@ unit_put_waits(){  # $1 the rendered unit or launcher, $2 the one in place
   # emptied, and the new unit, whose checkpoint was not there, went in place)
   { [ -z "$old_needs" ] || ! printf '%s\n' "$old_needs" | grep -qv '^unknown '; } && [ -n "$new_needs" ]
 }
+# The revision an image or video unit says it serves of a repository (X-Checkpoint=, its template says why); nothing for
+# a unit without the line, or one that names another repository.
+unit_checkpoint_rev(){  # $1 a unit, $2 the repository
+  { grep -m1 -F "X-Checkpoint=$2@" "$1" 2>/dev/null || true; } | { grep -E '^X-Checkpoint=' || true; } | sed 's/.*@//'
+}
 unit_put(){  # $1 the rendered unit, $2 where it goes (root's: read and written with sudo)
   # Each step returns on its failure: a function run in $(...) does not stop at one under set -e,
   # and the caller, which assigns what it prints, stops on that return.
   # PENDING_FORCE=1 (install.sh's side_install, when a side lane's runtime moved): the rendered unit waits
   # even when it reads nothing the box lacks and is identical to the one in place, or it would run on the old
   # venv at the lane's next boot (review of v1.52.0, 2026-11-19, GLM 5.3).
-  local old
+  local old keys="$UNIT_DEP_KEYS"
   if [ "${PENDING_FORCE:-0}" != 1 ] && [ -f "$2" ] && sudo cmp -s "$1" "$2"; then unit_pending_clear "$2"; echo same; return 0; fi
   if [ "${PENDING_PUT:-0}" = 1 ] && [ -f "$2" ] && unit_put_waits "$1" "$2"; then
     unit_pending_put "$1" "$2" || return 1
     echo pending; return 0
   fi
   unit_pending_clear "$2"
-  if [ -f "$2" ] && cmp -s <(sudo cat "$2" | grep -vE "$UNIT_DEP_KEYS" || true) <(grep -vE "$UNIT_DEP_KEYS" "$1" || true); then
+  # a unit from before its X-Checkpoint line takes it, and the words that say it, as it takes those lines: the engine
+  # serves what it served
+  if [ -f "$2" ] && grep -q '^X-Checkpoint=' "$1" && ! sudo cat "$2" | grep -q '^X-Checkpoint='; then keys="$keys|^X-Checkpoint=|^#"; fi
+  if [ -f "$2" ] && cmp -s <(sudo cat "$2" | grep -vE "$keys" || true) <(grep -vE "$keys" "$1" || true); then
     old="$(stat -c %Y "$2")" || return 1
     sudo install -m 644 "$1" "$2" || return 1
     sudo touch -m -d "@$old" "$2" || return 1
@@ -318,6 +326,7 @@ unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
   # Kolibri's and the Nemotron lanes' units name their model as the first word of its own line, before its revision
   [ -n "$repo" ] || repo="$({ grep -m1 -oE '^[[:space:]]*[A-Za-z0-9._-]+/[A-Za-z0-9._-]+ --revision ' "$1" || true; } | awk '{print $1}')"
   rev="$({ grep -m1 -oE -- '--revision [^ ]+' "$1" || true; } | head -1 | cut -d' ' -f2)"
+  [ -n "$rev" ] || [ -z "$repo" ] || rev="$(unit_checkpoint_rev "$1" "$repo")"
   case "$repo" in
     "") ;;
     /*) unit_path_needs "$repo" "$hf" ;;

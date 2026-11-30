@@ -110,6 +110,7 @@ def unit_text(repo, rev, hf, variant):
     text = (REPO / f"qwen38-{side}.service.template").read_text()
     snap = f"{hf}/hub/models--{repo.replace('/', '--')}/snapshots/{rev}"
     for mark, value in (("__IMAGE_MODEL__", repo), ("__VIDEO_MODEL__", repo), ("__VIDEO_VARIANT__", variant),
+                        ("__IMAGE_REV__", rev), ("__VIDEO_REV__", rev),
                         ("__IMAGE_H3_MODEL__", snap), ("__IMAGE_H3_ENCODER__", hf), ("__HF_CACHE__", str(hf))):
         text = text.replace(mark, str(value))
     return text

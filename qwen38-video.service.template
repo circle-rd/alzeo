@@ -73,6 +73,10 @@ IPAddressDeny=__VIDEO_IP_DENY__
 # --input-save-path "": uploads are never used (keyframes travel as staged files in
 # the request, never as uploads), so nothing needs the copy.
 # Old MP4s stay until deleted: watch the directory grow.
+# The revision it serves, for what reads this unit (lanes.sh's unit_needs, the switch): the engine takes the
+# repository by its name, offline, so refs/main is what it serves, and neither an update nor a Load could see a pin
+# that had moved (2026-11-30). systemd ignores a key of the X- prefix.
+X-Checkpoint=__VIDEO_MODEL__@__VIDEO_REV__
 ExecStart=__VIDEO_VENV__/bin/sglang serve \
   --model-path __VIDEO_MODEL__ \
   --model-variant __VIDEO_VARIANT__ \

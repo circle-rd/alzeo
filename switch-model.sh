@@ -1119,7 +1119,11 @@ if [ "$CHOICE" = "image" ] || [ "$CHOICE" = "image-turbo" ]; then
   IMG_HF="$(grep -m1 -E '^Environment=HF_HOME=' "$IMG_SRC" | cut -d= -f3- || true)"
   IMG_MODEL_DIR="${IMG_HF:-$HF_CACHE}/hub/models--${IMG_MODEL//\//--}"
   IMG_REV=""
-  if [ -f "$IMG_MODEL_DIR/refs/main" ]; then IMG_REV="$(cat "$IMG_MODEL_DIR/refs/main")"; fi
+  # an update that waits for this Load says the revision its unit serves: read after refs/main, which names the one
+  # the box has, a pin that had moved came by no Load (2026-11-30)
+  if [ "$IMG_SRC" != "$IMAGE_UNIT" ]; then IMG_REV="$(unit_checkpoint_rev "$IMG_SRC" "$IMG_MODEL")"; fi
+  [[ "$IMG_REV" =~ ^[0-9a-f]{40}$ ]] || IMG_REV=""
+  if [ -z "$IMG_REV" ] && [ -f "$IMG_MODEL_DIR/refs/main" ]; then IMG_REV="$(cat "$IMG_MODEL_DIR/refs/main")"; fi
   [[ "$IMG_REV" =~ ^[0-9a-f]{40}$ ]] || IMG_REV=""
   if [ -z "$IMG_REV" ]; then
     case "$IMG_MODEL" in
@@ -1199,7 +1203,12 @@ if [ "$CHOICE" = "image" ] || [ "$CHOICE" = "image-turbo" ]; then
     # one served, never the reverse
     if [ -n "$IMG_FROM_CUR" ]; then
       IMG_UNIT_TEXT="$(cat "$IMG_FROM")"
-      printf '%s\n' "${IMG_UNIT_TEXT//"--model-path $IMG_FROM_CUR "/"--model-path $IMG_MODEL "}" > "$IMG_STAGE"
+      IMG_UNIT_TEXT="${IMG_UNIT_TEXT//"--model-path $IMG_FROM_CUR "/"--model-path $IMG_MODEL "}"
+      # and the line that names its revision, which says what the unit serves (its template)
+      case "$IMG_UNIT_TEXT" in
+        *$'\n'X-Checkpoint=*) IMG_UNIT_TEXT="$(printf '%s\n' "$IMG_UNIT_TEXT" | sed "s|^X-Checkpoint=.*|X-Checkpoint=$IMG_MODEL@$IMG_REV|")" ;;
+      esac
+      printf '%s\n' "$IMG_UNIT_TEXT" > "$IMG_STAGE"
       if ! grep -q -- "--model-path $IMG_MODEL " "$IMG_STAGE" && ! grep -q -- "--model-path $IMG_MODEL\$" "$IMG_STAGE"; then
         rm -f "$IMG_STAGE"; die "the image unit's rewrite to $IMG_MODEL failed (hand-edited unit?): re-run ./install-image.sh"
       fi
@@ -1316,8 +1325,14 @@ if [ "$CHOICE" = "video" ]; then
   # offline unit. refs/main says what to fetch; the installer's pin answers when
   # the ref is missing (a download by sha wrote no ref).
   VID_MODEL_DIR="${VID_HF:-$HF_CACHE}/hub/models--${VID_MODEL//\//--}"
-  VID_REV=""
-  if [ -f "$VID_MODEL_DIR/refs/main" ]; then VID_REV="$(cat "$VID_MODEL_DIR/refs/main")"; fi
+  VID_REV=""; VID_REFS=fill
+  # an update that waits for this Load says the revision its unit serves: refs/main, which that unit resolves, is moved
+  # to it once it is here (2026-11-30, as for the image lane)
+  if [ "$VID_SRC" != "$VIDEO_UNIT" ]; then
+    VID_REV="$(unit_checkpoint_rev "$VID_SRC" "$VID_MODEL")"
+    if [[ "$VID_REV" =~ ^[0-9a-f]{40}$ ]]; then VID_REFS=pin; else VID_REV=""; fi
+  fi
+  if [ -z "$VID_REV" ] && [ -f "$VID_MODEL_DIR/refs/main" ]; then VID_REV="$(cat "$VID_MODEL_DIR/refs/main")"; fi
   [[ "$VID_REV" =~ ^[0-9a-f]{40}$ ]] || VID_REV=""
   if [ -z "$VID_REV" ]; then
     if [ "$VID_MODEL" = "MiniMaxAI/MiniMax-H3" ]; then
@@ -1374,7 +1389,7 @@ if [ "$CHOICE" = "video" ]; then
   # watch will answer for. It runs on the local-cache success too: that is the common path.
   HF_HOME="${VID_HF:-$HF_CACHE}" HF_HUB_DOWNLOAD_TIMEOUT=30 HF_HUB_DISABLE_XET=1 \
     HF_HUB_DISABLE_PROGRESS_BARS="$DL_NO_BARS" \
-    "$VID_PY" "$REPO_DIR/ckpt-fetch.py" "$VID_MODEL" "$VID_REV" --allow "$VID_ALLOW" --offline-first --refs-main fill \
+    "$VID_PY" "$REPO_DIR/ckpt-fetch.py" "$VID_MODEL" "$VID_REV" --allow "$VID_ALLOW" --offline-first --refs-main "$VID_REFS" \
     || die "the video checkpoint could not be verified or fetched (re-run to resume; set HF_TOKEN if it stalls; if the pinned revision was removed upstream, ./install-video.sh VIDEO_MODEL_REV=main re-pins it)"
   fetched "$VID_MODEL @ ${VID_REV:0:12}"
   # The update that waited for this Load (if any) goes in place now: this switch just fetched what its unit reads.

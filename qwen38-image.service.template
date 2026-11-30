@@ -68,6 +68,10 @@ IPAddressDeny=__IMAGE_IP_DENY__
 # (measured: 103 MB in one afternoon of testing). Both are read back as None when empty,
 # and the cockpit and the API take their pixels from the response, so nothing needs the
 # copy. Give them a directory instead if you want an archive, and watch it grow.
+# The revision it serves, for what reads this unit (lanes.sh's unit_needs, the switch): the engine takes the
+# repository by its name, offline, so refs/main is what it serves, and neither an update nor a Load could see a pin
+# that had moved (2026-11-30). systemd ignores a key of the X- prefix.
+X-Checkpoint=__IMAGE_MODEL__@__IMAGE_REV__
 ExecStart=__IMAGE_VENV__/bin/sglang serve \
   --model-path __IMAGE_MODEL__ \
   --performance-mode speed \

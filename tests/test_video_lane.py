@@ -545,7 +545,8 @@ class TheSwitch(unittest.TestCase):
         i = SWITCH.read_text().index('if [ "$CHOICE" = "video" ]; then')
         block = SWITCH.read_text()[i:SWITCH.read_text().index("exit 0", i)]
         # ckpt-fetch.py asks the cache, then the Hub, with the same allow patterns (its own test)
-        self.assertIn('"$VID_MODEL" "$VID_REV" --allow "$VID_ALLOW" --offline-first --refs-main fill', block)
+        self.assertIn('"$VID_MODEL" "$VID_REV" --allow "$VID_ALLOW" --offline-first --refs-main "$VID_REFS"', block)
+        self.assertIn('VID_REV=""; VID_REFS=fill', block, "moved only for an update that waits (test_moved_pin_waits)")
         self.assertIn("FL2VA/*", block)
         self.assertIn("refs/main", block)
         self.assertIn('VIDEO_MODEL_PIN_REV', block)
