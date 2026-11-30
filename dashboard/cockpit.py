@@ -380,22 +380,44 @@ def code_is_stale() -> list:
     return sorted(n for n, v in now.items() if CODE_AT_START.get(n) != v)
 
 
+# The bytes past which a journal becomes its .1, in the place of the one before: they were only ever added to, and the
+# events read whole at every start (1.4 MB after ten weeks on the reference box, 2026-11-30). The audit log is the
+# long-term record: 5 MB, twice, are years of it.
+EVENTS_BOUND, AUDIT_BOUND = 2_000_000, 5_000_000
+JOURNAL_LOCK = threading.Lock()
+
+
+def append_journal(path: Path, entry: dict, bound: int):
+    line = json.dumps(entry) + "\n"
+    with JOURNAL_LOCK:      # two threads that both found it past its bound: the second put the new file over the old one
+        try:
+            if path.stat().st_size > bound:
+                os.replace(path, path.with_name(path.name + ".1"))
+        except OSError:
+            pass
+        try:
+            with open(path, "a") as f:
+                f.write(line)
+        except OSError:
+            pass
+
+
 def add_event(kind: str, msg: str):
     ev = {"ts": time.time(), "kind": kind, "msg": msg[:300]}
     with EVENTS_LOCK:
         EVENTS.append(ev)
-    try:  # the timeline survives cockpit restarts (append-only, bounded read)
-        with open(CONFIG_DIR / EVENTS_FILE_NAME, "a") as f:
-            f.write(json.dumps(ev) + "\n")
-    except OSError:
-        pass
+    # the timeline survives cockpit restarts (append-only, bounded read)
+    append_journal(CONFIG_DIR / EVENTS_FILE_NAME, ev, EVENTS_BOUND)
 
 
 def load_events():
-    try:
-        lines = (CONFIG_DIR / EVENTS_FILE_NAME).read_text().splitlines()[-100:]
-    except OSError:
-        return
+    lines: list[str] = []
+    for name in (EVENTS_FILE_NAME, EVENTS_FILE_NAME + ".1"):     # the one before, when this one has just begun
+        try:
+            if len(lines) < 100:
+                lines = (CONFIG_DIR / name).read_text().splitlines()[len(lines) - 100:] + lines
+        except OSError:
+            pass
     with EVENTS_LOCK:
         for ln in lines:
             try:
@@ -5237,11 +5259,7 @@ def _prune_jobs():
 
 def audit(entry: dict):
     entry["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        with open(AUDIT_LOG, "a") as f:
-            f.write(json.dumps(entry) + "\n")
-    except OSError:
-        pass
+    append_journal(AUDIT_LOG, entry, AUDIT_BOUND)
 
 
 def _end_group(proc, grace: float = 10.0) -> str:

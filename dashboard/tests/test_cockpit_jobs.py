@@ -431,6 +431,76 @@ class TheSamplerOutlivesItsCollectors(Base):
 
 
 
+class ItsTwoJournalsAreBounded(Base):
+    """cockpit-events.jsonl and cockpit-audit.log were only ever added to, and the first was read whole at every start for
+    its last 100 lines (1.4 and 1.0 MB on the reference box after ten weeks, found in an audit, 2026-11-30). Past a bound
+    each becomes its .1; the events read again at a start are the last 100 all the same."""
+
+    def setUp(self):
+        self.path = self.tmp / self.cp.EVENTS_FILE_NAME
+        for p in (self.path, self.path.with_name(self.path.name + ".1")):
+            p.unlink(missing_ok=True)
+        self.cp.EVENTS.clear()
+        self.kept = self.cp.EVENTS_BOUND
+        self.addCleanup(lambda: setattr(self.cp, "EVENTS_BOUND", self.kept))
+
+    def restarted(self):
+        self.cp.EVENTS.clear()
+        self.cp.load_events()
+        return [e["msg"] for e in self.cp.EVENTS]
+
+    def test_the_last_hundred_come_back_whenever_it_turned(self):
+        self.cp.EVENTS_BOUND = 8000
+        for n in range(1, 700):
+            self.cp.add_event("t", f"event {n}")
+            if n in (1, 99, 100, 101) or n % 13 == 0:
+                want = [f"event {i}" for i in range(max(1, n - 99), n + 1)]
+                self.assertEqual(self.restarted(), want, f"after {n} events")
+        self.assertLess(self.path.stat().st_size, 8000 + 200)
+        self.assertLess(self.path.with_name(self.path.name + ".1").stat().st_size, 8000 + 200)
+
+    def test_a_turn_by_many_threads_at_once_loses_no_recent_event(self):
+        import threading
+        self.cp.EVENTS_BOUND = 20_000
+        # threads that all find it past its bound: the second to turn it would have put the new file over the old one
+        self.path.write_text("".join(json.dumps({"ts": 0, "kind": "t", "msg": f"old {i}"}) + "\n" for i in range(600)))
+        go = threading.Barrier(16)
+        ths = [threading.Thread(target=lambda i=i: (go.wait(), self.cp.add_event("t", f"new {i}"))) for i in range(16)]
+        for t in ths:
+            t.start()
+        for t in ths:
+            t.join()
+        back = self.restarted()
+        self.assertEqual(len(back), 100)
+        self.assertEqual(sorted(m for m in back if m.startswith("new")), sorted(f"new {i}" for i in range(16)))
+        self.assertEqual([m for m in back if m.startswith("old")], [f"old {i}" for i in range(516, 600)])
+
+    def test_a_turn_that_fails_still_writes_the_line(self):
+        self.cp.EVENTS_BOUND = 10
+        self.cp.add_event("t", "first, past the bound already")
+        real = self.cp.os.replace
+        self.cp.os.replace = lambda *a: (_ for _ in ()).throw(OSError("read-only"))
+        try:
+            self.cp.add_event("t", "second")
+        finally:
+            self.cp.os.replace = real
+        self.assertEqual(self.restarted(), ["first, past the bound already", "second"])
+
+    def test_the_audit_log_turns_too_and_keeps_the_one_before(self):
+        log = Path(self.cp.AUDIT_LOG)
+        kept = self.cp.AUDIT_BOUND
+        self.addCleanup(lambda: setattr(self.cp, "AUDIT_BOUND", kept))
+        self.assertGreaterEqual(kept, 4_000_000, "years of it, not a log that drops last month's")
+        log.unlink(missing_ok=True)
+        self.cp.AUDIT_BOUND = 2000
+        for i in range(60):
+            self.cp.audit({"kind": "t", "n": i})
+        both = log.with_name(log.name + ".1").read_text() + log.read_text()
+        ns = [json.loads(ln)["n"] for ln in both.splitlines()]
+        self.assertEqual(ns, list(range(ns[0], 60)), "in order, none between the two lost")
+        self.assertLess(log.stat().st_size, 2200)
+
+
 class AJobThatOverrunsIsStoppedWhole(Base):
     """A job's deadline was checked only when it printed a line, so a job that went quiet
     never timed out and held the one job lock; and at the deadline only the job's own
