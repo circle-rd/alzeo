@@ -8933,6 +8933,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- routes ----
     def do_GET(self):
+        if (self.headers.get("Content-Length") or "0").strip() != "0" or self.headers.get("Transfer-Encoding"):
+            self.close_connection = True        # a body nothing here reads: never this connection's next request
         path, _, query = self.path.partition("?")
         fresh = "refresh=1" in query
         if path == "/api/health":
@@ -9086,6 +9088,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # reference box, 2026-09-24), and running out of unified memory is a power
         # cycle on this machine. A value int() refused killed the handler thread with
         # no answer at all.
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            self.send_json({"error": "a body is sent with its Content-Length here"}, 411)
+            return self._linger()
         declared = (self.headers.get("Content-Length") or "0").strip()
         if not (declared.isascii() and declared.isdigit()):
             self.close_connection = True

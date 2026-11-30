@@ -50,6 +50,22 @@ class AStartSaysWhereItIs(unittest.TestCase):
         for txt in r:
             self.assertNotRegex(txt, r"about 0 s left|about -|NaN|undefined|null")
 
+    def test_its_buttons_stay_while_its_facts_change(self):
+        """The list of causes holds watts and MHz: the banner was drawn again at each reading, and its Stop with it, focus and
+        all, in the one case it is for (found in review, 2026-11-30)."""
+        r = run(self, r"""
+        box(start('loading-weights', 453, STILL));
+        const stop = () => [...$('banners').querySelectorAll('button')].find(b => /Stop/.test(b.textContent));
+        const first = stop(), was = txt('banners');
+        const next = JSON.parse(JSON.stringify(STILL)); next.causes[0] = next.causes[0].replace('942', '937').replace('5 W', '6 W');
+        box(start('loading-weights', 456, next));
+        report({same: first === stop(), there: !!first, was, now: txt('banners')});""")
+        self.assertTrue(r["there"])
+        self.assertTrue(r["same"], "the same button")
+        self.assertIn("942 MHz", r["was"])
+        self.assertIn("937 MHz", r["now"])
+        self.assertNotIn("942 MHz", r["now"])
+
     def test_before_its_usual_time_it_says_what_is_left_and_of_how_many_starts(self):
         r = run(self, "box(start('loading-weights', 60, W())); report(said());")
         for place in ("card", "bay", "capsule", "act"):

@@ -166,6 +166,18 @@ class ARefusalSaysWhatToSend(Base):
         self.assertEqual(Engine.seen, [])
         return json.loads(body)
 
+    def test_a_long_value_is_refused_at_once(self):
+        """Its reading cost the square of its length under the interpreter's lock: 64 KB of "\\n" sent with no key held
+        every stream of the box for 8.7 s (found in review, 2026-11-30)."""
+        for value in ("Bearer " + "\\n" * 30_000 + "x", "Bearer " + "\\n" * 30_000, "'" * 60_000, "Bearer " + " " * 60_000 + "x"):
+            for name in ("Authorization", "x-api-key"):
+                t0 = time.monotonic()
+                why = self.mod.key_refusal({name: value}, KEY)
+                self.assertLess(time.monotonic() - t0, 0.2, value[:20])
+                self.assertNotIn(KEY, why)
+        # what a person wraps it in is still read
+        self.assertIn("the key is this box's", self.mod.key_refusal({"Authorization": f'Bearer  "{KEY}"\\n'}, KEY))
+
     def test_no_key(self):
         msg = self.refusal()["error"]["message"]
         for words in ("carries none", "Authorization: Bearer <key>", "x-api-key", "~/.config/qwen38/api-key"):

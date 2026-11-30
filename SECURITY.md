@@ -178,6 +178,11 @@ at, on the same host name; the same origins, and no other port of that host, may
 the relay. The page asks it without the session first, so that the session goes to no
 other program on that port.
 
+A browser keeps a cookie for a host name, not for a port. Reached through a tunnel as
+`localhost`, the cockpit's session cookie is also sent to any other server that browser
+opens on `localhost` of that computer: sign out when the tunnel is done on a computer
+where others run programs, or reach the box by its tailnet name.
+
 **The pair port (`keepalive-proxy.py`, :30002, only while the box is paired)**
 is the proxy itself, for the other box of a pair (`pair.py`, docs/pair.md). It
 speaks TLS 1.3 only and demands a client certificate: the chain must end at a

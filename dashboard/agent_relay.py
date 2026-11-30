@@ -557,7 +557,12 @@ def make_handler(cfg: RelayConfig) -> type[http.server.BaseHTTPRequestHandler]:
             self.close_connection = True
             wants_page = self.command == "GET" and "text/html" in (self.headers.get("Accept") or "")
             if wants_page and code == 401:
-                cockpit = f"http://{host_name(self.headers.get('Host')) or '127.0.0.1'}:{cfg.cockpit_port}/"
+                # where this browser was last answered by the cockpit on this name (a tunnel or a proxy shows it on another
+                # port, or over TLS), else its own port
+                name = (host_name(self.headers.get("Host")) or "127.0.0.1").lower()
+                at = next((a for a in reversed(cfg.seen_at()) if host_name(a) == name), f"{name}:{cfg.cockpit_port}")
+                tls = (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https"
+                cockpit = f"http{'s' if tls else ''}://{at}/"
                 payload = SIGN_IN_PAGE.format(cockpit=cockpit).encode()
                 ctype = "text/html; charset=utf-8"
             else:

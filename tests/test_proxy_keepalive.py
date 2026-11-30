@@ -293,6 +293,20 @@ class EachRouteHasItsOwnKeepalive(Base):
             first = next(i for i, r in enumerate(recs) if b"hello" in r)
             self.assertEqual(set(recs[:first]), {b'event: keepalive\ndata: {"type":"keepalive"}\n\n'}, agent)
 
+    def test_llama_servers_own_chat_route_gets_a_chat_chunk(self):
+        self.assertEqual(self.mod.keepalive_for("/chat/completions", "m"), self.mod.ka_openai("m"))
+
+    def test_the_other_box_of_a_pair_is_told_before_the_cut_of_a_silent_stream(self):
+        """A bare cut reads there as the death of this box's engine, and bound the request for 10 minutes."""
+        said = []
+        h = self.mod.H.__new__(self.mod.H)
+        h.path = "/v1/chat/completions"
+        h._chunk = lambda b: said.append("error" if b"upstream_silent" in b else b)
+        h._say_ended_by_order = lambda: said.append("ended")
+        h.connection = type("C", (), {"shutdown": lambda self, how: said.append("cut")})()
+        h._end_silent(3600)
+        self.assertEqual(said, ["error", "ended", "cut"])
+
     def test_a_route_with_a_shape_of_its_own_gets_comments(self):
         recs = self.sse_records(self.ask(self.SILENT, path="/generate", stream=True))
         self.assertIn(b": keepalive\n\n", recs)

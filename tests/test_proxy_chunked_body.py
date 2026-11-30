@@ -122,6 +122,9 @@ class AChunkedBodyReachesTheEngineWhole(Base):
 
     def test_one_chunk(self):
         self.reaches(self.chunks(RAW))
+        self.assertEqual(sum(f"-> POST /v1/chat/completions body={len(RAW)}b" in ln for ln in self.journal), 1,
+                         "the cockpit's Traffic reads its size there")
+        self.assertEqual(sum("-> POST" in ln for ln in self.journal), 1)
 
     def test_many_chunks_cut_anywhere(self):
         self.reaches(self.chunks(*[RAW[i:i + 1] for i in range(len(RAW))]))
@@ -207,6 +210,7 @@ class ABodyFramedWrongIsRefused(Base):
             self.assertIn(status, (0, 400))
             self.assertEqual(Engine.seen, [])
             self.assertTrue([ln for ln in self.journal if "CLIENT GONE before its body" in ln or "REFUSED" in ln], self.journal)
+            self.assertEqual(sum("-> POST" in ln for ln in self.journal), 1, self.journal)
 
     def test_the_key_is_asked_before_a_chunk_is_read(self):
         for key in (None, "another"):

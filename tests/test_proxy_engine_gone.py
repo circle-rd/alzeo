@@ -112,6 +112,7 @@ class NoLane(Base):
     def test_none_serves_and_none_comes(self):
         msg, retry = self.reading(("inactive", "failed"))
         self.assertIn("No lane serves on this box: start one in the cockpit, Lanes", msg)
+        self.assertNotIn("switch-model.sh", msg, "which starts nothing")
         self.assertIsNone(retry, "no wait brings it back")
 
     def test_one_is_on_its_way(self):

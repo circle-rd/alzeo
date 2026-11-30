@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -189,6 +190,15 @@ class WhoTheRelayIs(unittest.TestCase):
     def ask(self, origin=None, cookie=None, path=PROBE, **kw):
         h = {k: v for k, v in (("Origin", origin), ("Cookie", cookie)) if v}
         return get(self.port, path, h, **kw)
+
+    def test_its_sign_in_page_names_where_this_browser_reaches_the_cockpit(self):
+        def link(host, **more):
+            return re.search(rb'<a href="([^"]+)"', get(self.port, "/x", {"Host": host, "Accept": "text/html", **more})[2])[1].decode()
+        self.assertEqual(link(f"localhost:{self.port}"), "http://localhost:30090/")
+        self.at[:] = ["localhost:31090", "box.ts.net"]               # through a tunnel, and behind tailscale serve
+        self.assertEqual(link(f"localhost:{self.port}"), "http://localhost:31090/")
+        self.assertEqual(link("box.ts.net:30091", **{"X-Forwarded-Proto": "https"}), "https://box.ts.net/")
+        self.assertEqual(link("other.lan:30091"), "http://other.lan:30090/")
 
     def test_it_names_itself_and_says_whether_the_session_reached_it(self):
         st, hd, body = self.ask()

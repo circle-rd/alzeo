@@ -832,13 +832,13 @@ def engine_gone():
     units = _HOLD_SEEN["units"] if HOLD_UNITS else None
     if units:
         return (f"{', '.join(units)} is starting, loading or restarting, which takes minutes "
-                "(about 9 at most on a DGX Spark)"), "30"
+                "(under one to 17 on a DGX Spark, by the lane)"), "30"
     if units is not None:
         # v6.63: no lane at all, and it read "stopped, restarting or still loading", with a Retry-After
         # for what comes back by nobody's doing but the operator's: opencode wrote it again every 30 s
         # (2.3.2), and the OpenAI SDK waited 60 s before it showed it (3.60.0, 2026-11-30)
-        return ("No lane serves on this box: start one in the cockpit, Lanes, or with ./switch-model.sh and "
-                "the lane's name"), None
+        return ("No lane serves on this box: start one in the cockpit, Lanes, or on the box with sudo systemctl "
+                "start and the lane's unit (qwen38-sglang for the 27B)"), None
     return "It is stopped, restarting or still loading (a restart takes minutes, about 9 on a DGX Spark)", "30"
 
 
@@ -1426,7 +1426,12 @@ def key_refusal(headers, key):
         return ("this port needs the box's API key, and the request carries none. Send it as Authorization: "
                 f"Bearer <key>, or as x-api-key: <key>. {KEY_WHERE}")
     bare = value[6:] if value[:6].lower() == "bearer" else value
-    bare = re.sub(r"(?:\\[nrt])+$", "", bare.strip(" \t\"'`<>")).strip(" \t\"'`<>")
+    # no longer than the key in what a person wraps it in: the pattern's cost is the square of what it reads, and a header
+    # goes to 64 KiB (8.7 s with the interpreter's lock held, every stream still, found in review, 2026-11-30)
+    if len(bare) <= len(key) + 64:
+        bare = re.sub(r"(?:\\[nrt])+$", "", bare.strip(" \t\"'`<>")).strip(" \t\"'`<>")
+    else:
+        bare = ""
     if hmac.compare_digest(bare.encode("utf-8", "replace"), key.encode("utf-8", "replace")):
         return ("the key is this box's, but the header around it is not. Send exactly Authorization: Bearer <key>: "
                 "one space, no quotes, nothing after it")
@@ -6005,7 +6010,7 @@ def sse_error_openai(msg, kind="corrupted_output", code=None):
 KA_ANTHROPIC = b'event: ping\ndata: {"type": "ping"}\n\n'
 KA_COMMENT = b": keepalive\n\n"
 KA_RESPONSES = b'event: keepalive\ndata: {"type":"keepalive"}\n\n'
-KA_CHAT_ROUTES = ("/v1/chat/completions", "/invocations")
+KA_CHAT_ROUTES = ("/v1/chat/completions", "/chat/completions", "/invocations")      # the second, llama-server's own
 
 
 def ka_openai(model="keepalive", text=False):
@@ -6797,6 +6802,7 @@ class H(BaseHTTPRequestHandler):
         if anthropic:
             self._finish()
             return
+        self._say_ended_by_order()      # to the other box of a pair, which reads a bare cut as its engine's death
         self.close_connection = True
         try: self.connection.shutdown(socket.SHUT_RDWR)
         except Exception: pass
@@ -6817,10 +6823,17 @@ class H(BaseHTTPRequestHandler):
         except Exception: pass
 
     # ---- relay -------------------------------------------------------------
+    def _say_arrow(self, n):
+        """The journal's line of a request that came, once: the cockpit's Traffic reads its size there."""
+        arrow, self._arrow = getattr(self, "_arrow", None), None
+        if arrow:
+            log(f"{arrow}{n}b")
+
     def _done(self, outcome, quiet=False):
         """The request's outcome, and its journal line unless quiet: the tile's reads every 5 s, written on both
         boxes, pushed a paired box's real requests out of the 800 lines the cockpit reads in about 34 minutes
         (found in review, 2026-11-03)."""
+        self._say_arrow(0)
         self._ended = True
         _gen_discard(self)
         with _GEN_LOCK:
@@ -7944,7 +7957,9 @@ class H(BaseHTTPRequestHandler):
                                               "outside printable ASCII, and is refused"}}).encode())
             self._done("400 suspect path"); return
         self._label_peer()
-        log(f"{self._peer} -> {self.command} {self.path.split('?')[0]} body={n0}b")
+        self._arrow = f"{self._peer} -> {self.command} {self.path.split('?')[0]} body="
+        if not with_body or self.headers.get("Transfer-Encoding") is None:
+            self._say_arrow(n0)             # one in chunks says its size once it is read
         # v6.47: a stop is this request's own, on a connection that serves several too
         self._stop_why = None; self._stop_floor = True; self._relay_q = None
         self._relaying_whole = False        # set once a non-streamed answer is relayed whole (stop_generations)
@@ -8007,6 +8022,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 body = self._read_chunked(cap) if chunked else self._read_body(n)
             except _BadBody as e:
+                self._say_arrow(0)
                 status, why = e.args
                 if not status:
                     log(f"{self._peer} the caller left before its chunked body arrived whole")
@@ -8029,6 +8045,7 @@ class H(BaseHTTPRequestHandler):
                 self._over_budget(n or getattr(self, "_body_reserved", 0)); return
             if chunked:
                 n = len(body)
+                self._say_arrow(n)
         self._body_read = True
         if body is not None and len(body) < n:
             # The caller closed before its body arrived whole: what came is no request, and
@@ -9811,6 +9828,7 @@ class H(BaseHTTPRequestHandler):
             status, why = 501, f"Transfer-Encoding {te[:40]!r} is not read here: send the body chunked, or with a Content-Length"
         else:
             return False
+        self._say_arrow(0)
         log(f"{self._peer} REFUSED a body framed as {te[:40]!r}: {why}")
         self._plain(status, {"Content-Type": "application/json"},
                     json.dumps({"error": {"type": "invalid_request", "message": f"keepalive-proxy: {why}"}}).encode())
