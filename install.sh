@@ -1242,8 +1242,11 @@ elif { [ "$SIDE_BOOT" -gt 0 ] || [ "$STARTS_NONE" = boot ]; } && [ "$TEXT_LANE_L
   INSTALLED_CHOICE=flash          # the text lane this box used before it switched to a side lane, or lost its boot
 elif [ "$SGL_READABLE" -eq 1 ]; then
   INSTALLED_CHOICE=27b
-elif [ "$FLASH_READABLE" -eq 1 ]; then
-  # flash unit present but not enabled and no sglang unit: still the only choice
+elif [ "$FLASH_READABLE" -eq 1 ] && { [ "$TEXT_LANE_LAST" = "qwen38-flash.service" ] || text_lane_prepared flash; }; then
+  # flash unit present but not enabled and no sglang unit: still the only choice, when it was the box's lane or can
+  # serve. A new box gets that unit beside its 27B at step 6, before the 27B's own at step 8: an install cut between
+  # the two (Ctrl-C, a closed terminal, a power cut) was a flash box to the next run, which asked 230 GiB of free disk
+  # and fetched 152 GB (2026-11-30)
   INSTALLED_CHOICE=flash
 fi
 # The secondary run converges on its own lane's unit, whichever one is enabled: the

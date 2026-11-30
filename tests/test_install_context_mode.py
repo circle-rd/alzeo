@@ -199,6 +199,7 @@ class TheExplicitRefusalsSurvive(unittest.TestCase):
         home = pathlib.Path(tempfile.mkdtemp(prefix="ctxmode-flash-"))
         cfg = home / ".config/qwen38"
         cfg.mkdir(parents=True)
+        (cfg / "text-lane").write_text("qwen38-flash.service\n")      # its lane has had the boot
         (cfg / "launch-flash.sh").write_text(
             "exec docker run --name qwen38-flash lmsysorg/sglang@sha256:" + "a" * 64 +
             " python3 -m sglang.launch_server --model-path RadixArk/Qwen3.8-Flash-Next-NVFP4"

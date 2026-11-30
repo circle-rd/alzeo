@@ -343,6 +343,16 @@ class WhatAsksForALaneStillGetsIt(unittest.TestCase):
         self.starts(u)
         self.assertNotIn("No lane starts at boot", u.out)
 
+    def test_an_install_cut_before_its_own_unit_is_no_flash_box(self):
+        # the unit of the flash lane, put in beside the 27B at step 6 and never loaded, is all it left
+        u = Update(record=None, installed=None, units=(FLASH,), prepared=())
+        self.starts(u)
+        fetched = [c for c in u.calls if c.startswith("docker run") and "ckpt-fetch.py" in c]
+        self.assertTrue([c for c in fetched if STOCK[0] in c], fetched)
+        self.assertEqual([c for c in fetched if FLASH_CKPT[0] in c], [], "152 GB nobody asked for")
+        # and a flash box is still one: no record from before v1.30, its lane able to serve
+        self.starts(Update(record=None, installed=None, units=(FLASH,), prepared=("flash",)), FLASH)
+
     def test_a_systemd_that_does_not_answer_is_not_a_choice(self):
         with_no_word = SYSTEMCTL.replace('[ "$quiet" -eq 1 ] || echo "$w"; [ "$w" = enabled ] ;;', "exit 1 ;;")
         self.assertNotEqual(with_no_word, SYSTEMCTL)
