@@ -348,7 +348,8 @@ class ACockpitAsItStarts(unittest.TestCase):
     def start(self, bind, agent_bind, held_on=None):
         low = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
         for _ in range(4):
-            port, relay = random.sample(range(low - 12000, low - 1), 2)
+            taken = {a[1] for a in localports._listening().values()}       # the box's own cockpit, drawn once (2026-11-30)
+            port, relay = random.sample([p for p in range(low - 12000, low - 1) if p not in taken], 2)
             if held_on:
                 try:
                     s = socket.socket()

@@ -197,7 +197,7 @@ One command, first install and updates alike. It clones or updates `~/dgx-spark-
 curl -fsSL https://get.alzeo.ai | bash
 ```
 
-Run it in a terminal on the box, or over SSH. It asks for your password once, at its start, for its `sudo` steps, and its last lines give the cockpit's address. To check that the box answers: `curl -s http://127.0.0.1:30001/v1/models -H "Authorization: Bearer $(cat ~/.config/qwen38/api-key)"` on the box names the model that serves. On a 64 GB DGX Spark the same command installs [the lanes that fit it](#on-a-64-gb-dgx-spark).
+Run it in a terminal on the box, or over SSH. It asks for your password once, at its start, for its `sudo` steps, and its last lines give the cockpit's address. To check that the box answers: `printf 'Authorization: Bearer %s\n' "$(cat ~/.config/qwen38/api-key)" | curl -s -H @- http://127.0.0.1:30001/v1/models` on the box names the model that serves. On a 64 GB DGX Spark the same command installs [the lanes that fit it](#on-a-64-gb-dgx-spark).
 
 **No `sudo` in front of it, ever.** The installer calls `sudo` itself, for the privileged steps and for nothing else. Under `sudo`, `$HOME` is `/root`: the clone, the API key, the chat template and the compile cache all land in `/root`, the units are rendered pointing there, and the engine then installs, starts and serves perfectly well with a key nobody has, so every client reading `~/.config/qwen38/api-key` gets 401. Both entry points refuse root before writing anything (`tests/test_install_root_refusal.py`).
 
