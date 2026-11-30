@@ -8496,6 +8496,27 @@ def registry_snapshot(max_age: float = 300.0) -> dict:
                 "ts": time.time()}
         REGISTRY_CACHE.update(ts=time.time(), data=data)
         return data
+
+
+def load_plan(target: str) -> dict:
+    """What the Load sheet asks before it says what a Load downloads: Library's own word on the target's checkpoint
+    (complete, incomplete, absent or unknown), and the room on the disk its lane's cache keeps it on."""
+    row = next((t for t in registry_snapshot()["targets"] if t["target"] == target), {})
+    try:
+        caches = rg.cache_dirs([target_unit(target).read_text(errors="replace")])
+    except OSError:
+        caches = []
+    hub = Path(caches[0] if caches else Path.home() / ".cache/huggingface") / "hub"
+    repo = hub / ("models--" + str(row.get("repo", "")).replace("/", "--"))     # it can be on a disk of its own
+    out = {"target": target, "state": row.get("state", "unknown"), "mount": rg.mount_of(repo if repo.exists() else hub), "free": None}
+    try:
+        st = os.statvfs(out["mount"])
+        out["free"] = st.f_bavail * st.f_frsize
+    except OSError:
+        pass
+    return out
+
+
 LOGIN_FAILS: dict[str, list] = {}
 LOGIN_LOCK = threading.Lock()
 
@@ -8705,6 +8726,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 # "scan" has to mean scan: the button sends refresh=1 and bypasses the cache
                 return self.send_json(registry_view(fresh))
+            except Exception as e:  # noqa: BLE001 (isolated endpoint)
+                return self.send_json({"error": str(e)[:200]}, 500)
+        if path == "/api/load-plan":
+            target = urllib.parse.parse_qs(query).get("target", [""])[0]
+            if target not in ACTIONS["switch"]["params"]["target"]:
+                return self.send_json({"error": "unknown target"}, 400)
+            try:
+                return self.send_json(load_plan(target))
             except Exception as e:  # noqa: BLE001 (isolated endpoint)
                 return self.send_json({"error": str(e)[:200]}, 500)
         if path == "/api/registry/plan":

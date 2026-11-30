@@ -665,6 +665,14 @@ class ReadRoutes(Base):
             if st == 500:
                 self.assertIn("error", body, path)
 
+    def test_the_load_plan_takes_a_known_target_and_a_session(self):
+        self.assertEqual(self.get("/api/load-plan?target=stock")[0], 401)
+        cookie = self.login()
+        st, body = self.get("/api/load-plan?target=stock", cookie)
+        self.assertEqual((st, body.get("target"), sorted(body)), (200, "stock", ["free", "mount", "state", "target"]), body)
+        for bad in ("", "nope", "../etc"):
+            self.assertEqual(self.get(f"/api/load-plan?target={bad}", cookie)[0], 400, bad)
+
     def test_a_box_with_no_route_out_reads_offline_row_by_row(self):
         """Offline is a status of each row, not a failure of the route."""
         cookie = self.login()

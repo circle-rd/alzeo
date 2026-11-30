@@ -128,7 +128,8 @@ class LoadingIt(unittest.TestCase):
         self.assertIn("its first Load downloads first", first)
         self.assertIn("then it answers in about", first)
         self.assertNotIn("in all", first)
-        self.assertRegex(status("true"), r"^\d+ steps, about .+ in all$")
+        # prepared, its switch downloads what the box lacks of its checkpoint: "in all" stood over it too (2026-11-30)
+        self.assertRegex(status("true"), r"^\d+ steps, its boot about .+: what this box lacks of its checkpoint downloads first$")
 
     def test_a_lane_not_prepared_offers_its_load_and_no_start(self):
         # Start as installed would start a unit with nothing to run (the flash lane's launcher

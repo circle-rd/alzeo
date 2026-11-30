@@ -176,7 +176,9 @@ async function s1Probe(){
       const t = el('span', null, why); t.style.flex = '1'; t.style.minWidth = '240px';
       // a 64 GB box holds no flash lane: the lane it offers is the 27B, which answers it too (found in
       // review, 2026-10-23)
-      const target = laneFits(UFLASH) ? 'flash' : 'stock';
+      // and the version that lane is set to, as the other views offer it: the default one's name on it pointed the boot
+      // at another checkpoint and downloaded its 136 GB unsaid (found 2026-11-30)
+      const u = laneFits(UFLASH) && (installed(UFLASH) || !installed(U27)) ? UFLASH : U27, target = laneTarget(u) || LANE_TARGETS[u][0];
       const b = el('button', 'btn primary sm', `Load ${TARGET_NAME[target]}`); b.type = 'button'; b.addEventListener('click', () => askJourney(target));
       note.append(t, b);
     }

@@ -220,19 +220,19 @@ const TARGET_LINE = {
   lfm3: 'The one version: its official NVFP4',
   inkling: 'The one version: its NVFP4 and MXFP8 experts and its DSpark draft head'};
 const TARGET_NOTE = {
-  stock: 'The NVFP4 quantization this repo pins by default: smallest and fastest of the 27B targets.',
-  uncensored: 'The abliterated NVFP4 checkpoint: same size and speed as RadixArk’s NVFP4, refusals removed.',
+  stock: 'The NVFP4 quantization this repo pins by default: smallest and fastest of the 27B targets. The first switch downloads about 22 GB.',
+  uncensored: 'The abliterated NVFP4 checkpoint: same size and speed as RadixArk’s NVFP4, refusals removed. The first switch downloads about 22 GB.',
   fp8: 'Qwen’s own FP8 release: the most faithful weights of this lane, and the heaviest. 30.9 GB against 21.9 GB for NVFP4, taken out of the KV pool: 771,139 tokens against 863,398 on the same 1M unit, and a slower decode. The first switch downloads about 31 GB.',
   'uncensored-fp8': 'The abliterated weights in Qwen’s FP8 format: the same 30.9 GB and the same cost in pool and speed as FP8. The first switch downloads about 31 GB.',
   arete: 'Arete 27B, Nous Research’s fine-tune of Qwen3.8 27B (Apache-2.0), in atakans’s NVFP4 build of 21.1 GB: the serving path of RadixArk’s NVFP4 with its DFlash2 draft, and the same fp8 KV cache, which its switch declares in the checkpoint’s config. Measured on this box on 2026-11-14: GSM8K 99.2 %, MMLU 88.0 %, HumanEval 96.3 %, 69 to 72 tokens/s alone, the needle found at 120,000 and 300,000 tokens. The first switch downloads about 21 GB.',
   daisyrose: 'DaisyRose 27B, RadixArk’s reinforcement-learning-only fine-tune of Qwen3.8 27B (Apache-2.0, no SFT, no distillation), in RadixArk’s NVFP4 build of 21.95 GB: the serving path of RadixArk’s NVFP4 with its DFlash2 draft, and the same fp8 KV cache, which its switch declares in the checkpoint’s config (it declares none, like Arete’s). Nothing measured on this box yet; RadixArk publishes Terminal-Bench 2.1 at 75.5 against 73.0 for Qwen3.8-27B (xhigh reasoning). The first switch downloads about 22 GB.',
-  flash: 'The Qwen3.8 Flash-Next lane: its own unit, its own image, and a 47.7 GiB N-gram table on the NVMe that the server rewrites at every boot.',
+  flash: 'The Qwen3.8 Flash-Next lane: its own unit, its own image, and a 47.7 GiB N-gram table on the NVMe that the server rewrites at every boot. The first switch downloads about 136 GB.',
   'flash-uncensored': 'The abliterated build of the same 176B tree, byte-identical in layout, so every serving flag is the same. The first switch downloads about 136 GB.',
   'flash-nvda': 'NVIDIA’s own mixed-precision export of the same model, served with a pinned MoE runner. The first switch downloads about 133 GB.',
-  image: 'Text to image, editing with up to ten references, native RGBA. 31 GiB of weights that do not fit beside a text lane.',
+  image: 'Text to image, editing with up to ten references, native RGBA. 31 GiB of weights that do not fit beside a text lane. The first switch downloads about 33 GB.',
   'image-turbo': 'Qwen’s eight-step distillation of the same model, for the same three uses: a 1024 × 1024 image in 7.5 s against 34 s, at the same memory, the eight steps fixed by the checkpoint. The first switch downloads about 33 GB.',
-  video: 'Text to video with joint audio, plus first and last frame conditioning. The checkpoint does not fit beside a text lane.',
-  kolibri: 'Aleph Alpha’s official FP8 release, served as their model card says: vLLM 0.29 with their plugin, 262,144 tokens of context, temperature 1.0, top_p 0.97, top_k 128, reasoning on (effort low, medium, high or none per request). German and English are its languages. Measured on this box: 48 tokens/s alone, 166 at 8 requests.',
+  video: 'Text to video with joint audio, plus first and last frame conditioning. The checkpoint does not fit beside a text lane. The first switch downloads about 145 GB.',
+  kolibri: 'Aleph Alpha’s official FP8 release, served as their model card says: vLLM 0.29 with their plugin, 262,144 tokens of context, temperature 1.0, top_p 0.97, top_k 128, reasoning on (effort low, medium, high or none per request). German and English are its languages. Measured on this box: 48 tokens/s alone, 166 at 8 requests. The first switch downloads about 79 GB.',
   'kolibri-nvfp4': 'The same model with its routed experts in 4-bit NVFP4 (Quantinine), attention and everything else the official FP8 bit for bit: 53 tokens/s alone and 248 at 8 requests, in 42.8 GiB instead of 73.6. English and German text score level with the FP8; French measurably lower (about 4 % of perplexity). The first switch downloads about 46 GB.',
   nemotron: 'NVIDIA’s Nemotron 3.5 Bolt, its experts in 2 bits, served as its model card says: vLLM nightly with b12x, its LiLiCorr drafter, 262,144 tokens of context, temperature 1.0, top_p 0.95, reasoning on (off, efficient or full per request). It reads images and video. Measured on this box: 140 tokens/s alone on code, 50 on prose, 201 in all at 16 requests, 24 requests at the full window. The first switch downloads about 26 GB.',
   'nemotron-super': 'NVIDIA’s Nemotron 3.5 Super VL in NVFP4, served as its model card says for a DGX Spark: its LiLiCorr drafter, a window of 1,048,576 tokens, the Mamba state in float16 with stochastic rounding, temperature 1.0, top_p 0.95, reasoning on (off, efficient or full per request), in the Nemotron 3.5 Bolt lane’s vLLM image. It reads images and video. Measured on this box: 70 tokens/s alone on code, 31 on prose, its whole window 1.1 to 1.3 times over in its cache. The first switch downloads about 77 GB.',
@@ -245,6 +245,8 @@ const TARGET_NOTE = {
   lfm25: 'Liquid AI’s LFM2.5 24B-A2B in its official FP8 build (its linear weights in FP8 by blocks of 128 × 128), with its official DSpark draft, served by SGLang in the Qwen3.8 27B lane’s image as Liquid AI’s card gives the command: 131,072 tokens of context, the draft proposing blocks of 9 tokens, its own chat template and sampling (temperature 0.1, top_k 50, repetition_penalty 1.05). Its template opens a reasoning block at every answer, whatever a request asks: no effort or switch turns it off, and System One does not run on it. Tool calls in its own format, which the engine turns into OpenAI tool calls. Measured on the reference box on 2026-11-14: ready in 286 s, GSM8K 91.2 % (250 questions, 8 requests at once), 362 tokens/s in all at the median under those 8, the draft accepting 5.28 tokens at the median, a KV cache of 1,667,049 tokens, the box keeping 24 GiB available at the lowest. Its licence, the LFM Open License v1.0, does not grant commercial use to a company with an annual revenue of 10 million US dollars or more. The first switch downloads about 26 GB.',
   lfm3: 'Liquid AI’s LFM3 1.7B in its official NVFP4 build (ModelOpt, weights and activations by groups of 16), served by vLLM’s own nightly image (LFM3 is in no vLLM release yet) with the model’s whole window, 262,144 tokens, its own chat template and sampling (temperature 0.1, top_k 50, repetition_penalty 1.1), a memory share of 0.75 that keeps the box room (vLLM’s KV cache otherwise grows into all the memory left). It reasons by default and can be asked not to (the none variant, pi’s off): its template reads that switch and no level. Tool calls in Qwen3-Coder’s form, which the engine turns into OpenAI tool calls. Measured on the reference box on 2026-11-16, before its share was set: ready in about 2 min 40 s, GSM8K 89.6 % (250 questions), 87.7 tokens/s alone and 3,912 in all at 128 requests, a prompt of 131,072 tokens computed in 10.2 s, an agent’s next turn served 99 to 100 % from the prefix cache. Its licence, the LFM Open License v1.0, does not grant commercial use to a company with an annual revenue of 10 million US dollars or more. The first switch downloads about 2 GB.',
   inkling: 'Thinking Machines’ Inkling 2 Mini (Apache-2.0, with Thinking Machines’ Model Acceptable Use Policy), a looped mixture of experts: 26.4B parameters with 3.4B active, its middle twelve layers run three times per token (5.4B effective), its experts in NVFP4 and MXFP8. Served by SGLang from the image its cookbook gives the model (it is in no SGLang release yet) with the cookbook’s DGX Spark recipe and the DSpark draft head of its checkpoint verifying 8 tokens a step, at the Qwen3.8 27B lane’s memory share (0.76), the model’s window of 1,048,576 tokens, its own chat template and sampling (temperature 1.0). It reasons at the effort a request asks, from none to xhigh, high by default; its card says the lowest effort does not turn the reasoning off, and System One does not run on it. It reads images. Measured on the reference box at its share of 0.76 (2026-11-24): ready in 237 s, 84.4 GiB of GPU memory once ready, a KV cache of 1,091,200 tokens, the window whole. At the recipe’s share of 0.45 (2026-11-22 to 24): 64.7 tokens/s at bench.sh’s greedy median against 72.3 for the Qwen3.8 27B, 30.3 tokens/s alone and 89.2 in all at 8 requests against 34.0 and 119.0, a prompt of 32,015 tokens computed in 10.0 s, three tool calls of three, GSM8K 98.0 % (250 questions) and HumanEval 97.6 % (164) at its default effort. The first switch downloads about 21 GB.'};
+// What the first switch to a target downloads, in GB of 10^9, as its note says it
+const targetGB = t => Number((/The first switch downloads about (\d+) GB/.exec(TARGET_NOTE[t] || '') || [])[1]) || null;
 // What installs a lane this box does not have. Since v1.20 a plain ./install.sh installs
 // every lane, so one missing here was left out (a --no-<lane> on the last run) or did not fit:
 // --with-<lane> installs it beside the lane that serves, which keeps serving. A text lane comes with
@@ -1073,7 +1075,7 @@ function laneJourneySteps(target){
       title: pend && pendAsked && !applies ? `Put the update of ${LANE_NAME[unit]} in place`
         : whole || enabled !== unit ? `Point the boot at ${TARGET_NAME[target]}` : `Bring back what ${LANE_NAME[unit]} lacks`,
       desc: pend && pendAsked && !applies ? 'Fetches the checkpoint its new unit reads, puts that unit in place and makes this lane the one enabled at boot. Nothing restarts.'
-        : whole ? 'Verifies the checkpoint and makes this lane the one enabled at boot. Nothing restarts.'
+        : whole ? 'Verifies the checkpoint, downloads what this box lacks of it and makes this lane the one enabled at boot. Nothing restarts.'
         : 'Fetches what its checkpoint lacks' + (unit === FLASH_LOCAL_UNIT ? ' and copies its n-gram table again (up to 102 GB to fetch, 32 GB to copy)' : '')
           + ', and makes this lane the one enabled at boot. Nothing restarts.'});
   const pointed = steps.length > switchAt;
@@ -1148,15 +1150,47 @@ function askJourney(target, opts = {}){
     li.append(n, body); j.append(li);
   });
   show('sh-cmd-lbl', false); show('sh-cmd', false);
-  // a first Load downloads before it boots, and the page can time the boot, not the downloads
-  const boot = fmtMin(bootSeconds(unit) + 15);
-  setText('sh-status', steps.some(s => s.name === 'prepare')
-    ? `${steps.length} steps: its first Load downloads first (the line under each step says how far it is), then it answers in about ${boot}`
-    : `${steps.length} step${steps.length > 1 ? 's' : ''}, about ${boot} in all`);
-  $('sh-status').className = 'status';
+  setText('sh-status', journeyTime(steps, unit, target)); $('sh-status').className = 'status';
   const go = $('sh-go'); go.disabled = false; go.className = 'btn primary'; setText(go, `Load ${LANE_NAME[unit]}`);
   SHEET = {mode: 'journey', target, steps, idx: 0, onClose: opts.onClose};
   openSheet();
+  if (steps.some(s => s.name === 'switch' || s.name === 'prepare')) journeyPlan(SHEET, unit);
+}
+// How long a Load takes: the page can time a boot, not a download, so "in all" is said only of a Load with none. It stood
+// over 133 GB of one (found 2026-11-30). plan: what the server says of the checkpoint (cockpit.py load_plan), once it did.
+function journeyTime(steps, unit, target, plan){
+  const boot = fmtMin(bootSeconds(unit) + 15), n = `${steps.length} step${steps.length > 1 ? 's' : ''}`, gb = targetGB(target);
+  if (steps.some(s => s.name === 'prepare'))
+    return `${n}: its first Load downloads first (the line under each step says how far it is), then it answers in about ${boot}`;
+  const fetches = steps.some(s => s.name === 'switch'), state = plan && plan.state;
+  if (!fetches || state === 'complete') return `${n}, about ${boot} in all`;
+  if (gb && (state === 'absent' || state === 'incomplete'))
+    return `${n}: ${state === 'absent' ? `about ${gb} GB` : `the rest of about ${gb} GB`} to download first, then it answers in about ${boot}`;
+  return `${n}, its boot about ${boot}: what this box lacks of its checkpoint downloads first`;
+}
+// The sheet, once the server has said what of the checkpoint is here and the room on its disk: the step's words, the time,
+// and a warning before the first click when the download does not fit (the scripts refuse it, a step or two later).
+async function journeyPlan(sheet, unit){
+  let plan = null;
+  try { const r = await fetch('/api/load-plan?target=' + encodeURIComponent(sheet.target)); if (r.ok) plan = await r.json(); } catch { /* the words of before stay */ }
+  if (!plan || SHEET !== sheet || sheet.running || sheet.idx) return;
+  const gb = targetGB(sheet.target), i = sheet.steps.findIndex(s => s.name === 'switch'), step = sheet.steps[i];
+  const said = plan.state === 'complete' ? 'Verifies the checkpoint, already on this box, and makes this lane the one enabled at boot. Nothing restarts.'
+    : gb && plan.state === 'absent' ? `Downloads the checkpoint (about ${gb} GB), verifies it and makes this lane the one enabled at boot. Nothing restarts.`
+    : gb && plan.state === 'incomplete' ? `Downloads the rest of the checkpoint (about ${gb} GB in all), verifies it and makes this lane the one enabled at boot. Nothing restarts.` : '';
+  if (step && said && step.desc.startsWith('Verifies the checkpoint, downloads what')){
+    step.desc = said; setText($('sh-journey').children[i].querySelector('.d'), said);
+  }
+  const dk = ((F.machine || {}).disks || {}).docker;
+  const room = [plan.free != null ? `${fmtGB(plan.free)} on ${plan.mount} (its checkpoint)` : '',
+                sheet.steps.some(s => s.name === 'prepare') && dk && dk.free != null ? `${fmtGB(dk.free)} on Docker’s disk` : ''].filter(Boolean);
+  const downloads = plan.state !== 'complete' || sheet.steps.some(s => s.name === 'prepare');
+  setText('sh-status', journeyTime(sheet.steps, unit, sheet.target, plan) + (downloads && room.length ? `. Free now: ${room.join(', ')}` : ''));
+  if (gb && plan.state === 'absent' && plan.free != null && plan.free < gb * 1e9){
+    const w = $('sh-warns');
+    w.append(el('p', null, `Its checkpoint takes about ${gb} GB, and ${plan.mount} has ${fmtGB(plan.free)} free: this Load would stop at its download. Free some room first (Library says what can go).`));
+    w.hidden = false;
+  }
 }
 function jStep(i, cls){ const li = $('sh-journey').children[i]; if (li) li.className = cls; }
 // What the step running now is doing, under it: its time so far and its job's last output
