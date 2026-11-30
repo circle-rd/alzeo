@@ -1335,6 +1335,8 @@ if [ "$CHOICE" = "video" ]; then
   VID_WANT_GB="${VID_WANT_GB:-135}"
   VID_HAVE_B="$({ du -s --apparent-size -B1 "$VID_MODEL_DIR/blobs" 2>/dev/null || true; } | cut -f1)"
   VID_WANT_GB=$((VID_WANT_GB - ${VID_HAVE_B:-0} / 1073741824)); [ "$VID_WANT_GB" -ge 10 ] || VID_WANT_GB=10
+  # the partition whole: nothing comes (the floor refused it on a disk with less than 10 left, 2026-11-30)
+  if ckpt_cached "$VID_MODEL_DIR" "$VID_REV" "$(ckpt_served "$VID_MODEL" "$VID_VARIANT")"; then VID_WANT_GB=1; fi
   # The two caches the runtime writes at its first start (lanes.sh), with the checkpoint on the
   # disk they share and on their own otherwise: a first Load's preparation counts them with the
   # runtime, before the checkpoint, and this counted the checkpoint alone, so a disk with room
@@ -1477,6 +1479,8 @@ if [ "$CHOICE" = "image-h3" ]; then
   # one of its partitions' copies of it, is whole (install-image-h3.sh, the same rule).
   H3_HAVE_B="$({ du -s --apparent-size -B1 "$H3_MODEL_DIR/blobs" 2>/dev/null || true; } | cut -f1)"
   H3_NEED=$((WEIGHTS_GB - ${H3_HAVE_B:-0} / 1073741824)); [ "$H3_NEED" -ge 10 ] || H3_NEED=10
+  # whole: nothing comes (the floor refused it on a disk with less than 10 left, 2026-11-30)
+  if ckpt_cached "$H3_MODEL_DIR" "$H3_REV" "$(ckpt_served "$H3_MODEL")"; then H3_NEED=1; fi
   H3_ENC_SNAP="${H3_HF:-$HF_CACHE}/hub/models--${IMAGE_H3_ENCODER_PIN//\//--}/snapshots/$IMAGE_H3_ENCODER_PIN_REV"
   if ! h3_encoder_cached "$H3_ENC_SNAP"; then H3_NEED=$((H3_NEED + ENCODER_GB)); fi
   H3_FREE="$(dl_free_gb "${H3_HF:-$HF_CACHE}")"

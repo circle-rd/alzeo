@@ -2367,7 +2367,11 @@ fi
 # which the switch and a first Load read through ckpt_room_gb).
 HF_REPO_CACHE="$HF_CACHE/hub/models--${MODEL_REPO//\//--}"
 if ckpt_cached "$HF_REPO_CACHE" "$MODEL_REV"; then
-  NEED_GB=10
+  # Nothing of it comes: room for what its patches write. It asked 10, and a box whose cache's disk is full of whole
+  # checkpoints (2 GiB left on the reference box, 2026-11-30) could not be updated. 10 with the 27B's draft to come.
+  NEED_GB=1
+  if [ "$LANE" = 27b ] && [ -n "${DRAFT2_REPO:-}" ] \
+     && ! ckpt_cached "$HF_CACHE/hub/models--${DRAFT2_REPO//\//--}" "${DRAFT2_REV:-main}"; then NEED_GB=10; fi
 else
   HAVE_B="$({ du -s --apparent-size -B1 "$HF_REPO_CACHE/blobs" 2>/dev/null || true; } | cut -f1)"
   NEED_GB=$((NEED_GB - ${HAVE_B:-0} / 1073741824)); [ "$NEED_GB" -ge 10 ] || NEED_GB=10   # floor: never under the need

@@ -276,6 +276,7 @@ python3 -c 'import venv, ensurepip' 2>/dev/null || die "python3-venv is missing 
 # 24.04 container, the reference box having had them from an install by hand).
 [ -f "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])')/Python.h" ] || die "python3-dev is missing (xatlas, which this lane needs, is built here against Python's headers). Fix: sudo apt-get install -y python3-dev"
 [ -s "$CONFIG_DIR/api-key" ] || die "no API key at $CONFIG_DIR/api-key. Run ./install.sh first: the cockpit is the authenticated door in front of this lane, and it reads that file."
+RUNTIME_GB="$(runtime_room_gb "$LANE_DIR" "$WHEEL" "$PIN" "$RUNTIME_GB")"   # 1 once built at these pins (lanes.sh)
 # Measured where each part lands, not under $HOME (install.sh had fixed the same bug):
 # the checkpoint goes to HF_CACHE, the runtime and its build to the lane's folder. What the
 # cache already holds comes off the checkpoint's share, by bytes: the folder alone said

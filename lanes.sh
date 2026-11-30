@@ -797,16 +797,26 @@ video_first_start_caches(){
   done
 }
 
+# The room a diffusion lane's runtime asks of its folder's disk, whole GiB: its installer's number when it
+# is to build, 1 when it is built at the wheel and the commit pinned (the wheel's note is written once the
+# whole runtime is in), where an update builds nothing. It was asked whole at every update (2026-11-30).
+runtime_room_gb(){  # $1 the lane's folder, $2 its wheel, $3 its SGLang commit, $4 the GiB of a build
+  if [ -x "$1/venv/bin/python" ] && [ "$(cat "$1/sglang-wheel" 2>/dev/null)" = "$2" ] \
+     && [ "$(git -C "$1/sglang" rev-parse HEAD 2>/dev/null)" = "$3" ]; then echo 1; else echo "$4"; fi
+}
+
 # The room a text lane's checkpoint asks of its cache's disk, with its caches, whole GiB still
-# needed, as install.sh counts it: 10 when the target is whole in the cache, else 45 for a 27B
+# needed, as install.sh counts it: 1 when the target is whole in the cache, else 45 for a 27B
 # target (its DFlash2 draft in it) and 180 for flash, what the cache holds of the repo off, 10 at
 # least. The switch checks it (switch-model.sh), and so does a first Load before its first
 # download (prepare-lane.sh). A flash checkpoint already whole was asked 54 here and 10 by
 # install.sh, and a first Load after a Download from Library was refused for want of room it
-# did not need (found in review, 2026-10-15).
+# did not need (found in review, 2026-10-15). A whole one was then asked 10, with nothing to come
+# (the caches it writes are in CONFIG_DIR): on a disk with 2 GiB left, no Load of a lane already
+# there passed (2026-11-30).
 ckpt_room_gb(){  # $1 flash|27b, $2 the HF cache, $3 the repo, $4 its revision
   local n=45 have dir="$2/hub/models--${3//\//--}"; [ "$1" = flash ] && n=180
-  if ckpt_cached "$dir" "${4:-main}"; then echo 10; return 0; fi
+  if ckpt_cached "$dir" "${4:-main}"; then echo 1; return 0; fi
   have="$({ du -s --apparent-size -B1 "$dir/blobs" 2>/dev/null || true; } | cut -f1)"
   n=$(( n - ${have:-0} / 1073741824 )); [ "$n" -ge 10 ] || n=10
   echo "$n"

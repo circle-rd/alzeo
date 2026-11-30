@@ -278,6 +278,7 @@ if [ "$MODE" = units ]; then
   echo "  a terminal : ./install-image-h3.sh --prepare, then ./switch-model.sh image-h3 and the commands it prints"
   exit 0
 fi
+RUNTIME_GB="$(runtime_room_gb "$LANE_DIR" "$WHEEL" "$PIN" "$RUNTIME_GB")"   # 1 once built at these pins (lanes.sh)
 # What is left to fetch, measured where each part lands, by bytes in the blobs (the folder alone
 # says nothing: huggingface_hub creates it before the first byte), in whole GiB down.
 # existing: lanes.sh's (the nearest folder of a path that exists)

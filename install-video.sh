@@ -281,6 +281,7 @@ if [ "$MODE" = units ]; then
   echo "  a terminal : ./install-video.sh --prepare, then ./switch-model.sh video and the commands it prints"
   exit 0
 fi
+RUNTIME_GB="$(runtime_room_gb "$LANE_DIR" "$WHEEL" "$PIN" "$RUNTIME_GB")"   # 1 once built at these pins (lanes.sh)
 # Measured where each part lands, by bytes in the blobs: the folder alone says nothing,
 # since huggingface_hub creates it before the first byte.
 # existing: lanes.sh's (the nearest folder of a path that exists)

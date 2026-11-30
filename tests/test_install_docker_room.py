@@ -117,7 +117,7 @@ class TheCheckpointsRoomIsInOnePlace(unittest.TestCase):
 
 
     def test_what_it_answers(self):
-        # 10 for a target whole in the cache, else the lane's number less what its blobs hold, 10
+        # 1 for a target whole in the cache, else the lane's number less what its blobs hold, 10
         # at least (a sparse file: its apparent size is what du counts)
         d = pathlib.Path(tempfile.mkdtemp(prefix="ckpt-room-"))
         repo = d / "hub" / "models--org--m"
@@ -138,7 +138,7 @@ class TheCheckpointsRoomIsInOnePlace(unittest.TestCase):
         (repo / "blobs" / "x.incomplete").unlink()
         (repo / "snapshots" / "abc123").mkdir(parents=True)
         (repo / "snapshots" / "abc123" / "model.safetensors").write_text("w")
-        self.assertEqual((ask("flash"), ask("27b")), (10, 10))
+        self.assertEqual((ask("flash"), ask("27b")), (1, 1))
 
 
 PIN_DOCKER = """#!/bin/sh
