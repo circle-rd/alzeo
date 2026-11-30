@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.59.1 (2026-11-30): keyframes reach the video lane, an empty seed is random, and opencode's free models again
+## v1.59.1 (2026-11-30): what the views promise, they do, a start that does not move is said, and an update leaves a box as it is
 
 **Keyframes to video works again (#76).** Since v1.35.1 every "Keyframes to video" call ended in the lane's 500, "material
 source does not exist": the cockpit staged a call's frames in `~/.config/qwen38`, which the lane's unit shows it as an
@@ -22,6 +22,65 @@ says what no seed does there, and the Image view refuses a seed past 2^53, as th
 lane of the reference box (Qwen-Image 2.1, 512x512): on v1.59.0 two tries with an empty box gave the same bytes, on a
 generation and on an edit; now they differ, and the seed the answer says makes the first one again, byte for byte.
 Reported by EmilianoAndres.
+
+**A start that takes longer than usual, or barely moves, is said, with the facts beside it.** On 2026-11-29, under NVIDIA
+driver 615.71.09, the Inkling 2 Mini lane sat in its weights for 7 min 33 s, then for 6 min 41 s, where 4 min is usual, and
+the page said "about 0 s left". The cockpit now follows a start every 2 s, by files already there: the lane's own disk bytes
+and memory (its cgroup), the box's memory, the GPU's memory, use, power and clock, and the last line of its log. It says
+"longer than usual" a quarter past the median of this box's own starts, the spread counted, and "barely moving" after a
+minute of weights with none of it moving, all of it read, and a fault beside it (the GPU's clock held under 40 % of its
+maximum, an Xid) or the usual time past; with the driver and kernel the lane last started under, what the driver says limits
+the clock, what else holds the GPU's memory, and what to do. Replayed, as tests, on eleven starts with their telemetry: both
+starts under 615 are said 40 s (the clock) and 72 s (barely moving) after their weights began, and none of the seven good
+ones is, the six of 2026-11-30 under 595.99.02 among them; the clock was low in none of 306 loads and 16 days of serving.
+The cause under 615 is not known (nothing was read from the disk, and under 595 with the same clock the same weights loaded
+at 154 MiB/s): the page gives facts, not a culprit. A start that ended before it was ready leaves its line on its card and in
+the timeline. SGLang's milestones are read whatever its prefix ("[... PID135]", `server_args={`), and a boot keeps its stage
+on every lane, where Bolt's went back to "starting" under its compile. Reported by Hasan.
+
+**An update leaves a box with no lane at boot as it is.** With no lane enabled (`systemctl disable`, a side lane at boot
+uninstalled), `./install.sh` and the one-liner took the 27B for the box's lane, enabled it, loaded its 90 GB, and fetched its
+weights again when Library had deleted them. Beside a lane started by hand they stopped it (the other text lane) or died at
+step 9 with the 27B enabled (a side lane): systemd refuses a restart beside an active unit it conflicts with both ways
+("Transaction order is cyclic", proved with stand-in units on systemd 255). Such a run now starts, enables and stops nothing,
+downloads nothing it was not asked for, keeps opencode's default on the lane it names, and says how to load one;
+`MODEL_CHOICE=` and `--recommended` still name the lane to serve. A lane is stopped then started, never restarted beside
+another, and a new box's install cut before its own unit is no flash box to the next run, which asked 230 GiB and fetched
+152 GB. Held by a bench that runs install.sh whole against a systemd that refuses what the real one refuses.
+
+**An install meets the box it runs on.** A file the box runs is replaced whole or not at all: on a full disk install(1) left
+the proxy cut short, the API gone at its next start. The box's own addresses never go through `http_proxy`: with a company
+proxy and no `no_proxy`, each probe sent it the API key in clear and took its page for the engine's answer. An image named by
+its digest and already here asks nothing of the network. A cache on a disk `/etc/fstab` mounts and that is not mounted is
+refused, where its weights were downloaded again under the mount point. An install beside another one, or beside a Load, is
+refused with their names. An engine still loading is waited for, not started over. sudo's timestamp lasts as long as the run,
+whose downloads outlast it. get.sh says what git said, never a password; the preflight reads its numbers in no locale.
+
+**Library deletes what takes the room, and says what it keeps (discussion 78).** The flash lanes' tables, the largest files it
+did not list (the PLE table, FP4-Local's copies of its n-gram table), have a Delete, which shows the server's plan first, as a
+repository's and an image's do, what uses it now and what brings it back; the compile caches and the speech lane are listed
+with why they have none. A lane systemd does not answer for keeps what it reads. `uninstall.sh --list` gives every name of an
+image and points to Library, "What this repo installed" reads all its 21 kinds of rows (9 before), and `uninstall.sh` no
+longer prints `rm -rf` of the whole folder `PLE_DIR` names, which can be your own. FP4-Local's copies, once deleted, are its
+Load's to make again: an update copied 32 GB back.
+
+**The views do what they say**, each found by reading both ends, most by running them. The Transcription view's microphone
+records (it failed at every recording since v1.54.0, on a method its tests' stand-in had and no browser does; a real Chrome
+runs it in the CI now), gives its button and screen back after a refusal, and sends a wav, mp3 or flac as the type the server
+takes. The cockpit follows `PORT=`, `PROXY_PORT=` and a proxy that speaks TLS, where it asked :30000 and :30001 whatever the
+box was installed with. The Load sheet says what a Load downloads and the room on its disk before the first click; Decide
+loads its lane's own version, not another's 136 GB. "Abort all" works on the seven vLLM and llama.cpp lanes, as the proxy has
+since v1.40.3. A lane's card chooses the lane the box starts, or none, without stopping the one that serves. The Video view
+crops a keyframe to the video's shape (the engine stretched it), offers no step count the engine refuses, and finds its videos
+on the disk after a restart of the lane. The Image view drops two settings nothing reads (Background, Flow shift), reduces a
+result to edit as it reduces a file (six of MiniMax-H3-Image's eight sizes were refused), and counts a CFG's second pass. A
+GPU cap refused with exit 0 is a refusal. Logs opens on the journal of the lane that stopped last when nothing serves.
+
+**The Now view says the GPU's use**, in percent, with a glyph that fills and the clock under it. `utilization.gpu` can stay
+frozen at the last process's value (96 % at 17 W with no client): with no process on the GPU and a GPU at rest, it reads 0.
+Asked by Hasan.
+
+**The page is sent what changed**, not the whole state 2.6 times a second: 76.1 to 6.3 KB/s for each open tab (measured).
 
 **The lanes go from the most capable model down** in the Now view's rack and the Lanes view: Flash-Next's three builds,
 Inkling 2 Mini, the 27B, Ornith, Super VL, Kolibri, Bolt, Liquid AI's two, then the images, the video and the speech
