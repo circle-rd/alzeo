@@ -119,6 +119,11 @@ dir_size() { du -sh "$1" 2>/dev/null | cut -f1; }
 # The Qwen3.8 Flash-Next FP4-Local lane's copies in a folder: the files its list names (ple-table.py keeps it), one
 # path a line. Never the folder's other files: FLASH_LOCAL_PLE_DIR can be a folder of the user's own.
 fl_copies() { awk -v d="$1" '/^[0-9a-f]{64}$/ {print d "/" $0}' "$1/.qwen38-ple-copies" 2>/dev/null; }
+# The flash lane's table in a folder: the files its launcher removes before each start (qwen38-flash-launch.sh.template),
+# one path a line. Never the folder's other files: PLE_DIR can be a folder of the user's own, or a disk's own mount point,
+# and the command printed for it was `rm -rf` of the whole folder (found with discussion 78, 2026-11-30).
+ple_files() { local f; for f in "$1"/ple_table_*.bin "$1"/ple_table_*.bin.complete; do [ ! -e "$f" ] || echo "$f"; done; }
+ple_size() { ple_files "$1" | xargs -r -d '\n' du -ch 2>/dev/null | tail -1 | cut -f1 || true; }
 # The reclaim command for a directory: the user's rm, or sudo when a directory in it is not
 # theirs to empty. Engine containers of past versions ran as root on the mounted HF cache
 # and left root-owned .no_exist and refs entries behind (reference box: three checkpoints,
@@ -225,7 +230,10 @@ while IFS= read -r cache; do
   done
 done <<< "$HF_CACHES"
 while IFS= read -r p; do
-  if [ -n "$p" ] && [ -d "$p" ]; then echo "  ple-file  $p ($(dir_size "$p"), flash mmap backing store)"; fi
+  if [ -n "$p" ] && [ -d "$p" ]; then
+    if [ -n "$(ple_files "$p")" ]; then echo "  ple-file  $p ($(ple_size "$p"), the flash lane's table, written again at each of its starts)"
+    else echo "  ple-file  $p (no table in it now: the flash lane writes it at each of its starts)"; fi
+  fi
 done <<< "$PLE_DIRS"
 while IFS= read -r p; do
   if [ -n "$p" ] && [ -f "$p/.qwen38-ple-copies" ]; then
@@ -421,7 +429,17 @@ fi
 while IFS= read -r p; do
   # an if, not an && list: as the last command of the script, a false test made the whole
   # uninstall exit 1 on a box without a PLE folder
-  if [ -n "$p" ] && [ -d "$p" ]; then echo "  $(rm_cmd "$p") '$p'    # $(dir_size "$p"), flash PLE backing file"; fi
+  if [ -n "$p" ] && [ -d "$p" ]; then
+    # the table is root's (the engine writes it), in a folder that is the user's: their rm is enough, unless docker made it
+    s=""; [ -w "$p" ] || s="sudo "
+    # the folder too when nothing else is in it
+    rest="$(find "$p" -mindepth 1 -maxdepth 1 ! -name 'ple_table_*.bin' ! -name 'ple_table_*.bin.complete' -print -quit 2>/dev/null || true)"
+    # the patterns are out of the quotes, for the shell it is pasted in; an apostrophe of the folder's name stays in them
+    q="'${p//\'/\'\\\'\'}'"
+    cmd=""; [ -z "$(ple_files "$p")" ] || cmd="${s}rm -f $q/ple_table_*.bin $q/ple_table_*.bin.complete"
+    [ -n "$rest" ] || cmd="${cmd:+$cmd; }${s}rmdir $q"
+    if [ -n "$cmd" ]; then echo "  $cmd    # $(ple_size "$p" | sed 's/$/, /')the flash lane's table, and nothing else there"; fi
+  fi
 done <<< "$PLE_DIRS"
 while IFS= read -r p; do
   if [ -n "$p" ] && [ -f "$p/.qwen38-ple-copies" ]; then
