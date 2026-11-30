@@ -2,8 +2,9 @@
 """Agent relay: opencode's web interface behind the cockpit's own login.
 
 `opencode serve` listens on loopback with a Basic password that never leaves the
-box. This relay is the only thing that reaches it. It binds one address (the
-tailnet address by default), accepts a request only with a valid cockpit session
+box. This relay is the only thing that reaches it. It listens on the box's own
+loopback and on one configured address (the tailnet address by default), accepts
+a request only with a valid cockpit session
 cookie, presents the Basic credentials upstream, and streams the answer back:
 plain responses, server-sent events, and the WebSocket upgrade the terminal
 panel uses. The browser sees one host for the cockpit and the relay (cookies
@@ -17,6 +18,7 @@ them without a browser.
 from __future__ import annotations
 
 import base64
+import errno
 import http.client
 import importlib.util
 import posixpath
@@ -28,12 +30,13 @@ import socket
 import socketserver
 import subprocess
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-RELAY_VERSION = "1.1"
+RELAY_VERSION = "1.2"
 
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
               "te", "trailer", "transfer-encoding", "upgrade"}
@@ -97,6 +100,10 @@ INJECTED_FILES = {
 }
 MOBILE_TAGS = (b'<link rel="stylesheet" href="/__cockpit/agent-mobile.css">'
                b'<script src="/__cockpit/agent-mobile.js"></script>')
+# Asked by the cockpit's page before it frames anything: which cockpit's relay answers here, and does the session
+# reach it. A port nothing answers on framed a grey screen (the cockpit opened by localhost on the box's own display,
+# 2026-11-30), and a port another program holds framed that program and sent it the session.
+PROBE_PATH = "/__cockpit/relay"
 
 
 # ── pure helpers ─────────────────────────────────────────────────────────────
@@ -212,11 +219,22 @@ def forward_response_headers(items, drop=()) -> list[tuple[str, str]]:
     return out
 
 
-def frame_policy(host_header: str | None, cockpit_port: int) -> str:
+def cockpit_origins(host_header: str | None, cockpit_port: int, seen_at=()) -> list[str]:
+    """The cockpit's own pages on the host name this request came by: its port, then each host and port it answered a
+    signed-in browser at (seen_at: a tunnel or a proxy can show it on another port, over TLS). Nothing on another host
+    name: the session cookie is per host, so no page of another one carries it here."""
+    name = (host_name(host_header) or "127.0.0.1").lower()
+    out = [f"http://{name}:{cockpit_port}"]
+    for at in seen_at:
+        if host_name(at) == name:
+            out += [o for o in (f"http://{at}", f"https://{at}") if o not in out]
+    return out
+
+
+def frame_policy(host_header: str | None, cockpit_port: int, seen_at=()) -> str:
     """Only the cockpit on the same host may frame the interface (clickjacking
     guard). The upstream policy has no frame-ancestors, so this one governs."""
-    name = host_name(host_header) or "127.0.0.1"
-    return f"frame-ancestors 'self' http://{name}:{cockpit_port}"
+    return "frame-ancestors 'self' " + " ".join(cockpit_origins(host_header, cockpit_port, seen_at))
 
 
 def split_upstream(url: str) -> tuple[str, int]:
@@ -335,6 +353,8 @@ class RelayConfig:
     credentials: Callable[[], tuple[str, str] | None]      # (user, password) or None
     is_authed: Callable[[str | None], bool]                # Cookie header -> valid session?
     cockpit_port: int                                      # for frame-ancestors and the sign-in hint
+    ident: str = ""                                        # this process's relay, what PROBE_PATH answers
+    seen_at: Callable[[], list[str]] = list                # host:port the cockpit answered signed-in browsers at
 
     @property
     def upstream_host(self) -> str:
@@ -479,7 +499,7 @@ SIGN_IN_PAGE = """<!doctype html><meta charset="utf-8"><title>Alzeo cockpit</tit
 main{{max-width:44ch;padding:32px;text-align:center}}a{{color:#d9b45e}}</style>
 <main><h1 style="font-size:18px">Cockpit session required</h1>
 <p>This is the agent relay of the Alzeo cockpit. Sign in to the cockpit at
-<a href="{cockpit}">{cockpit}</a>, then come back to the Agent view.</p></main>"""
+<a href="{cockpit}" target="_top">{cockpit}</a>, then come back to the Agent view.</p></main>"""
 
 
 def make_handler(cfg: RelayConfig) -> type[http.server.BaseHTTPRequestHandler]:
@@ -500,8 +520,10 @@ def make_handler(cfg: RelayConfig) -> type[http.server.BaseHTTPRequestHandler]:
 
         # ---- gate ----
         def relay(self):
-            host = self.headers.get("Host")
-            if not origin_allowed(self.headers.get("Origin"), host):
+            host, origin = self.headers.get("Host"), self.headers.get("Origin")
+            if self.command == "GET" and self.path.split("?", 1)[0] == PROBE_PATH:
+                return self.identity(origin)
+            if not origin_allowed(origin, host):
                 return self.refuse(403, "origin not allowed")
             # a manifest fetch carries no body: one that does is not that fetch, and went to
             # opencode with the Basic credentials and no session, up to MAX_BODY of it
@@ -551,6 +573,30 @@ def make_handler(cfg: RelayConfig) -> type[http.server.BaseHTTPRequestHandler]:
             if self.command != "HEAD":
                 self.wfile.write(payload)
 
+        def identity(self, origin: str | None):
+            """Which cockpit's relay this is, and whether the session reached it. The cockpit's page is another origin
+            (its port is), so this answer, and no other, can be read from there: by a page the cockpit served on this
+            host name, and by no other page, whatever its port."""
+            # one answer, then the connection ends: a body sent with the question is not read
+            self.close_connection = True
+            host = self.headers.get("Host")
+            theirs = (origin or "").strip().lower() in cockpit_origins(host, cfg.cockpit_port, cfg.seen_at())
+            if not theirs and not origin_allowed(origin, host):
+                return self.refuse(403, "origin not allowed")
+            payload = json.dumps({"relay": cfg.ident, "session": cfg.is_authed(self.headers.get("Cookie"))}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Vary", "Origin")
+            if theirs:
+                self.send_header("Access-Control-Allow-Origin", (origin or "").strip())
+                self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Connection", "close")
+            self.own_headers()
+            self.end_headers()
+            self.wfile.write(payload)
+
         def serve_asset(self, asset: tuple[str, str]):
             """The cockpit's own injected asset, read fresh from disk each time
             (iterating on it should never need a relay restart)."""
@@ -569,7 +615,8 @@ def make_handler(cfg: RelayConfig) -> type[http.server.BaseHTTPRequestHandler]:
                 self.wfile.write(payload)
 
         def own_headers(self):
-            self.send_header("Content-Security-Policy", frame_policy(self.headers.get("Host"), cfg.cockpit_port))
+            self.send_header("Content-Security-Policy",
+                             frame_policy(self.headers.get("Host"), cfg.cockpit_port, cfg.seen_at()))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
 
@@ -861,6 +908,112 @@ def serve(cfg: RelayConfig, bind: str, port: int) -> RelayServer:
     """Bind now (raises OSError if the address is not ours yet); the caller runs
     serve_forever in its own thread."""
     return RelayServer((bind, port), make_handler(cfg))
+
+
+# ── one listener per address ─────────────────────────────────────────────────
+LOOPBACK = "127.0.0.1"
+EVERY_INTERFACE = ("0.0.0.0", "")
+
+
+def listen_on(configured: str) -> list[str]:
+    """Where a server given one address listens: on the box's own loopback, first, and on that address. Never another
+    address of the network than the one given, and nothing beside every interface, which has the loopback. With the
+    cockpit and its relay on the tailnet address alone, the box's own screen and an SSH tunnel found nothing at all,
+    and neither did anyone while Tailscale was down (2026-11-30)."""
+    configured = LOOPBACK if configured == "localhost" else configured
+    return [configured] if configured in EVERY_INTERFACE + (LOOPBACK,) else [LOOPBACK, configured]
+
+
+def address_here(addr: str) -> bool:
+    """Whether addr is still an address of this box. A listening socket outlives the address it was bound to and
+    hears nothing more, so a socket of its own asks."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind((addr, 0))
+    except OSError as e:
+        return e.errno != errno.EADDRNOTAVAIL
+    return True
+
+
+class Listener:
+    """One address of a server, with a state of its own. sync() brings it in line with the box, and is called again
+    and again: it listens as soon as the address is there (Tailscale can come up after the cockpit), says why when it
+    cannot (the port is taken), and moves to another address when it changed. Whatever one does, the others listen on."""
+
+    def __init__(self, make: Callable, port: int, resolve: Callable[[], str | None], missing: str = ""):
+        self.make = make                # (address, port) -> a server bound to it, or OSError
+        self.port = port
+        self.resolve = resolve          # () -> the address as it is now, None while there is none
+        self.missing = missing          # what to say while there is none
+        self.server = None
+        self.state = {"addr": None, "listening": False, "error": None, "since": None}
+
+    def sync(self) -> bool:
+        addr = self.state["addr"]
+        if self.server is not None and address_here(addr):
+            if not self.state["listening"]:         # it was away and is back
+                self.state = {"addr": addr, "listening": True, "error": None, "since": time.time()}
+            return True
+        now = self.resolve()
+        if self.server is not None:
+            if not now or now == addr:
+                # away (Tailscale stopped or restarting): the socket is kept, and hears again the moment it is back
+                self.state = {"addr": addr, "listening": False, "error": f"{addr} is not an address of this box now", "since": None}
+                return False
+            self.close()
+        if not now:
+            self.state = {"addr": None, "listening": False, "error": self.missing, "since": None}
+            return False
+        try:
+            server = self.make(now, self.port)
+        except OSError as e:
+            self.state = {"addr": now, "listening": False, "since": None,
+                          "error": f"cannot bind {now}:{self.port}: {e.strerror or e}"}
+            return False
+        self.server = server
+        self.state = {"addr": now, "listening": True, "error": None, "since": time.time()}
+        threading.Thread(target=self._serve, args=(server,), daemon=True).start()
+        return True
+
+    def _serve(self, server):
+        try:
+            server.serve_forever()
+        finally:
+            server.server_close()
+            if self.server is server:       # it ended by itself: bound again at the next sync
+                self.server = None
+                self.state = dict(self.state, listening=False, error="it stopped listening", since=None)
+
+    def close(self):
+        server, self.server = self.server, None
+        self.state = dict(self.state, listening=False, since=None)
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+
+
+RETRY_S, RETRY_MAX_S = 5.0, 30.0
+
+
+def sync_all(listeners, said: dict, say=print) -> bool:
+    """One look at every listener, what changed said once; True when all of them listen."""
+    up = True
+    for ln in listeners:
+        up = ln.sync() and up
+        now = ln.state["error"] or f"listening on {ln.state['addr']}:{ln.port}"
+        if said.get(ln) != now:
+            said[ln] = now
+            say(now + ("; retrying" if ln.state["error"] else ""))
+    return up
+
+
+def keep_listening(listeners, say=print, pause=time.sleep, said: dict | None = None):
+    """For the life of the process. Every RETRY_S while all listen, a look at each address that starts no program;
+    less and less often while one waits, whose address is asked of ip and tailscale."""
+    said, delay = {} if said is None else said, RETRY_S
+    while True:
+        delay = RETRY_S if sync_all(listeners, said, say) else min(delay * 1.5, RETRY_MAX_S)
+        pause(delay)
 
 
 if __name__ == "__main__":   # dev: python3 agent_relay.py 127.0.0.1 30091 (no session check)

@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import concurrent.futures
 import datetime
+import getpass
 import http.server
 import importlib.util
 import json
@@ -57,7 +58,8 @@ CONFIG_DIR = Path(os.environ.get("COCKPIT_CONFIG_DIR", Path.home() / ".config/qw
 # poses an empty directory of the step's own HOME, C20, 2026-11-19). What the cockpit writes
 # (the sudo install of a switched unit) stays on the real /etc/systemd/system.
 SYSTEMD_DIR = Path(os.environ.get("COCKPIT_SYSTEMD_DIR", "/etc/systemd/system"))
-BIND = os.environ.get("COCKPIT_BIND", "127.0.0.1")
+# the address the cockpit answers on for the network; the box's own loopback beside it (ar.listen_on)
+BIND = os.environ.get("COCKPIT_BIND", "127.0.0.1") or "0.0.0.0"
 PORT = int(os.environ.get("COCKPIT_PORT", "30090"))
 
 
@@ -88,12 +90,17 @@ ENGINE_PORT, PROXY_PORT = (urllib.parse.urlsplit(base).port or (443 if base.star
                            for base in (ENGINE_BASE, PROXY_BASE))
 # Agent tab: a relay to opencode's web interface, gated by the cockpit session
 # (dashboard/agent_relay.py). Port 0 = no relay, no tab content. The bind is
-# "tailscale" (the tailnet address, resolved when the interface is up) or an address.
+# "tailscale" (the tailnet address, resolved when the interface is up) or an address;
+# the relay answers on the box's own loopback whatever it is.
 AGENT_PORT = int(os.environ.get("COCKPIT_AGENT_PORT", "0") or 0)
 AGENT_BIND = os.environ.get("COCKPIT_AGENT_BIND", "tailscale")
 AGENT_UPSTREAM = os.environ.get("COCKPIT_AGENT_UPSTREAM", "http://127.0.0.1:4096")
 AGENT_UNIT = "opencode-web.service"
 STATIC_DIR = HERE / "static"
+try:
+    BOX_USER = getpass.getuser()      # whose login an ssh command to this box names
+except (KeyError, OSError):           # a user id with no name
+    BOX_USER = "you"
 
 
 def _release() -> str:
@@ -2730,7 +2737,10 @@ AGENT_ENV_FILE = CONFIG_DIR / "opencode-web.env"
 # as COCKPIT_AGENT_UPSTREAM does its server: the bench run on a box read that box's real unit, and its
 # permission line, instead of the one it had started (agent-bench.mjs, 2026-10-23).
 AGENT_UNIT_PATH = Path(os.environ.get("COCKPIT_AGENT_UNIT_PATH") or SYSTEMD_DIR / AGENT_UNIT)
-AGENT = {"bind": None, "port": AGENT_PORT, "listening": False, "error": None, "since": None}
+AGENT_LISTENERS: list = []      # the relay's, one per address, the configured one last (agent_relay_thread)
+# The relay of this very process, as it names itself to the page that asks (ar.PROBE_PATH): on a computer with a tunnel
+# to two boxes, or a program of its own on the port, what answers there can be another one.
+RELAY_ID = secrets.token_hex(8)
 AGENT_BINARY: dict = {"key": None, "version": None}
 
 
@@ -2739,10 +2749,58 @@ def cookie_authed(cookie_header: str | None) -> bool:
     return any(check_token(v, "sess") for v in ar.cookie_values(cookie_header, "cockpit"))
 
 
+# Where browsers reached this cockpit, as they named it (Host), from requests whose session was valid and no other: a
+# tunnel or a proxy can show it on another port, and the relay lets the cockpit's own pages alone frame it and ask who
+# it is. A page another program serves on the same host name is never answered from here, so its port never gets in.
+SEEN_AT: dict = {}
+SEEN_AT_MAX = 32
+SEEN_AT_LOCK = threading.Lock()
+SEEN_AT_RE = re.compile(r"(?:[a-z0-9._-]{1,253}|\[[0-9a-f:.]{2,45}\])(?::\d{1,5})?")
+
+
+def saw_at(host_header: str | None) -> None:
+    at = (host_header or "").strip().lower()
+    if not SEEN_AT_RE.fullmatch(at):
+        return
+    with SEEN_AT_LOCK:
+        SEEN_AT.pop(at, None)
+        SEEN_AT[at] = True                              # the newest last, the oldest goes first
+        while len(SEEN_AT) > SEEN_AT_MAX:
+            del SEEN_AT[next(iter(SEEN_AT))]
+
+
+def seen_at() -> list[str]:
+    with SEEN_AT_LOCK:
+        return list(SEEN_AT)
+
+
 def agent_config() -> "ar.RelayConfig":
     return ar.RelayConfig(upstream=ar.split_upstream(AGENT_UPSTREAM),
                           credentials=lambda: ar.read_credentials(AGENT_ENV_FILE),
-                          is_authed=cookie_authed, cockpit_port=PORT)
+                          is_authed=cookie_authed, cockpit_port=PORT, ident=RELAY_ID, seen_at=seen_at)
+
+
+def relay_state() -> dict:
+    """The relay as the Agent panel reads it: each address it listens on with a state of its own, and whether any
+    answers. bind is the configured address, the loopback while that one is not there."""
+    rows = [dict(ln.state) for ln in AGENT_LISTENERS]
+    up = [r["addr"] for r in rows if r["listening"]]
+    return {"id": RELAY_ID, "port": AGENT_PORT, "listeners": rows, "listening": bool(up),
+            "bind": up[-1] if up else None, "error": next((r["error"] for r in reversed(rows) if r["error"]), None)}
+
+
+def relay_sources(host_header: str | None) -> list[str]:
+    """Where a page opened at this host may look for the relay, as agentUrls() of agent.js does: the relay's own port,
+    and the port after the page's when a tunnel or a proxy moved the cockpit to another, as 30091 comes after 30090.
+    Always on the host name the browser used, which the session cookie is kept for; http or, behind a proxy that speaks
+    TLS, https as the page itself."""
+    at = (host_header or "").strip().lower()
+    if not SEEN_AT_RE.fullmatch(at):
+        at = ar.LOOPBACK                                # no host a browser sends: nothing of it goes in a header
+    m = re.search(r":(\d{1,5})$", at)
+    pages = [int(m.group(1))] if m else [80, 443]
+    ports = [AGENT_PORT] + [p + 1 for p in pages if p != PORT and p < 65535 and p + 1 != AGENT_PORT]
+    return [f"{scheme}://{ar.host_name(at)}:{p}" for p in ports for scheme in ("http", "https")]
 
 
 def agent_binary_version() -> str | None:
@@ -2821,7 +2879,9 @@ def _ocm_module():
 
 @guard
 def collect_agent():
-    out = {"node_id": "local", "enabled": AGENT_PORT > 0, "relay": dict(AGENT),
+    out = {"node_id": "local", "enabled": AGENT_PORT > 0, "relay": relay_state(),
+           # for the commands the view gives to whoever cannot reach the relay from where they are
+           "cockpit": {"bind": BIND, "port": PORT, "user": BOX_USER, "host": socket.gethostname()},
            "upstream": AGENT_UPSTREAM, "unit": None, "server": None, "binary": None,
            "credentials": AGENT_ENV_FILE.is_file(), "unit_installed": AGENT_UNIT_PATH.is_file(),
            "pinned": opencode_pinned(), "major_choice": opencode_major_choice()}
@@ -2870,31 +2930,21 @@ def collect_agent():
     return out
 
 
+def say(line: str) -> None:
+    """One journal line in one write: print makes two, and those of two threads run together."""
+    print(line + "\n", end="", flush=True)
+
+
 def agent_relay_thread():
-    """Bind the relay once the address exists (tailscale may come up after the
-    cockpit at boot), then serve for the life of the process."""
+    """The relay's listeners, each on its own: the box's loopback at once, the configured address as soon as it exists
+    (tailscale may come up after the cockpit at boot) and wherever it moves to, for the life of the process."""
     cfg = agent_config()
-    delay, said = 5.0, None
-    while True:
-        bind = ar.resolve_bind(AGENT_BIND)
-        if not bind:
-            AGENT["error"] = f"no address for {AGENT_BIND!r} yet (is tailscale up?)"
-        else:
-            try:
-                srv = ar.serve(cfg, bind, AGENT_PORT)
-            except OSError as e:
-                AGENT["error"] = f"cannot bind {bind}:{AGENT_PORT}: {e.strerror or e}"
-            else:
-                AGENT.update(bind=bind, listening=True, error=None, since=time.time())
-                print(f"agent relay on http://{bind}:{AGENT_PORT} -> {AGENT_UPSTREAM} "
-                      "(cockpit session required, opencode stays on loopback)")
-                srv.serve_forever()
-                return
-        if AGENT["error"] != said:
-            print(f"agent relay: {AGENT['error']}; retrying")
-            said = AGENT["error"]
-        time.sleep(delay)
-        delay = min(delay * 1.5, 30.0)
+    AGENT_LISTENERS[:] = [ar.Listener(lambda addr, port: ar.serve(cfg, addr, port), AGENT_PORT,
+                                      lambda spec=spec: ar.resolve_bind(spec),
+                                      f"no address for {spec!r} yet (is tailscale up?)")
+                          for spec in ar.listen_on(AGENT_BIND.strip() or ar.LOOPBACK)]
+    say(f"agent relay -> {AGENT_UPSTREAM} (cockpit session required, opencode stays on loopback)")
+    ar.keep_listening(AGENT_LISTENERS, lambda line: say(f"agent relay: {line}"))
 
 # ---- "there is a newer release" ---------------------------------------------------
 # The release check existed before this: /api/upstream compared the installed tag against
@@ -8668,18 +8718,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # Zero external origins by construction; say so to the browser too. The one
         # frame the page may hold is the agent relay, on this same host as the
         # browser named it (cookies are per host, so that is also the only host on
-        # which the relay accepts the session).
-        frames = "'none'"
-        if AGENT_PORT > 0:
-            name = ar.host_name(self.headers.get("Host")) or "127.0.0.1"
-            frames = f"http://{name}:{AGENT_PORT}"
-            if AGENT["bind"] and AGENT["bind"] != name:
-                frames += f" http://{AGENT['bind']}:{AGENT_PORT}"
+        # which the relay accepts the session), and the one other origin it may ask
+        # is that relay, who it is before the frame is made.
+        relay = relay_sources(self.headers.get("Host")) if AGENT_PORT > 0 else []
+        connect, frames = " ".join(["'self'", *relay]), " ".join(relay) or "'none'"
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; img-src 'self' data:; "
                          "style-src 'self' 'unsafe-inline'; "
                          "script-src 'self'; "
-                         f"connect-src 'self'; frame-src {frames}; frame-ancestors 'none'")
+                         f"connect-src {connect}; frame-src {frames}; frame-ancestors 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
 
@@ -8722,7 +8769,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def authed(self) -> bool:
-        return cookie_authed(self.headers.get("Cookie"))
+        ok = cookie_authed(self.headers.get("Cookie"))
+        if ok:
+            saw_at(self.headers.get("Host"))
+        return ok
+
+    _here = {"ts": 0, "data": None}
+
+    def here(self) -> dict:
+        """How this very connection came in, which no collector can know: the address of the box it arrived at, the
+        one it came from, whether a proxy passed it on, and what the cockpit listens on. From it the page says why the
+        agent's relay is out of reach and what opens it, and that an address the cockpit was given is not there. The
+        same object while nothing of it changed, so that the stream sends it once (state_changes)."""
+        try:
+            local = self.connection.getsockname()[0]
+        except OSError:
+            local = None
+        data = {"local": local, "peer": self.client_address[0],
+                "proxied": any(self.headers.get(h) for h in ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+                                                             "Forwarded", "Via")),
+                "listeners": [dict(ln.state) for ln in COCKPIT_LISTENERS]}
+        if data != self._here["data"]:
+            self._here = {"ts": 0, "data": data}        # no sample has its age read from it
+        return self._here
+
+    def state_text(self) -> str:
+        """The state, with what this connection says of itself first: the page draws the rest with it."""
+        here = self.here()
+        with STATE_LOCK:
+            return json.dumps({"here": here, **STATE})
 
     # ---- routes ----
     def do_GET(self):
@@ -8745,9 +8820,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # phone that loses its network: nothing ACKs, and Linux retries for about 15
             # minutes with tcp_retries2=15) held them all that long (found in review,
             # 2026-09-24).
-            with STATE_LOCK:
-                snapshot = json.dumps(STATE)
-            return self.send_json_text(snapshot)
+            return self.send_json_text(self.state_text())
         if path == "/api/actions":
             return self.send_json({n: {"danger": s["danger"],
                                        "params": s["params"]}
@@ -9046,8 +9119,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             while True:
                 with EVENT:
                     EVENT.wait(timeout=2.0)
+                here = self.here()
                 with STATE_LOCK:
-                    payload = json.dumps(state_changes(STATE, sent) if changes else STATE)
+                    state = {"here": here, **STATE}
+                    payload = json.dumps(state_changes(state, sent) if changes else state)
                 self.wfile.write(b"data: " + payload.encode() + b"\n\n")
                 self.wfile.flush()
         except OSError:
@@ -9058,6 +9133,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(ar.BoundedThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
+
+
+COCKPIT_LISTENERS: list = []      # the cockpit's own, one per address (main)
+
+
+def cockpit_listeners() -> list:
+    # port 0 is the kernel's own pick, and another one at each bind
+    return [ar.Listener(lambda addr, port: Server((addr, port), Handler), PORT, lambda addr=addr: addr)
+            for addr in ([BIND] if PORT == 0 else ar.listen_on(BIND))]
 
 
 def _sweep_staged_frames() -> None:
@@ -9118,16 +9202,27 @@ def main():
     start_samplers()
     if AGENT_PORT > 0:
         threading.Thread(target=agent_relay_thread, daemon=True).start()
-    srv = Server((BIND, PORT), Handler)
-    print(f"Alzeo cockpit {VERSION} on http://{BIND}:{PORT} (repo: {REPO_DIR})"
-          + ("  [DRY RUN: nothing is executed]" if DRY_RUN else ""))
+    COCKPIT_LISTENERS[:] = cockpit_listeners()
+    said: dict = {}
+    ar.sync_all(COCKPIT_LISTENERS, said, say=lambda line: None)
+    states = [ln.state for ln in COCKPIT_LISTENERS]
+    on, off = [s for s in states if s["listening"]], [s for s in states if not s["listening"]]
+    if not on:
+        # no address at all (the port is taken): ended, as it always was, and the unit starts it again
+        raise SystemExit("cockpit: " + "; ".join(s["error"] for s in off))
+    say(f"Alzeo cockpit {VERSION} on " + ", ".join(f"http://{s['addr']}:{PORT}" for s in on) + f" (repo: {REPO_DIR})"
+        + ("  [DRY RUN: nothing is executed]" if DRY_RUN else ""))
+    for s in off:
+        # an address that is not there yet (Tailscale slower than the cockpit at boot) ended the process, which the
+        # unit started again every 3 s until it was, with no page anywhere, the box's own screen included (2026-11-30)
+        say(f"cockpit: {s['error']}; retrying")
     if BIND not in ("127.0.0.1", "localhost", "::1"):
         # Say it in the journal too: an action surface that reaches off the box
         # should never be a surprise found later in ss output.
-        print(f"note: bound to {BIND}, so the cockpit is reachable from other "
-              "machines. The API key is the only gate; keep this on a private "
-              "network (a tailnet, a LAN you trust), not the open internet.")
-    srv.serve_forever()
+        say(f"note: bound to {BIND}, so the cockpit is reachable from other "
+            "machines. The API key is the only gate; keep this on a private "
+            "network (a tailnet, a LAN you trust), not the open internet.")
+    ar.keep_listening(COCKPIT_LISTENERS, lambda line: say(f"cockpit: {line}"), said=said)
 
 
 if __name__ == "__main__":

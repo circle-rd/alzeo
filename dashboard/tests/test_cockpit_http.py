@@ -926,13 +926,13 @@ class ReadRoutes(Base):
         with mock.patch.dict(self.cp.STATE, {"big": {"data": {"x": "y" * 20000}, "ts": 1.0}, "a": {"data": {"v": 1}, "ts": 1.0},
                                              "b": {"data": {"v": 0}, "ts": 1.0}}, clear=True):
             first, second = frames("/api/stream?changes=1", 2)
-            self.assertEqual(set(first), {"big", "a", "b"})
+            self.assertEqual(set(first), {"here", "big", "a", "b"})     # here: how this very connection came in (v1.59.1)
             self.assertEqual(set(second), {"a", "b"})
             self.assertEqual(set(second["a"]), {"ts"})
             self.assertGreater(second["a"]["ts"], 1.0)
             self.assertEqual(second["b"]["data"], {"v": 1})
             for frame in frames("/api/stream", 2):          # a page an update has not reloaded yet
-                self.assertEqual(set(frame), {"big", "a", "b"})
+                self.assertEqual(set(frame), {"here", "big", "a", "b"})
                 self.assertIn("data", frame["a"])
 
     def test_a_collector_that_hands_the_same_object_changed_is_sent(self):
