@@ -66,6 +66,19 @@ refused, where its weights were downloaded again under the mount point. An insta
 refused with their names. An engine still loading is waited for, not started over. sudo's timestamp lasts as long as the run,
 whose downloads outlast it. get.sh says what git said, never a password; the preflight reads its numbers in no locale.
 
+**Two halves that read the same thing read it the same**, each pair found by running both ends. "Is this checkpoint whole?"
+has one answer in lanes.sh, the cockpit and ckpt-fetch.py, held on the layout of every repository pinned: since v1.52.0 a
+whole MiniMax-H3 partition or Qwen-Image 2.1 Turbo read as missing at every update, which then left their lane's runtime and
+patches behind and said so wrongly, and a Qwen-Image without its transformer read as whole. DaisyRose is a 27B target when an
+update waits for its Load. A checkpoint already whole asks for no room (10 GiB before, which a disk full of models does not
+have: no Load of a lane already there passed, nor an update), and a new revision is measured by what it lacks, by the Hub's
+own sizes, not against the old one's blobs. The image and video units name their checkpoint's revision, so that a pin that
+moves waits for the lane's Load instead of downloading 34 or 145 GB during an update, and its Load brings it. A job that
+downloads is ended for not moving (an hour with no processor time and no byte, of any of its processes), not for taking 2 or
+3 h, and the dock has a Stop that keeps what came. A video is answered by byte range, which Safari's player asks; Decide takes
+its 48,000 characters in any script; `pyspy-scheduler.sh` knows LFM2.5 and Inkling; the cockpit's two journals are bounded; a
+provider block in `opencode.jsonc`, which wins over `opencode.json`, keeps the lane's limits too.
+
 **Library deletes what takes the room, and says what it keeps (discussion 78).** The flash lanes' tables, the largest files it
 did not list (the PLE table, FP4-Local's copies of its n-gram table), have a Delete, which shows the server's plan first, as a
 repository's and an image's do, what uses it now and what brings it back; the compile caches and the speech lane are listed
