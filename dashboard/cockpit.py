@@ -865,6 +865,18 @@ def kolibri_healthy() -> bool:
         return False
 
 
+def boot_kept(unit: str, life: str, boot: dict) -> dict:
+    """The stage a boot reached, kept for its activation: a lane's log is read by its last 300 lines, and what it
+    prints under its compile, or the cockpit's own /health lines, push every milestone out of them, so the parse read no
+    stage and the lane went back to "starting" (13 boots of the Bolt lane, the last on 2026-11-23, and the image lane's
+    warm-up). What the log proves wins; a new activation starts from what its own log says."""
+    if boot["stage"] is not None:
+        BOOT_SEEN[unit] = (life, boot)
+        return boot
+    seen = BOOT_SEEN.get(unit)
+    return seen[1] if seen and seen[0] == life and life not in ("", "0") else boot
+
+
 def _kolibri_log() -> list[str]:
     """The lane's container log: a new container at every start, so it is this boot's."""
     return run(["docker", "logs", "--tail", "300", "qwen38-kolibri"], timeout=6, merge_err=True).splitlines()
@@ -886,7 +898,7 @@ def kolibri_engine_state(unit: str, *, active: str, sub: str, prev_state: str | 
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.KOLIBRI_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = lc.parse_kolibri_boot_log(_kolibri_log())
+            boot = boot_kept(unit, enter_key, lc.parse_kolibri_boot_log(_kolibri_log()))
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1065,6 +1077,7 @@ def nemotron_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
             else:
                 parse = lc.parse_flash_local_boot_log if unit in (FLASH_LOCAL_UNIT, ORNITH_UNIT) else lc.parse_nemotron_boot_log
                 boot = parse(_nemotron_log(container))
+            boot = boot_kept(unit, enter_key, boot)
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1318,7 +1331,7 @@ def llamacpp_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.LLAMACPP_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = lc.parse_llamacpp_boot_log(_llamacpp_log(container))
+            boot = boot_kept(unit, enter_key, lc.parse_llamacpp_boot_log(_llamacpp_log(container)))
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1403,7 +1416,7 @@ def transcribe_engine_state(unit: str, *, active: str, sub: str, prev_state: str
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.LLAMACPP_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = lc.parse_llamacpp_boot_log(_llamacpp_log(TRANSCRIBE_CONTAINER))
+            boot = boot_kept(unit, enter_key, lc.parse_llamacpp_boot_log(_llamacpp_log(TRANSCRIBE_CONTAINER)))
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
@@ -1952,7 +1965,7 @@ IMAGE_READY_ENTER: dict = {}   # image lane: the activation (enter timestamp) it
 IMAGE_INVOCATION: dict = {}    # image lane: its current systemd invocation, whose journal is its own
 VIDEO_READY_ENTER: dict = {}   # video lane: the activation (enter timestamp) it served in
 VIDEO_INVOCATION: dict = {}    # video lane: its current systemd invocation, whose journal is its own
-BOOT_SEEN: dict = {}           # text lanes: (activation, last boot parse that had evidence)
+BOOT_SEEN: dict = {}           # every lane but the video one: (activation, last boot parse that had evidence)
 BOOT_HEAD_READ: dict = {}      # text lanes: the activation whose first minutes were read once
 POOL_GUARD = os.environ.get("COCKPIT_POOL_GUARD", "1") == "1"
 POOL_GUARD_THRESHOLD = float(os.environ.get("COCKPIT_POOL_GUARD_THRESHOLD", "0.6"))
@@ -5375,7 +5388,8 @@ def image_engine_state(unit: str, *, active: str, sub: str, prev_state: str | No
             boot = {"stage": "warming-up", "fired_up": True, "done": list(lc.IMAGE_STAGES)}
             healthy = UNHEALTHY_TICKS[unit] < 3
         else:
-            boot = (lc.parse_image_h3_boot_log if unit == IMAGE_H3_UNIT else lc.parse_image_boot_log)(_image_journal(invocation))
+            parse = lc.parse_image_h3_boot_log if unit == IMAGE_H3_UNIT else lc.parse_image_boot_log
+            boot = boot_kept(unit, enter_key, parse(_image_journal(invocation)))
     st = lc.derive_state(unit_active=active, unit_sub=sub, container_running=running,
                          healthy=healthy, boot=boot)
     if st["state"] == "degraded" and prev_state not in ("ready", "degraded"):
