@@ -750,7 +750,13 @@ async function tailLog(){
   const src = $('log-src').value;
   try{
     const r = await fetch('/api/logs/' + src); if (r.status === 401) return login(); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json(); logLines = d.lines || []; drawLog();
+    const d = await r.json(); logLines = d.lines || [];
+    // a stopped lane's container is gone with it (docker run --rm): docker's own error stood there in red, a source with
+    // nothing to say drawn as a failure (visual audit, 2026-11-30)
+    const gone = logLines.length === 1 && /^Error response from daemon: No such container: \S+$/.test(logLines[0]);
+    if (gone) logLines = [];
+    drawLog();
+    if (gone) setText('log-view', `${LANE_NAME[src + '.service'] || src} is not running, and its container went with it. Its last lines are in its journal, in the second part of the list.`);
     // the engines write their times in UTC; the server rewrote them in the box's own time
     const n = d.local_stamps || 0;
     show('log-note', n > 0);
@@ -789,22 +795,31 @@ function wireLogs(){
     if ($('log-follow').checked){ tailLog(); followTimer = setInterval(() => { if (activeView === 'logs' && !document.hidden) tailLog(); }, 3000); }
   });
 }
-// The source the page sends you to: the lane's journal when it has no container or failed.
+// the lane whose state changed last, as the events say it: with nothing serving, the one whose words are wanted
+function lastLane(){
+  const ev = ((F.life || {}).events || []).slice().reverse()
+    .find(x => x.kind === 'state' && LANE_UNITS.includes(((/^qwen38-[a-z0-9-]+/.exec(x.msg || '') || [])[0] || '') + '.service'));
+  return ev ? /^qwen38-[a-z0-9-]+/.exec(ev.msg)[0] + '.service' : null;
+}
+// The source the page sends you to: the lane's journal when it has no container, is down or failed.
 function defaultLogSource(){
-  const s = servingEngine(); const u = LOGS_WANT.src || (s ? s[0] : enabledUnit());
+  const s = servingEngine(); const u = LOGS_WANT.src || (s ? s[0] : lastLane() || enabledUnit());
   const e = engines()[u] || {};
   // the speech lane has a journal and no container (v1.58: its card's Journal button opened the 27B's container log)
-  if (isImageLane(u) || u === VIDEO_UNIT || u === PROXY_UNIT || u === SPEECH_UNIT || e.state === 'failed' || e.restarting) return u;
+  if (isImageLane(u) || u === VIDEO_UNIT || u === PROXY_UNIT || u === SPEECH_UNIT || !e.state || e.state === 'stopped' || e.state === 'failed' || e.restarting) return u;
   return u === UFLASH ? 'qwen38-flash' : u === KOLIBRI_UNIT ? 'qwen38-kolibri' : u === NEMOTRON_UNIT ? 'qwen38-nemotron'
     : u === NEMOTRON_SUPER_UNIT ? 'qwen38-nemotron-super' : u === FLASH_LOCAL_UNIT ? 'qwen38-flash-local'
     : u === ORNITH_UNIT ? 'qwen38-ornith-122b' : u === FLASH_UNSLOTH_UNIT ? 'qwen38-flash-unsloth'
     : u === TRANSCRIBE_UNIT ? 'qwen38-transcribe'
     : u === LFM25_UNIT ? 'qwen38-lfm25' : u === LFM3_UNIT ? 'qwen38-lfm3' : u === INKLING_UNIT ? 'qwen38-inkling' : 'qwen38-sglang';
 }
+let logPicked = false;     // the source was picked with the lanes' states in hand
 onShow('logs', () => {
   if (LOGS_WANT.src || !logTouched){ $('log-src').value = defaultLogSource(); LOGS_WANT.src = null; }
-  tailLog();
+  logPicked = !!F.life; tailLog();
 });
+// opened by its own address, the view came before the first state: the source is picked again once, with it
+on('lifecycle', () => { if (!logPicked && activeView === 'logs' && !logTouched){ logPicked = true; $('log-src').value = defaultLogSource(); tailLog(); } });
 // jobs history: one row per job, kept by id and updated in place
 const JOB_ROWS = new Map();
 on('job', d => {

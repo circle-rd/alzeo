@@ -122,5 +122,52 @@ class DecideLoadsTheVersionItsLaneIsSetTo(unittest.TestCase):
         self.assertEqual(r, "Load Qwen3.8 27B FP8 · Qwen")
 
 
+class LogsWithNothingServing(unittest.TestCase):
+    """With nothing serving, Logs opened on the 27B's container, which is gone with its lane: docker's own error in red, on
+    the first screen of whoever wanted to know why their lane was down."""
+
+    BODY = r"""
+    const U = JSON.parse(JSON.stringify(UNITS)); U.units['qwen38-sglang.service'] = {active: 'inactive', enabled: 'disabled'};
+    const asked = [];
+    __fetch = async url => { asked.push(String(url)); return String(url) === '/api/logs/qwen38-sglang' ? __response(200, {lines: ['Error response from daemon: No such container: qwen38-sglang']}) : __response(200, {lines: ['a line', 'error: another']}); };
+    const L = life({'qwen38-sglang.service': eng('stopped'), 'qwen38-inkling.service': eng('stopped'), 'qwen38-flash.service': eng('stopped')},
+                   {events: [{ts: 1, kind: 'state', msg: 'qwen38-flash ready \u2192 stopping'}, {ts: 2, kind: 'state', msg: 'qwen38-inkling stopping \u2192 stopped'}, {ts: 3, kind: 'job', msg: 'stop qwen38-flash: done'}]});
+    """
+
+    def test_it_opens_on_the_journal_of_the_lane_that_stopped_last(self):
+        r = run(self, self.BODY + r"""
+        feed({config: CONFIG, units: U, lifecycle: L});
+        showView('logs'); await __settle();
+        report({src: $('log-src').value, asked, view: txt('log-view')});
+        """)
+        self.assertEqual((r["src"], r["asked"]), ("qwen38-inkling.service", ["/api/logs/qwen38-inkling.service"]))
+        self.assertIn("a line", r["view"])
+
+    def test_a_container_gone_with_its_lane_is_said_in_words_and_not_in_red(self):
+        r = run(self, self.BODY + r"""
+        feed({config: CONFIG, units: U, lifecycle: L});
+        showView('logs'); await __settle();
+        $('log-src').value = 'qwen38-sglang'; await tailLog(); await __settle();
+        const gone = {text: txt('log-view'), red: $('log-view').querySelectorAll('.l-err').length};
+        $('log-src').value = 'qwen38-sglang.service'; await tailLog(); await __settle();
+        report({gone, red: $('log-view').querySelectorAll('.l-err').length});
+        """)
+        self.assertEqual(r["gone"]["red"], 0)
+        self.assertNotIn("Error response", r["gone"]["text"])
+        self.assertIn("Qwen3.8 27B is not running, and its container went with it. Its last lines are in its journal", r["gone"]["text"])
+        self.assertEqual(r["red"], 1)      # an error of the journal's own stays red
+
+    def test_opened_before_the_first_state_it_picks_its_source_again(self):
+        r = run(self, self.BODY + r"""
+        showView('logs'); await __settle();
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-flash.service': eng('ready', {target: 'flash'}), 'qwen38-sglang.service': eng('stopped')})});
+        await __settle();
+        const at = $('log-src').value;
+        feed({lifecycle: L}); await __settle();
+        report({at, later: $('log-src').value, n: asked.length});
+        """)
+        self.assertEqual((r["at"], r["later"], r["n"]), ("qwen38-flash", "qwen38-flash", 2))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
