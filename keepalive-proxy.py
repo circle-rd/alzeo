@@ -6086,6 +6086,12 @@ MAX_REMOTE_CONN = int(os.environ.get("PROXY_MAX_REMOTE_CONN", "256") or 0)
 CLIENT_HEADER_S = float(os.environ.get("CLIENT_HEADER_S", "30") or 0)
 
 
+# How long a connection past a ceiling stays open after its 503, and how many at once do: one
+# descriptor each, and no thread.
+TURNED_AWAY_S = 1.0
+TURNED_AWAY_MAX = 32
+
+
 def _peek(sock):
     """The next byte a client sent, left in place, b"" once it ended its side. Under TLS (the pair port,
     QWEN38_TLS_CERT) the socket under TLS is peeked at: a box whose client left ends its connection to the
@@ -6193,6 +6199,7 @@ class Server(ThreadingHTTPServer):
         self._conn_open = {}            # address -> connections open from it, network peers only
         self._conn_counted = set()      # the connections counted there, released once they end
         self._conn_refusal_logged = None
+        self._turned_away = collections.deque()     # (when to close it, the connection), the oldest first
         super().__init__(*args, **kwargs)
 
     def get_request(self):
@@ -6235,13 +6242,55 @@ class Server(ThreadingHTTPServer):
                     self._conn_refusal_logged = now
                     log(f"{addr} REFUSED a connection: past {MAX_CONN_PER_ADDRESS} open from one address "
                         f"or {MAX_REMOTE_CONN} from the network (PROXY_MAX_CONN_PER_ADDRESS, PROXY_MAX_REMOTE_CONN)")
-                self.shutdown_request(request)
+                self._turn_away(request)
                 return
         try:
             super().process_request(request, client_address)
         except BaseException:
             self._conn_end(request, addr)
             raise
+
+    def _turn_away(self, request):
+        """A connection past a ceiling, told so by the accept loop, with no thread and no wait (v6.63): a
+        503 its client can read, where it found the connection closed on it ("Empty reply from server",
+        curl, 2026-11-30). Closed a little later: closed at once, a request on its way would be answered
+        with a reset, and the reset would take the 503 back. Under TLS nothing is said: its handshake is
+        another thread's."""
+        try:
+            request.setblocking(False)
+            if not isinstance(request, ssl.SSLSocket):
+                body = json.dumps({"error": {"type": "overloaded", "code": "too_many_connections", "message":
+                                             f"keepalive-proxy: too many connections are open here from this address "
+                                             f"(at most {MAX_CONN_PER_ADDRESS}) or from the network (at most {MAX_REMOTE_CONN}): "
+                                             f"try again once some have ended, or raise PROXY_MAX_CONN_PER_ADDRESS or "
+                                             f"PROXY_MAX_REMOTE_CONN on the box (docs/clients.md)"}}).encode()
+                request.send(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 2\r\n"
+                             b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+                request.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        self._turned_away.append((time.monotonic() + TURNED_AWAY_S, request))
+        self._close_turned_away(keep=TURNED_AWAY_MAX)
+
+    def _close_turned_away(self, keep=None):
+        """Close those whose time is over, and the oldest past `keep`."""
+        now = time.monotonic()
+        while self._turned_away and (self._turned_away[0][0] <= now
+                                     or (keep is not None and len(self._turned_away) > keep)):
+            _, request = self._turned_away.popleft()
+            try:
+                while request.recv(65536):      # what it sent is dropped, unread bytes being a reset
+                    pass
+            except (OSError, ValueError):
+                pass
+            self.shutdown_request(request)
+
+    def service_actions(self):
+        self._close_turned_away()               # serve_forever's, at each of its turns, 0.5 s apart at most
+
+    def server_close(self):
+        super().server_close()
+        self._close_turned_away(keep=0)
 
     def _conn_end(self, request, addr):
         with self._conn_lock:

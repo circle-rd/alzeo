@@ -19,6 +19,7 @@ is, and that it is never counted, is checked on its own.
 """
 import http.server
 import importlib.util
+import json
 import os
 import re
 import resource
@@ -122,10 +123,15 @@ class ConnectionCeiling(unittest.TestCase):
         return s
 
     def closed_at_once(self, s, within=3.0):
-        """True when the proxy ends this connection without being asked anything."""
+        """True when the proxy ends this connection without being asked anything, its 503 said (v6.63)."""
         s.settimeout(within)
+        self.turned_away = b""
         try:
-            return s.recv(1) == b""
+            while True:
+                c = s.recv(4096)
+                if not c:
+                    return self.turned_away == b"" or self.turned_away.startswith(b"HTTP/1.1 503 ")
+                self.turned_away += c
         except ConnectionResetError:
             return True
         except socket.timeout:
@@ -165,6 +171,46 @@ class ConnectionCeiling(unittest.TestCase):
             s.settimeout(0.3)
             with self.assertRaises(socket.timeout, msg="a connection under the ceiling was closed"):
                 s.recv(1)
+
+    def test_past_its_ceiling_it_is_told_so_and_its_client_reads_it(self):
+        """The connection was closed on it: "Empty reply from server" (curl, 2026-11-30)."""
+        self.mod._counted_peer = lambda addr: True
+        for _ in range(3):
+            self.silent()
+        for _ in range(8):                      # a client that sends its request at once, as they do
+            s = self.silent()
+            s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: p\r\nContent-Length: 2000\r\n\r\n" + b"x" * 2000)
+            self.assertTrue(self.closed_at_once(s))
+            head, _, body = self.turned_away.partition(b"\r\n\r\n")
+            self.assertTrue(head.startswith(b"HTTP/1.1 503 "), self.turned_away[:100])
+            self.assertIn(b"Retry-After: ", head)
+            error = json.loads(body)["error"]
+            self.assertEqual(error["code"], "too_many_connections")
+            self.assertIn("PROXY_MAX_CONN_PER_ADDRESS", error["message"])
+        self.assertLessEqual(len(self.proxy._turned_away), self.mod.TURNED_AWAY_MAX)
+
+    def test_those_turned_away_hold_few_descriptors_for_a_second(self):
+        self.mod._counted_peer = lambda addr: True
+        for _ in range(3):
+            self.silent()
+        for _ in range(60):
+            self.silent()
+        self.assertLessEqual(len(self.proxy._turned_away), self.mod.TURNED_AWAY_MAX)
+        deadline = time.time() + self.mod.TURNED_AWAY_S + 3
+        while self.proxy._turned_away and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(self.proxy._turned_away), 0)
+
+    def test_no_thread_starts_for_one(self):
+        self.mod._counted_peer = lambda addr: True
+        for _ in range(3):
+            self.silent()
+        time.sleep(0.2)
+        before = threading.active_count()
+        for _ in range(20):
+            self.silent()
+        time.sleep(0.2)
+        self.assertLessEqual(threading.active_count(), before)
 
     def test_a_slot_comes_back_when_its_connection_ends(self):
         self.mod._counted_peer = lambda addr: True
