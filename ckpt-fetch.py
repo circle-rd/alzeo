@@ -40,6 +40,9 @@ import time
 from huggingface_hub import constants, snapshot_download
 
 ATTEMPTS = 5
+# What a lane loads that nothing of its repository names, Inkling 2 Mini's draft head: the same table as lanes.sh's and
+# the cockpit's registry.py (tests/test_ckpt_whole.py).
+UNINDEXED = {"models--thinkingmachines--Inkling-2-Mini": "mtp.safetensors"}
 
 
 def progress():
@@ -78,7 +81,7 @@ def complete(path, allow=None):
     registry.snapshot_complete ask for it (tests/test_ckpt_whole.py holds the three to one
     answer on every pinned layout): the other parts of a split whose index, which comes after
     them, is not there yet, and, in a diffusion repository (model_index.json), the weights of
-    each folder that holds a config.json, a VAE in one file."""
+    each folder that holds a config.json, a VAE in one file, and those it names by itself."""
     root = pathlib.Path(path)
 
     def served(name):
@@ -89,11 +92,16 @@ def complete(path, allow=None):
         if m and not (part.parent / (m[1] + ".safetensors.index.json")).is_file() and not all(
                 (part.parent / f"{m[1]}-{i:05d}-of-{m[2]}.safetensors").exists() for i in range(1, int(m[2]) + 1)):
             return False
+    extra = [UNINDEXED[root.parent.parent.name]] if root.parent.parent.name in UNINDEXED else []
     if (root / "model_index.json").is_file():
+        # the weights it names by itself (MiniMax-H3-Image's fused heads)
+        extra += re.findall(r'"([^"\\]+\.safetensors)"', (root / "model_index.json").read_text(errors="replace"))
         for config in served("config.json"):
             files = list(config.parent.rglob("*.safetensors"))
             if config.parent != root and not (files and all(f.exists() for f in files)):
                 return False
+    if any(allowed(n, allow) and not (root / n).exists() for n in extra):
+        return False
     if not indexes:
         return any(p.exists() for p in weights)
     for index in indexes:

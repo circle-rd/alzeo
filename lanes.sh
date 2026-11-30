@@ -648,11 +648,14 @@ ckpt_cached(){  # $1 = the repo's cache folder, $2 = the revision (a commit or a
   python3 - "$1" "$2" "${3:-}" <<'PY'
 import fnmatch, json, pathlib, re, sys
 repo, rev, allow = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3].split()
+# what a lane loads that nothing of its repository names: Inkling 2 Mini's draft head
+UNINDEXED = {"models--thinkingmachines--Inkling-2-Mini": "mtp.safetensors"}
 ref = repo / "refs" / rev
 snap = repo / "snapshots" / (ref.read_text().strip() if ref.is_file() else rev)
+def covered(p):
+    return not allow or any(fnmatch.fnmatchcase(p.relative_to(snap).as_posix(), a) for a in allow)
 def served(name):
-    return [p for p in snap.rglob(name)
-            if not allow or any(fnmatch.fnmatchcase(p.relative_to(snap).as_posix(), a) for a in allow)]
+    return [p for p in snap.rglob(name) if covered(p)]
 def shards(index):
     return [index.parent / s for s in set(json.loads(index.read_text())["weight_map"].values())]
 try:
@@ -663,6 +666,9 @@ try:
         # index of either name, or in one file; a part of a split asks for the others until its index, which comes
         # after them, names them
         files = [f for index in served("*.safetensors.index.json") for f in shards(index)]
+        # and what model_index.json names by itself (MiniMax-H3-Image's fused heads)
+        files += [f for n in re.findall(r'"([^"\\]+\.safetensors)"', (snap / "model_index.json").read_text())
+                  for f in [snap / n] if covered(f)]
         for config in served("config.json"):
             if config.parent != snap:
                 files += sorted(config.parent.rglob("*.safetensors")) or [config.parent / "its weights"]
@@ -672,6 +678,8 @@ try:
                 files += [part.parent / f"{m[1]}-{i:05d}-of-{m[2]}.safetensors" for i in range(1, int(m[2]) + 1)]
     else:
         files = [snap / "model.safetensors"]
+    if repo.name in UNINDEXED:
+        files.append(snap / UNINDEXED[repo.name])
 except (OSError, ValueError, KeyError, TypeError, AttributeError):
     files = []
 sys.exit(0 if files and all(f.exists() for f in files) else 1)

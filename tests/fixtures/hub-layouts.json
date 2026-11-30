@@ -140,6 +140,11 @@
     "diffusion_pytorch_model-{00001..00012}-of-00012.safetensors"
    ]
   },
+  "names": {
+   "model_index.json": [
+    "pdd_fused_heads.safetensors"
+   ]
+  },
   "rev": "5f90473023975e6271b0ed1dd84c4e88e4bbc6d3"
  },
  "Quantinine/Kolibri-1-NVFP4A16-FP8": {

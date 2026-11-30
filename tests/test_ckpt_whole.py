@@ -29,9 +29,7 @@ sys.path.insert(0, str(REPO / "dashboard"))
 import registry as rg  # noqa: E402
 
 INDEX = ".safetensors.index.json"
-# The weights files no index names and no reading asks for yet.
-UNSEEN = {"thinkingmachines/Inkling-2-Mini": {"mtp.safetensors"},
-          "MiniMaxAI/MiniMax-H3-Image": {"pdd_fused_heads.safetensors"}}
+NAMED = re.compile(r'"([^"\\]+\.safetensors)"')      # the weights a model_index.json names by itself
 
 
 def expand(names):
@@ -135,6 +133,8 @@ class Lane:
             p.parent.mkdir(parents=True, exist_ok=True)
             if name.endswith(INDEX):
                 p.write_text(json.dumps({"weight_map": {str(i): s for i, s in enumerate(expand(lay["indexes"][name]))}}))
+            elif name in lay.get("names", {}):
+                p.write_text(json.dumps({"_": {str(i): s for i, s in enumerate(lay["names"][name])}}))
             else:
                 p.write_text("{}" if name.endswith(".json") else "w")
             if name.endswith(".safetensors"):
@@ -209,8 +209,7 @@ class AWholeCheckpointIsReadWholeEverywhere(unittest.TestCase):
                     self.assertEqual(len(said), len(names) + 1, who)
                     self.assertTrue(said[0], f"{who} reads a whole {repo} {variant} as missing")
                     seen = {n for n, whole in zip(names, said[1:]) if not whole}
-                    self.assertEqual(set(names) - seen, UNSEEN.get(repo, set()) & set(names),
-                                     f"{who} reads {repo} {variant} as whole without these")
+                    self.assertEqual(set(names) - seen, set(), f"{who} reads {repo} {variant} as whole without these")
 
     def test_what_a_full_pull_began_beside_what_is_served_does_not_count(self):
         # the reference box's MiniMax-H3 of 2026-10-14 (Ref2VA's transformer index with none of its shards, beside the whole
@@ -253,6 +252,23 @@ class AWholeCheckpointIsReadWholeEverywhere(unittest.TestCase):
         self.assertEqual({who: said for who, said in lane.readings([]).items()},
                          {"lanes.sh": [False], "registry": [False], "ckpt-fetch": [False]})
 
+    def test_the_weights_nothing_names_are_the_same_list_in_the_three(self):
+        # Inkling 2 Mini's draft head is in its repository and in no index: missing, the engine dies at every start, and a
+        # fetch cut between it and the rest read as whole offline (found in an audit, 2026-11-30)
+        table = re.compile(r"^UNINDEXED = (\{.+?\})", re.M | re.S)
+        want = {}
+        for repo, lay in layouts().items():
+            names = expand(lay["files"])
+            if any(n.endswith("model_index.json") for n in names):
+                continue
+            named = {s for i in lay["indexes"].values() for s in expand(i)}
+            for n in names:
+                if n.endswith(".safetensors") and named and n not in named:
+                    want["models--" + repo.replace("/", "--")] = n
+        self.assertEqual(want, {"models--thinkingmachines--Inkling-2-Mini": "mtp.safetensors"})
+        for f in ("lanes.sh", "ckpt-fetch.py", "dashboard/registry.py"):
+            self.assertEqual(json.loads(table.search((REPO / f).read_text()).group(1)), want, f)
+
     def test_the_layouts_are_the_pinned_revisions(self):
         pinned = pins()
         for repo, lay in layouts().items():
@@ -287,6 +303,10 @@ def refresh():
         indexes = {f: compress(sorted(set(get(f"https://huggingface.co/{repo}/resolve/{rev}/{f}")["weight_map"].values())))
                    for f in keep if f.endswith(INDEX)}
         out[repo] = {"rev": rev, "files": compress(keep), "indexes": indexes}
+        names = {f: NAMED.findall(json.dumps(get(f"https://huggingface.co/{repo}/resolve/{rev}/{f}"))) for f in keep
+                 if f == "model_index.json"}
+        if any(names.values()):
+            out[repo]["names"] = names
     LAYOUTS.write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
     print(f"{LAYOUTS}: {len(out)} repositories")
 

@@ -188,10 +188,16 @@ def snapshot_complete(snap: Path, allow=None) -> bool:
 SPLIT_PART_RE = re.compile(r"(.+)-\d{5}-of-(\d{5})\.safetensors")
 
 
+# What a lane loads that nothing of its repository names, Inkling 2 Mini's draft head: the same table as ckpt-fetch.py's and
+# lanes.sh's (tests/test_ckpt_whole.py).
+UNINDEXED = {"models--thinkingmachines--Inkling-2-Mini": "mtp.safetensors"}
+
+
 def component_missing(snap: Path, allow=None) -> bool:
-    """What no index says is missing: the other parts of a split whose index is not there yet (it comes after them), and the
+    """What no index says is missing: the other parts of a split whose index is not there yet (it comes after them), the
     one file of a component of a diffusion repository (a model_index.json at the root), the folder of a config.json: a VAE,
-    Qwen-Image 2.1 Turbo's text encoder."""
+    Qwen-Image 2.1 Turbo's text encoder; what that model_index.json names by itself (MiniMax-H3-Image's fused heads), and
+    what UNINDEXED does."""
     def served(name):
         return [p for p in snap.rglob(name) if allowed(p.relative_to(snap).as_posix(), allow)]
     for part in served("*.safetensors"):
@@ -199,12 +205,14 @@ def component_missing(snap: Path, allow=None) -> bool:
         if m and not (part.parent / (m[1] + ".safetensors.index.json")).is_file() and not all(
                 (part.parent / f"{m[1]}-{i:05d}-of-{m[2]}.safetensors").exists() for i in range(1, int(m[2]) + 1)):
             return True
+    extra = [UNINDEXED[snap.parent.parent.name]] if snap.parent.parent.name in UNINDEXED else []
     if (snap / "model_index.json").is_file():
+        extra += re.findall(r'"([^"\\]+\.safetensors)"', (snap / "model_index.json").read_text(errors="replace"))
         for config in served("config.json"):
             files = list(config.parent.rglob("*.safetensors"))
             if config.parent != snap and not (files and all(f.exists() for f in files)):
                 return True
-    return False
+    return any(allowed(n, allow) and not (snap / n).exists() for n in extra)
 
 
 # A GGUF split in parts names them <stem>-00001-of-00004.gguf and so on (llama.cpp's llama_split_path).
