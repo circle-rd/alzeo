@@ -159,6 +159,18 @@ class DeleteRepo(unittest.TestCase):
         code, body = self.act(self.params())
         self.assertEqual(body["status"], "done", body)
 
+    def test_a_systemd_that_does_not_answer_keeps_the_repository(self):
+        # a lane's unit names it, and whether that lane runs is not known (2026-11-30: read as a lane that does not)
+        (self.tmp / "units" / "qwen38-sglang.service").write_text(f"ExecStart=... --model-path {DSPARK}\n")
+
+        def hung(argv, timeout=5.0, merge_err=False, errors="strict"):
+            return self.silent() if argv[:1] == ["systemctl"] else self.fake_run(argv, timeout, merge_err, errors)
+        self.cp.run = hung
+        code, body = self.act(self.params())
+        self.assertEqual(body["status"], "failed", body)
+        self.assertTrue(self.repo.exists())
+        self.assertTrue(any("systemd did not say whether it runs" in ln for ln in body["lines"]), body["lines"])
+
     def test_only_a_repository_the_scan_listed(self):
         code, body = self.act(self.params(repo=OTHER))
         self.assertEqual(code, 400, body)
@@ -317,6 +329,15 @@ class DeleteRepo(unittest.TestCase):
         self.assertEqual(body["status"], "failed", body)
         self.assertTrue((d / "venv").exists())
         self.assertTrue(any("systemd did not say whether it runs" in ln for ln in body["lines"]), body["lines"])
+
+    def test_a_unit_systemd_does_not_know_is_a_lane_that_does_not_run(self):
+        # never installed here: "unknown" (an older systemd) or "inactive" (255, read on the reference box)
+        for state, users in (("unknown\n", []), ("inactive\n", []), ("failed\n", []),
+                             ("activating\n", ["u, which serves or starts"]),
+                             ("", ["u (systemd did not say whether it runs)"])):
+            with self.subTest(state=state):
+                self.cp.run = lambda argv, *a, _s=state, **k: _s
+                self.assertEqual(self.cp.units_running(["u"]), users)
 
     @unittest.skipIf(os.geteuid() == 0, "root may change any folder")
     def test_a_folder_this_user_may_not_change_is_said_in_the_plan(self):

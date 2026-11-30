@@ -148,6 +148,15 @@ class DeleteImage(unittest.TestCase):
         self.assertEqual(body["status"], "failed", body)
         self.assertEqual(self.rmi, [])
 
+    def test_a_systemd_that_does_not_answer_keeps_it(self):
+        # whether the lanes that run it do is not known (2026-11-30: read as lanes that do not)
+        real = self.fake_run
+        self.cp.run = lambda argv, *a, **k: ran("", ok=False) if argv[:1] == ["systemctl"] else real(argv, *a, **k)
+        code, body = self.act()
+        self.assertEqual(body["status"], "failed", body)
+        self.assertEqual(self.rmi, [])
+        self.assertTrue(any("systemd did not say whether it runs" in ln for ln in body["lines"]), body["lines"])
+
     def test_an_image_no_registry_serves_needs_the_loss_confirmed(self):
         self.served = False
         code, body = self.act()

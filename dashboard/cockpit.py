@@ -6945,6 +6945,17 @@ def processes_reading(match) -> list[str]:
     return out
 
 
+def units_running(units) -> list[str]:
+    """Those of these units that run or start, said. A unit systemd does not answer for is among them: whether it runs is
+    then not known, and what it reads stays (a hung systemd read as a stopped lane)."""
+    out = []
+    for u in units:
+        state = run(["systemctl", "is-active", u]).strip()
+        if state not in ("inactive", "failed", "unknown"):
+            out.append(f"{u}, which serves or starts" if state else f"{u} (systemd did not say whether it runs)")
+    return out
+
+
 # docker ran to no end (a hung daemon, a timeout): whether a container reads a path is then not known, and a Delete
 # keeps it. A docker that answered with an error (its daemon down: no container runs) is not this case.
 DOCKER_SILENT = "docker, which did not answer (whether a container uses it is not known)"
@@ -6975,9 +6986,8 @@ def repo_readers(repo_id: str, real: str | None = None, shared=()) -> list[str]:
             text = path.read_text(errors="replace")
         except OSError:
             continue
-        if named(text) and run(["systemctl", "is-active", unit]).strip() in (
-                "active", "activating", "reloading", "deactivating"):
-            out.append(f"{unit}, which serves or starts")
+        if named(text):
+            out += units_running([unit])
     ps = run(["docker", "ps", "-q", "--no-trunc"], timeout=10)
     if docker_unanswered(ps):
         out.append(DOCKER_SILENT)
@@ -7193,10 +7203,9 @@ def image_plan(image: str, registry_check: bool = True) -> dict:
         except OSError:
             continue
         if any(n in text for n in names) or any(h in text for h in hexes):
-            state = run(["systemctl", "is-active", unit]).strip()
-            if state in ("active", "activating", "reloading", "deactivating"):
-                out["units"].append(f"{unit}, which serves or starts")
-            else:
+            running = units_running([unit])
+            out["units"] += running
+            if not running:
                 out["reloads"].append(unit)
     try:
         for r in json.loads(run(["docker", "system", "df", "-v", "--format", "{{json .Images}}"], timeout=180) or "[]"):
@@ -7424,17 +7433,6 @@ def runtime_rows() -> list[dict]:
             rows.append({"item": item, "bytes": sum(disks.values()), "mount": ", ".join(disks), "by_mount": disks,
                          "paths": [str(p) for p in paths]})
     return sorted(rows, key=lambda r: -r["bytes"])
-
-
-def units_running(units) -> list[str]:
-    """Those of these units that run or start, said. A unit systemd does not answer for is among them: whether it runs is
-    then not known, and what it reads stays (a hung systemd read as a stopped lane)."""
-    out = []
-    for u in units:
-        state = run(["systemctl", "is-active", u]).strip()
-        if state not in ("inactive", "failed", "unknown"):
-            out.append(f"{u}, which serves or starts" if state else f"{u} (systemd did not say whether it runs)")
-    return out
 
 
 def runtime_users(paths, units) -> tuple[list, list]:
