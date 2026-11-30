@@ -950,6 +950,60 @@ class ReadRoutes(Base):
         self.assertEqual(self.cp.state_changes({"c": {"data": obj, "ts": 2}}, sent)["c"], {"data": {"v": 2}, "ts": 2})
 
 
+class AVideoIsReadByRanges(Base):
+    """Safari, on a Mac or an iPhone, plays no <video> whose server does not answer byte ranges ("Configuring Your Server",
+    developer.apple.com), and a player anywhere seeks without loading the file again only with them: the route answered
+    every Range with the whole file and no Accept-Ranges (found in an audit, 2026-11-30)."""
+
+    BODY = bytes(range(256)) * 20
+
+    def setUp(self):
+        kept = self.cp.video_content
+        self.cp.video_content = lambda vid: (200, self.BODY, "video/mp4") if vid == "v1" else (404, b"", "")
+        self.addCleanup(setattr, self.cp, "video_content", kept)
+        self.cookie = self.login()
+
+    def get(self, rng=None, vid="v1", **headers):
+        h = dict(headers, **({"Range": rng} if rng else {}))
+        st, hd, data = self.req("GET", f"/api/video/content?id={vid}", cookie=self.cookie, headers=h)
+        hd = {k.lower(): v for k, v in dict(hd).items()}
+        return st, hd, data
+
+    def test_the_whole_file_says_it_takes_ranges(self):
+        st, hd, data = self.get()
+        self.assertEqual((st, data, hd["accept-ranges"], hd["content-type"], hd["content-length"]),
+                         (200, self.BODY, "bytes", "video/mp4", str(len(self.BODY))))
+        self.assertNotIn("content-range", hd)
+
+    def test_a_range_is_answered_by_its_bytes(self):
+        n = len(self.BODY)
+        for rng, a, b in (("bytes=0-1", 0, 1), ("bytes=0-", 0, n - 1), ("bytes=100-199", 100, 199), (f"bytes={n - 1}-", n - 1, n - 1),
+                          ("bytes=-5", n - 5, n - 1), (f"bytes=-{n + 9}", 0, n - 1), (f"bytes=10-{n + 99}", 10, n - 1), ("bytes = 3 - 4".replace(" ", ""), 3, 4)):
+            with self.subTest(range=rng):
+                st, hd, data = self.get(rng)
+                self.assertEqual((st, data), (206, self.BODY[a:b + 1]))
+                self.assertEqual((hd["content-range"], hd["content-length"], hd["accept-ranges"], hd["content-type"]),
+                                 (f"bytes {a}-{b}/{n}", str(b - a + 1), "bytes", "video/mp4"))
+
+    def test_a_range_past_the_end_is_a_416(self):
+        n = len(self.BODY)
+        for rng in (f"bytes={n}-", f"bytes={n + 5}-{n + 9}", "bytes=-0"):
+            with self.subTest(range=rng):
+                st, hd, _ = self.get(rng)
+                self.assertEqual((st, hd["content-range"]), (416, f"bytes */{n}"))
+
+    def test_what_is_no_single_byte_range_is_the_whole_file(self):
+        # RFC 9110 14.2: a Range that is not understood, or several at once, may be ignored; one under If-Range is, as no
+        # validator is sent
+        for rng in ("bytes=5-2", "bytes=a-b", "items=0-1", "bytes=0-1,5-6", "bytes=", "bytes=-"):
+            with self.subTest(range=rng):
+                self.assertEqual(self.get(rng)[:1], (200,))
+        self.assertEqual(self.get("bytes=0-1", **{"If-Range": '"x"'})[0], 200)
+
+    def test_a_video_that_is_not_there_is_a_404_whatever_the_range(self):
+        self.assertEqual(self.get("bytes=0-1", vid="v2")[0], 404)
+
+
 class ActionRegistry(Base):
     """The registry itself, as data. No HTTP, no job: what CAN be built."""
 

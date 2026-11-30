@@ -7174,6 +7174,18 @@ def _video_on_disk(vid: str) -> tuple[int, bytes, str] | None:
         return None
 
 
+def byte_range(spec: str, size: int):
+    """The bytes a Range header asks of a body of that size (RFC 9110, 14): (first, last), () when none of them is there
+    (a 416), None when the header is to be ignored, not being one byte range."""
+    m = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", spec.strip(), re.ASCII)
+    if not m or not (m[1] or m[2]) or (m[1] and m[2] and int(m[1]) > int(m[2])):
+        return None
+    if not m[1]:                                        # the last so many
+        return (max(size - int(m[2]), 0), size - 1) if int(m[2]) and size else ()
+    first, last = int(m[1]), int(m[2]) if m[2] else size - 1
+    return (first, min(last, size - 1)) if first < size else ()
+
+
 def job_flush_cache(job: Job):
     if llamacpp_serving():
         return False, [f"{llamacpp_lane_name()}'s llama.cpp has no cache flush route (nothing was flushed); "
@@ -8836,6 +8848,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_media(self, body: bytes, ctype: str):
+        """A video's bytes, by the range its player asks: Safari plays none of a server without them, and a player seeks
+        with them (2026-11-30). No validator is sent, so a Range under If-Range is ignored."""
+        asked = self.headers.get("Range")
+        rng = byte_range(asked, len(body)) if asked and not self.headers.get("If-Range") else None
+        part = body if rng is None else body[rng[0]:rng[1] + 1] if rng else b""
+        self.send_response(200 if rng is None else 206 if rng else 416)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(part)))
+        self.send_header("Accept-Ranges", "bytes")
+        if rng is not None:
+            self.send_header("Content-Range", f"bytes {rng[0]}-{rng[1]}/{len(body)}" if rng else f"bytes */{len(body)}")
+        self.send_header("Cache-Control", "no-store")
+        self.security_headers()
+        self.end_headers()
+        self.wfile.write(part)
+
     def send_json_text(self, text, code=200):
         body = text.encode()
         self.send_response(code)
@@ -9018,7 +9047,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, body, ctype = video_content(vid)
             if code != 200:
                 return self.send_json({"error": "no such video"}, code)
-            return self.send_bytes(body, ctype or "video/mp4")
+            return self.send_media(body, ctype or "video/mp4")
         if path == "/api/stream":
             return self.stream(urllib.parse.parse_qs(query).get("changes") == ["1"])
         return self.send_json({"error": "not found"}, 404)
