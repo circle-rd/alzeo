@@ -6334,6 +6334,22 @@ class H(BaseHTTPRequestHandler):
         if b:
             self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n"); self.wfile.flush()
 
+    def _end_silent(self, silence):
+        """Role 3: the end of a stream whose engine said nothing for MAX_SILENCE_S, an explicit error
+        event in its route's dialect. On the OpenAI routes the connection is then cut, with no last
+        chunk, as for an engine's cut: until v6.62 they got no event and a clean end, and a client
+        took the part it had, or nothing at all, for the whole answer (2026-11-30)."""
+        msg = f"upstream silent for {silence:.0f}s, request dropped"
+        anthropic = self.path.startswith("/v1/messages")
+        try: self._chunk(sse_error(msg) if anthropic else sse_error_openai(msg, "upstream_silent"))
+        except Exception: pass
+        if anthropic:
+            self._finish()
+            return
+        self.close_connection = True
+        try: self.connection.shutdown(socket.SHUT_RDWR)
+        except Exception: pass
+
     def _keepalive(self):
         """Role 1's keepalive for this request's stream, as it stands now (keepalive_for)."""
         return keepalive_for(self.path.split("?", 1)[0], getattr(self, "_ka_model", "keepalive"),
@@ -7376,10 +7392,7 @@ class H(BaseHTTPRequestHandler):
                 if silence >= MAX_SILENCE_S:
                     log(f"upstream silent for {silence:.0f}s, dropping the request")
                     drop_upstream("upstream silent")
-                    if anthropic:
-                        try: self._chunk(sse_error(f"upstream silent for {silence:.0f}s, request dropped"))
-                        except Exception: pass
-                    self._finish(); self._done("DROPPED upstream silent"); return
+                    self._end_silent(silence); self._done("DROPPED upstream silent"); return
                 try: self._chunk(self._keepalive())
                 except Exception:
                     if spool.over:
@@ -9044,10 +9057,7 @@ class H(BaseHTTPRequestHandler):
                     except Exception: pass
             log(f"upstream silent for {silent:.0f}s before its first byte, dropping the request")
             if getattr(self, "_held_sse", False):
-                if self.path.startswith("/v1/messages"):
-                    try: self._chunk(sse_error(f"upstream silent for {silent:.0f}s, request dropped"))
-                    except Exception: pass
-                self._finish()
+                self._end_silent(silent)
             else:
                 self._answer(504, {"Content-Type": "application/json"},
                              json.dumps({"error": {"type": "upstream_silent",

@@ -112,6 +112,9 @@ class Engine(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if "headless" in body:
+            time.sleep(6)               # never an answer: its caller is told before
+            return
         self._sse_head()
         try:
             if "forever" in body:
@@ -326,6 +329,20 @@ class SilenceCeiling(Base):
         got = self.ask("forever", path="/v1/messages", read_for=MAX_SILENCE_S + 8)
         self.assertIn(b"event: ping", got)
         self.assertIn(b"silent", got.lower(), "the drop was silent on the anthropic route")
+        self.assertTrue(got.endswith(b"0\r\n\r\n"), got[-40:])
+
+    def test_an_openai_client_is_told_and_its_stream_is_cut_not_ended(self):
+        """It got no event and the last chunk of a whole answer: openai-python and the AI SDK took
+        an empty answer, or half of one, for a finished one (2026-11-30). Both silences: the engine
+        that opened its stream, and the one that never answered."""
+        for path in ("/v1/chat/completions", "/v1/completions", "/v1/responses"):
+            for prompt in ("forever", "headless"):
+                got = self.ask(prompt, path=path, read_for=MAX_SILENCE_S + 8, stream=True)
+                with self.subTest(path=path, prompt=prompt):
+                    self.assertTrue(got.startswith(b"HTTP/1.1 200"), got[:60])
+                    self.assertIn(b'"upstream_silent"', got)
+                    self.assertNotIn(b"data: [DONE]", got)
+                    self.assertFalse(got.endswith(b"0\r\n\r\n"), "ended as a whole answer")
 
 
 class NonStreamedAndCutStreams(Base):
