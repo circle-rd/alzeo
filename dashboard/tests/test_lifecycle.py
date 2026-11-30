@@ -129,6 +129,55 @@ class SglangsLinePrefix(unittest.TestCase):
             self.assertIsNone(lc.parse_boot_log([ln])["stage"], ln)
 
 
+class ATailThatLostTheStart(unittest.TestCase):
+    """docker logs --tail 300 keeps the newest lines: the engine's first one can be gone, and what is left is this boot's
+    from its first line on."""
+
+    def test_each_reader_reads_it_from_its_first_line(self):
+        for parse, line, stage in (
+                (lc.parse_kolibri_boot_log, "Loading safetensors checkpoint shards:   3% Completed | 1/32", "loading-weights"),
+                (lc.parse_nemotron_boot_log, "Model loading took 21.2 GiB memory", "allocating-kv"),
+                (lc.parse_flash_local_boot_log, "GPU KV cache size: 2,000,000 tokens", "capturing-graphs"),
+                (lc.parse_llamacpp_boot_log, "load_model: loading model '/x.gguf'", "loading-weights"),
+                (lc.parse_image_boot_log, "Loading transformer from /x", "loading-weights"),
+                (lc.parse_image_h3_boot_log, "Starting FastAPI server.", "warming-up"),
+                (lc.parse_video_boot_log, "Loading audio_vae from /x", "loading-weights")):
+            with self.subTest(parse=parse.__name__):
+                self.assertEqual(parse([line])["stage"], stage)
+                self.assertEqual(parse([line, "a line that names no stage"])["stage"], stage)
+
+    def test_sglangs_loads_are_counted_from_what_is_left(self):
+        begin, end = FLASH_BOOT[1], FLASH_BOOT[4]
+        b = lc.parse_boot_log([begin, end])
+        self.assertEqual((b["weight_ends"], b["stage"]), (1, "loading-weights"))
+        self.assertEqual(lc.parse_boot_log([begin])["weight_ends"], 0)
+        # the target's begin is gone: two ends are the target's and the draft's
+        self.assertEqual(lc.parse_boot_log([end, begin, end])["stage"], "loading-draft")
+        self.assertEqual(lc.parse_boot_log([begin, end, begin])["stage"], "loading-draft")
+
+    def test_what_no_line_says_is_not_said(self):
+        b = lc.parse_boot_log([FLASH_BOOT[1]])
+        self.assertFalse(b["graphs_done"] or b["ple_mmap"] or b["fired_up"])
+        self.assertTrue(lc.parse_boot_log([FLASH_BOOT[2]])["ple_mmap"])
+        begun, done = FLASH_BOOT[8], FLASH_BOOT[9]
+        self.assertFalse(lc.parse_boot_log([begun])["graphs_done"])
+        self.assertTrue(lc.parse_boot_log([begun, done])["graphs_done"])
+
+
+class TheTranscribeLane(unittest.TestCase):
+    U = "qwen38-transcribe.service"
+
+    def test_its_stages_are_llama_cpps_without_a_draft(self):
+        self.assertEqual(list(lc.TRANSCRIBE_STAGES), [s for s in lc.LLAMACPP_STAGES if s != "loading-draft"])
+        self.assertIn("loading-draft", lc.LLAMACPP_STAGES)
+        self.assertEqual(len(lc.TRANSCRIBE_STAGES), len(lc.LLAMACPP_STAGES) - 1)
+
+    def test_its_stop_warns_of_the_transcription_it_is_making_and_only_once_it_serves(self):
+        warn = lambda state: lc.warn_reasons("unit", {"unit": self.U, "verb": "stop"}, {self.U: state})  # noqa: E731
+        self.assertIn("a transcription", warn("ready")[0])
+        self.assertEqual(warn("loading-weights"), [])
+
+
 class DeriveState(unittest.TestCase):
     def s(self, **kw):
         base = dict(unit_active="active", unit_sub="running",
@@ -748,6 +797,9 @@ class EtaHistory(unittest.TestCase):
             h = lc.record_boot(h, "qwen38-flash.service", v)
         self.assertEqual(lc.eta_for(h, "qwen38-flash.service"), 755)
         self.assertEqual(list(h), ["qwen38-flash.service"], "a boot went to a series of its own")
+
+    def test_a_boot_is_kept_to_a_tenth_of_a_second(self):
+        self.assertEqual(lc.record_boot({}, "u", 231.87)["u"], [231.9])
 
     def test_bounded_history(self):
         h = {}
@@ -1766,6 +1818,20 @@ class ZombieGuard(unittest.TestCase):
         # first line 21:15:49, last 21:16:01: the span IS the dead decode
         self.assertEqual(z["requests"][0]["secs"], 12.0)
 
+    def test_the_five_worst_requests_are_listed_and_all_of_them_counted(self):
+        flood = [f"[2026-09-09 21:15:49] Received output for rid='r{k}' but the state was deleted" for k in range(7) for _ in range(k + 1)]
+        z = lc.parse_zombies("\n".join(flood))
+        self.assertEqual([(r["rid"], r["lines"]) for r in z["requests"]], [("r6", 7), ("r5", 6), ("r4", 5), ("r3", 4), ("r2", 3)])
+        self.assertEqual((z["distinct"], z["lines"]), (7, 28))
+
+    def test_a_reason_is_cut_to_forty_characters(self):
+        line = f"2026-09-10T09:01:00+02:00 gx10 python3[1]: [proxy] aborted upstream rid=a ({'x' * 60})"
+        self.assertEqual(lc.parse_guard(line)["reasons"], {"x" * 40: 1})
+
+    def test_one_aborted_and_one_drained_are_both_handled(self):
+        g = dict(lc.parse_guard(""), aborted=1, drained=1)
+        self.assertEqual(lc.guard_verdict(lc.parse_zombies(""), g, None), ("ok", "1 aborted and 1 drained, no flood"))
+
     def test_a_quiet_window_counts_nothing(self):
         z = lc.parse_zombies("[2026-09-10 09:00:00] Decode batch. #running-req: 0\n")
         self.assertEqual((z["lines"], z["distinct"], z["requests"]), (0, 0, []))
@@ -2121,6 +2187,32 @@ class AFeedKeepsEveryRequestInFlight(unittest.TestCase):
         by = {r["peer"]: r for r in rows}
         self.assertEqual(by["127.0.0.1:49398"]["outcome"], "no end logged")
 
+    def test_the_rows_asked_for_are_the_newest_and_one_older_still_in_flight_comes_with_them(self):
+        rows = lc.parse_feed("\n".join([self.long_start()] + self.short(3, 20)), last=1)
+        self.assertEqual([r["outcome"] for r in rows], ["in flight", "ok"])
+
+    def test_two_carried_requests_of_one_client_are_both_kept(self):
+        # one connection can carry two requests at once (multiplexing)
+        carry = [{"ts": f"2026-10-02T23:16:0{k}", "peer": "127.0.0.1:49398", "path": f"/{k}", "outcome": "in flight", "detail": None}
+                 for k in (1, 2)]
+        rows = lc.parse_feed("\n".join(self.short(2, 40)), carry=carry)
+        self.assertEqual([r["path"] for r in rows if r["peer"] == "127.0.0.1:49398"], ["/1", "/2"])
+
+    def test_a_count_that_comes_after_its_request_ended_is_the_newest_ones(self):
+        p = "127.0.0.1:50000"
+        ended = [ln for path in ("/a", "/b") for ln in (
+            self.L.format(m=20, s=0, rest=f"{p} -> POST {path} body=9b"), self.L.format(m=20, s=1, rest=f"{p} POST {path} ok in 1.0s"))]
+        for late, said in ((f"{p} oversize check: 125070 tokens fit (128000 usable of pool 197760)", "125,070 tokens counted"),
+                           (f"{p} REFUSED oversize (9b, 140151 prompt tokens, limit 128000)", "limit 128,000")):
+            rows = lc.parse_feed("\n".join(ended + [self.L.format(m=20, s=2, rest=late)]))
+            self.assertIsNone(rows[0]["detail"])
+            self.assertIn(said, rows[1]["detail"])
+
+    def test_an_outcome_is_cut_to_forty_characters(self):
+        rows = lc.parse_feed("\n".join([self.L.format(m=20, s=0, rest="127.0.0.1:5 -> POST /a body=9b"),
+                                        self.L.format(m=20, s=1, rest=f"127.0.0.1:5 POST /a {'x' * 60} in 1.0s")]))
+        self.assertEqual(rows[0]["outcome"], "x" * 40)
+
     def test_a_read_that_returned_nothing_keeps_what_was_in_flight(self):
         carry = [r for r in lc.parse_feed(self.long_start()) if r["outcome"] == "in flight"]
         self.assertEqual([r["peer"] for r in lc.parse_feed("", carry=carry)], ["127.0.0.1:49398"])
@@ -2370,6 +2462,7 @@ class TheVideoRunComesFromItsOwnJournal(unittest.TestCase):
     def test_the_rate_helper_reads_both_arms_and_garbage(self):
         self.assertEqual(lc._rate_s_per_step("14.78s/it"), 14.78)
         self.assertEqual(lc._rate_s_per_step("2it/s"), 0.5)
+        self.assertEqual((lc._rate_s_per_step("1it/s"), lc._rate_s_per_step("0.5it/s")), (1.0, 2.0))
         for junk in ("?it/s", "0it/s", "x s/it", ""):
             self.assertIsNone(lc._rate_s_per_step(junk), junk)
 
@@ -2574,6 +2667,13 @@ class TheGuardsFlags(unittest.TestCase):
             out = lc.preflight_flags({"state": st}, unit_sub=sub, preflight={"verdict": verdict, "reason": "r"})
             added |= set(out) - {"state"}
         self.assertEqual(added, set(lc.GUARD_FLAGS))
+
+    def test_lacks_only_on_a_failed_unit_and_no_other_word_is_taken_for_it(self):
+        lacks = {"verdict": "lacks its files", "reason": "its checkpoint is gone"}
+        self.assertEqual(lc.preflight_flags({"state": "failed"}, unit_sub="failed", preflight=lacks)["lacks"], lacks["reason"])
+        self.assertEqual(lc.preflight_flags({"state": "starting"}, unit_sub="start", preflight=lacks), {"state": "starting"})
+        for said in (self.W, {"verdict": "starts", "reason": "x"}):
+            self.assertEqual(lc.preflight_flags({"state": "failed"}, unit_sub="failed", preflight=said), {"state": "failed"})
 
     def test_cannot_only_on_a_failed_unit_and_never_as_memory_held(self):
         c = {"verdict": "cannot start", "reason": "the GPU's addressing mode is None"}

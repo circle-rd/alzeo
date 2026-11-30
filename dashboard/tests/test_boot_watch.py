@@ -7,6 +7,7 @@ every 2 s from 2026-10-31 on, and the starts of 2026-11-29 under NVIDIA drivers 
 import csv
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -365,6 +366,374 @@ class WhyAndWhatToDo(unittest.TestCase):
 
     def test_durations_in_words(self):
         self.assertEqual([lc.dur_words(s) for s in (41, 89.6, 453, 3600, 4000)], ["41 s", "1 min 30 s", "7 min 33 s", "1 h 00", "1 h 06"])
+
+
+class TheBoundsOfLongerThanUsual(unittest.TestCase):
+    """The rule, at its edges, on series made for it."""
+
+    def of(self, *vals):
+        return lc.boot_usual({"u": list(vals)}, "u")["long"]
+
+    def test_the_slowest_is_set_aside_from_four_starts_on(self):
+        self.assertEqual(self.of(100, 100, 1000), 1100.0, "of three, none is")
+        self.assertEqual(self.of(100, 100, 100, 1000), 130.0)
+        self.assertEqual(self.of(100, 100, 100, 100, 100, 200, 300), 220.0, "the second slowest counts, a tenth over")
+
+    def test_a_quarter_more_or_half_a_minute_whichever_is_longer(self):
+        self.assertEqual(self.of(400, 400), 500.0)
+        self.assertEqual(self.of(20, 20), 50.0)
+        self.assertEqual(self.of(120, 120), 150.0, "where the two meet")
+
+    def test_with_none_recorded_it_is_twice_the_reference_and_two_minutes_at_the_least(self):
+        for unit, s in lc.REFERENCE_BOOT_S.items():
+            u = lc.boot_usual({}, unit)
+            self.assertEqual((u["s"], u["n"]), (s, 0))
+            self.assertEqual(u["long"], 2 * s if s >= 120 else s + 120, unit)
+
+
+class AStartsTraceInTheHistory(unittest.TestCase):
+    U = "qwen38-inkling.service"
+
+    def test_a_run_is_recorded_once_and_the_newest_twelve_are_kept(self):
+        h = {}
+        for k in range(15):
+            lc.record_start(h, self.U, {"run": f"r{k}", "at": 1000 + k})
+            lc.record_start(h, self.U, {"run": f"r{k}", "at": 9000})       # the same activation met again
+        kept = h[f"{self.U}:starts"]
+        self.assertEqual([x["run"] for x in kept], [f"r{k}" for k in range(3, 15)])
+        self.assertEqual(kept[-1]["at"], 1014, "what it said first stays")
+        self.assertEqual(lc.last_start(h, self.U)["run"], "r14")
+
+    def test_the_newest_six_cuts_are_kept(self):
+        h = {}
+        for k in range(9):
+            lc.record_cut(h, self.U, {"run": f"r{k}", "at": k})
+        self.assertEqual([x["run"] for x in h[f"{self.U}:cuts"]], [f"r{k}" for k in range(3, 9)])
+        self.assertEqual(lc.last_cut(h, self.U)["run"], "r8")
+        self.assertEqual((lc.last_cut({}, self.U), lc.last_start({}, self.U)), (None, None))
+
+    def test_its_day_is_the_boxs(self):
+        at = time.mktime((2026, 11, 24, 16, 45, 0, 0, 0, -1))
+        self.assertEqual(lc.last_start({f"{self.U}:starts": [{"run": "a", "at": at}]}, self.U)["day"], "2026-11-24")
+
+    def test_only_a_dated_entry_counts(self):
+        junk = [None, 5, "x", [], {"run": "no date"}, {"run": "words", "at": "12"}, {"run": "ok", "at": 7.5}]
+        self.assertEqual(lc.last_start({f"{self.U}:starts": junk}, self.U)["run"], "ok")
+        for other in ({"at": 1}, "x", 3, None):
+            self.assertIsNone(lc.last_cut({f"{self.U}:cuts": other}, self.U))
+
+    def since(self, start, cut):
+        h = {}
+        if start:
+            h[f"{self.U}:starts"] = [start]
+        if cut:
+            h[f"{self.U}:cuts"] = [cut]
+        return lc.cut_since(h, self.U)
+
+    def test_the_last_start_is_the_one_that_ended_last(self):
+        cut = {"run": "c", "at": 200, "end": 300, "s": 100, "stage": "loading-weights"}
+        said = "stopped after 1 min 40 s while loading its weights"
+        self.assertEqual(self.since(None, cut), said)
+        self.assertIsNone(self.since({"run": "s", "at": 100, "end": 400}, cut), "it served after that one was cut")
+        self.assertIsNone(self.since({"run": "s", "at": 250, "end": 300}, cut))
+        self.assertEqual(self.since({"run": "s", "at": 100, "end": 299}, cut), said)
+        # without an end (an entry of another hand), when it began
+        self.assertEqual(self.since({"run": "s", "at": 199}, {k: v for k, v in cut.items() if k != "end"}), said)
+        self.assertIsNone(self.since({"run": "s", "at": 200}, {k: v for k, v in cut.items() if k != "end"}))
+        self.assertIsNone(self.since({"run": "s", "at": 1}, None))
+
+    def test_its_words(self):
+        self.assertEqual(lc.cut_words({"how": "failed", "s": 22, "stage": "capturing-graphs", "driver": "595.99.02"}),
+                         "failed after 22 s while capturing its CUDA graphs, NVIDIA driver 595.99.02")
+        self.assertEqual(lc.cut_words({"s": 453, "stage": "loading-weights", "still": True}),
+                         "stopped after 7 min 33 s while loading its weights, barely moving")
+        self.assertEqual(lc.cut_words({"stage": "a stage of tomorrow"}), "stopped after 0 s while starting")
+        self.assertEqual(set(lc.STATE_WORDS), set(lc.TRANSITIONAL) - {"stopping"}, "every state a start goes through has its words")
+
+
+class TheWindowsEdges(unittest.TestCase):
+    def at(self, *times):
+        return [{"t": float(t)} for t in times]
+
+    def test_it_begins_at_the_last_read_as_old_as_its_span(self):
+        s = self.at(0, 15, 30, 40, 50, 60)
+        self.assertEqual([x["t"] for x in lc.boot_window(s, 60.0, 30.0)], [30.0, 40.0, 50.0, 60.0], "exactly as old counts")
+        self.assertEqual([x["t"] for x in lc.boot_window(s, 61.0, 30.0)], [30.0, 40.0, 50.0, 60.0])
+        self.assertEqual([x["t"] for x in lc.boot_window(s, 60.0, 60.0)][0], 0.0)
+        self.assertEqual(lc.boot_window(s[1:], 60.0, 60.0), [], "15 s short of it")
+        self.assertEqual(lc.boot_window([], 60.0, 60.0), [])
+        self.assertEqual([x["t"] for x in lc.boot_window(self.at(0, 10), 30.0, 20.0)], [10.0], "the newest of all may be it")
+
+    def test_a_hole_of_twenty_seconds_is_bridged_and_a_longer_one_is_not(self):
+        hole = lc.STILL_HOLE_S
+        self.assertEqual(len(lc.boot_window(self.at(0, hole, 2 * hole), 2 * hole, 30.0)), 3)
+        self.assertEqual(lc.boot_window(self.at(0, hole + 1, 2 * hole), 2 * hole, 40.0), [])
+        # and since the last read
+        self.assertEqual(len(lc.boot_window(self.at(0, 10, 20), 20 + hole, 30.0)), 2)
+        self.assertEqual(lc.boot_window(self.at(0, 10, 20), 21 + hole, 30.0), [])
+
+
+class WhatCountsAsMoving(unittest.TestCase):
+    S = {"t": 0.0, "avail": 10, "read": 100, "written": 50, "own": 7, "gpu_mem": 3, "use": 0, "watts": 5.0, "line": "a"}
+
+    def moved(self, *changes):
+        return lc.boot_moved([{**self.S, **c} for c in changes])
+
+    def test_the_disk_is_what_was_read_and_written_between_the_two_ends(self):
+        self.assertEqual(self.moved({}, {"read": 130, "written": 54})["disk"], 34)
+        self.assertEqual(self.moved({}, {"read": 500}, {"read": 100, "written": 51})["disk"], 1)
+        self.assertEqual(self.moved({}, {})["disk"], 0)
+        self.assertIsNone(self.moved({}, {"read": 99})["disk"])
+        for end in (0, 1):
+            for key in ("read", "written"):
+                c = [{}, {}]
+                c[end] = {key: None}
+                self.assertIsNone(self.moved(*c)["disk"], (end, key))
+
+    def test_memory_is_the_most_it_moved_and_nothing_when_a_read_lacks_it(self):
+        for key, name in (("own", "own"), ("gpu_mem", "gpu_mem"), ("avail", "box")):
+            self.assertEqual(self.moved({key: 5}, {key: 90}, {key: 20})[name], 85)
+            self.assertIsNone(self.moved({key: 5}, {key: None}, {key: 20})[name])
+
+    def test_the_gpu_works_over_ten_percent_or_from_its_rest_watts(self):
+        self.assertEqual(self.moved({"use": lc.STILL_USE_PCT}, {"watts": lc.STILL_W - 0.1})["gpu"], "rest")
+        self.assertEqual(self.moved({}, {"use": lc.STILL_USE_PCT + 1})["gpu"], "work")
+        self.assertEqual(self.moved({}, {"watts": lc.STILL_W})["gpu"], "work")
+        self.assertIsNone(self.moved({}, {"use": None})["gpu"])
+        self.assertIsNone(self.moved({}, {"watts": None})["gpu"])
+
+    def test_a_line_that_came_and_went_changed(self):
+        self.assertFalse(self.moved({}, {})["line"])
+        self.assertTrue(self.moved({}, {"line": "b"}, {})["line"])
+        self.assertIsNone(self.moved({"line": None}, {"line": "b"})["line"])
+
+    STILL = {"disk": 0, "own": 0, "gpu_mem": 0, "box": 0, "gpu": "rest", "line": False}
+
+    def test_still_is_under_each_bound_and_all_read(self):
+        self.assertTrue(lc.boot_still(self.STILL))
+        for key in ("disk", "own", "gpu_mem"):
+            self.assertTrue(lc.boot_still({**self.STILL, key: lc.STILL_B - 1}), key)
+            self.assertFalse(lc.boot_still({**self.STILL, key: lc.STILL_B}), key)
+        self.assertTrue(lc.boot_still({**self.STILL, "box": lc.STILL_BOX_B - 1}))
+        self.assertFalse(lc.boot_still({**self.STILL, "box": lc.STILL_BOX_B}))
+        self.assertTrue(lc.boot_still({**self.STILL, "box": lc.STILL_BOX_B}, box=False), "another program's memory")
+        for key in self.STILL:
+            self.assertFalse(lc.boot_still({**self.STILL, key: None}), f"{key} unread")
+            self.assertFalse(lc.boot_still({**self.STILL, key: None}, box=False), f"{key} unread")
+        for key, value in (("gpu", "work"), ("line", True)):
+            self.assertFalse(lc.boot_still({**self.STILL, key: value}))
+
+    def test_the_gpu_at_rest_is_the_panels_own_bound(self):
+        self.assertEqual((lc.STILL_USE_PCT, lc.STILL_W), (10, 25.0))
+
+    def test_the_bounds_are_four_mebibytes_a_second_over_a_minute_and_a_gibibyte_of_the_box(self):
+        self.assertEqual((lc.STILL_S, lc.STILL_B // 2**20, lc.STILL_BOX_B, lc.STILL_HOLE_S), (60.0, 256, 2**30, 20.0))
+        self.assertEqual(round(lc.STILL_B / lc.STILL_S / 2**20, 2), 4.27)
+
+
+class TheRates(unittest.TestCase):
+    def row(self, t, **kw):
+        return {"t": float(t), "read": 0, "own": 0, "avail": 0, **kw}
+
+    def test_over_the_last_twenty_seconds_alone(self):
+        rows = [self.row(t, read=10**9 * t if t <= 20 else 10**9 * 20 + 10**6 * (t - 20), own=0) for t in range(0, 41, 4)]
+        self.assertEqual(lc.boot_rates(rows, 40.0)["read"], 1e6, "not the 1 GB/s of before")
+
+    def test_none_before_they_cover_it_and_from_counters_that_went_back(self):
+        self.assertEqual(lc.boot_rates([self.row(0)], 25.0), {"read": None, "memory": None})
+        self.assertEqual(lc.boot_rates([self.row(10), self.row(20)], 20.0)["read"], None, "ten seconds of reads")
+        self.assertEqual(lc.boot_rates([self.row(5, read=9), self.row(5, read=10)], 25.0), {"read": None, "memory": None})
+        for between in (50, 150):
+            rows = [self.row(0, read=100), self.row(10, read=between), self.row(20, read=99)]
+            self.assertIsNone(lc.boot_rates(rows, 20.0)["read"])
+        self.assertEqual(lc.boot_rates([self.row(0, read=100), self.row(20, read=100)], 20.0)["read"], 0.0)
+        for end in (0, 1):
+            rows = [self.row(0), self.row(20)]
+            rows[end]["read"] = None
+            self.assertIsNone(lc.boot_rates(rows, 20.0)["read"])
+
+    def test_memory_is_what_the_lane_gained_then_what_the_box_lost(self):
+        own = [0, 100, 40, 90]                     # gained 100, gave back 60, gained 50
+        rows = [self.row(t, own=o, avail=-999 * t) for t, o in zip((0, 10, 15, 20), own)]
+        self.assertEqual(lc.boot_rates(rows, 20.0)["memory"], 150 / 20)
+        rows[2]["own"] = None
+        self.assertEqual(lc.boot_rates(rows, 20.0)["memory"], 999.0, "its own unknown in one read: the box's")
+        rows[1]["avail"] = None
+        self.assertIsNone(lc.boot_rates(rows, 20.0)["memory"])
+
+    def test_the_pace_begins_at_half_a_megabyte_a_second(self):
+        self.assertEqual(lc.boot_pace({"read": 5e5}, 10**9), 2000)
+        self.assertIsNone(lc.boot_pace({"read": 4.99e5}, 10**9))
+        self.assertEqual(lc.boot_pace({"read": None, "memory": 1e6}, 10**9), 1000)
+        self.assertIsNone(lc.boot_pace({}, 10**9))
+
+
+class TheWatchAtItsEdges(unittest.TestCase):
+    USUAL = {"s": 232.0, "n": 5, "long": 290.0}
+
+    def sample(self, t, **kw):
+        return {"t": float(t), "avail": 0, "read": 0, "written": 0, "own": 0, "gpu_mem": 0, "use": 0, "watts": 5.0, "line": 1, **kw}
+
+    def go(self, watch, t, state="loading-weights", elapsed=None, fault=True, **kw):
+        return lc.boot_watch(watch, self.sample(t, **kw), state=state, elapsed=elapsed, usual=self.USUAL, fault=fault)
+
+    def test_still_is_said_once_a_minute_is_covered_and_counts_from_its_beginning(self):
+        watch, said = {}, {}
+        for t in range(100, 200, 2):
+            said[t] = self.go(watch, t)
+        self.assertEqual((said[158]["level"], said[158]["still_s"]), ("normal", None))
+        self.assertEqual((said[160]["level"], said[160]["still_s"]), ("still", 60))
+        self.assertEqual(said[190]["still_s"], 90)
+
+    def test_a_new_stage_starts_again(self):
+        watch = {}
+        for t in range(0, 70, 2):
+            self.go(watch, t)
+        self.assertEqual(self.go(watch, 70)["level"], "still")
+        out = self.go(watch, 72, state="loading-draft")
+        self.assertEqual((out["level"], out["still_s"]), ("normal", None))
+        self.assertEqual(len(watch["samples"]), 1, "what did not move before says nothing of the draft")
+        for t in range(74, 132, 2):
+            self.assertEqual(self.go(watch, t, state="loading-draft")["level"], "normal")
+        self.assertEqual(self.go(watch, 132, state="loading-draft")["level"], "still")
+
+    def test_long_is_past_its_usual_not_at_it(self):
+        for elapsed, level in ((290.0, "normal"), (290.1, "long"), (None, "normal")):
+            self.assertEqual(self.go({}, 0, state="capturing-graphs", elapsed=elapsed)["level"], level)
+        held = lc.boot_watch({}, self.sample(0), state="starting", elapsed=9999.0, usual=self.USUAL, held=True)
+        self.assertEqual(held["level"], "normal", "the guard's wait is said as one")
+
+    def test_still_needs_a_fault_or_its_usual_time_past(self):
+        for fault, elapsed, level in ((False, 289.0, "normal"), (True, 10.0, "still"), (False, 291.0, "still")):
+            watch = {}
+            for t in range(0, 62, 2):
+                out = self.go(watch, t, fault=fault, elapsed=elapsed)
+            self.assertEqual(out["level"], level, (fault, elapsed))
+
+    def test_what_moved_is_said_of_the_weights_alone(self):
+        for state, want in (("loading-weights", 0), ("loading-draft", 0), ("capturing-graphs", None)):
+            watch = {}
+            for t in range(0, 62, 2):
+                out = self.go(watch, t, state=state)
+            self.assertEqual(out["moved"]["own"], want, state)
+
+    def test_the_reads_kept_cover_the_window_and_no_more(self):
+        watch = {}
+        for t in range(0, 600, 2):
+            self.go(watch, t)
+        times = [s["t"] for s in watch["samples"]]
+        self.assertLessEqual(times[0], 598 - lc.STILL_S)
+        self.assertGreaterEqual(times[0], 598 - lc.STILL_S - lc.STILL_HOLE_S - 2, "and none of its first minutes")
+        self.assertGreaterEqual(times[1], 598 - lc.STILL_S - lc.STILL_HOLE_S)
+        # two reads far apart: both are kept, the older one is what the window begins at
+        watch = {}
+        for t in (0, 1000):
+            self.go(watch, t)
+        self.assertEqual(len(watch["samples"]), 2)
+        watch = {}
+        for t in (0, 5, 1000):
+            self.go(watch, t)
+        self.assertEqual([s["t"] for s in watch["samples"]], [5.0, 1000.0])
+
+
+class TheClockAtItsEdges(unittest.TestCase):
+    def reads(self, n=12, **kw):
+        return [{"t": 3.0 * k, "mhz": 942, "max_mhz": 3000, "watts": 5.0, "use": 1, "reasons": 0, **kw} for k in range(n)]
+
+    def held(self, reads, busy="loading", since=0.0, now=33.0):
+        return lc.gpu_held(reads, now, busy=busy, since=since)
+
+    def test_half_a_minute_of_it_and_no_less(self):
+        self.assertIsNotNone(self.held(self.reads(), since=3.0), "thirty seconds in")
+        self.assertIsNone(self.held(self.reads(), since=3.1))
+        self.assertIsNone(self.held(self.reads(), since=None))
+
+    def test_two_reads_that_cover_it_are_enough(self):
+        two = [self.reads(1)[0], {**self.reads(1)[0], "t": 15.0}]
+        self.assertIsNotNone(self.held(two, now=30.0))
+        self.assertIsNone(self.held(two[:1], now=30.0), "one is not")
+
+    def test_forty_percent_of_its_maximum_or_1200_mhz_with_none(self):
+        self.assertIsNotNone(self.held(self.reads(mhz=1199)))
+        self.assertIsNone(self.held(self.reads(mhz=1200)), "40 % of 3,000")
+        self.assertIsNotNone(self.held(self.reads(mhz=1199, max_mhz=None)))
+        self.assertIsNone(self.held(self.reads(mhz=1200, max_mhz=None)))
+        self.assertIsNotNone(self.held(self.reads(mhz=1300, max_mhz=4000)), "40 % of its own maximum")
+
+    def test_serving_counts_at_half_its_use_and_seven_watts(self):
+        self.assertIsNotNone(self.held(self.reads(use=50, watts=7.0), busy="serving"))
+        for low in ({"use": 49, "watts": 7.0}, {"use": 50, "watts": 6.9}, {"use": None, "watts": 9.0}, {"use": 96, "watts": None}):
+            self.assertIsNone(self.held(self.reads(**low), busy="serving"), low)
+        self.assertIsNotNone(self.held(self.reads(use=0, watts=4.0)), "a lane that loads holds its GPU at rest")
+
+    def test_what_it_says(self):
+        reads = self.reads()
+        reads[-1].update(mhz=936, watts=9.5, reasons=0x400, max_mhz=None)
+        reads[-2].update(reasons=0x20, watts=None)
+        self.assertEqual(self.held(reads), {"mhz": 942, "max_mhz": 3000, "watts": 9.5, "reasons": 0x420})
+        self.assertIsNone(self.held(self.reads(watts=None))["watts"])
+        self.assertEqual(self.held(self.reads(reasons=None))["reasons"], 0)
+
+    def test_each_bit_by_its_name(self):
+        names = ["idle", "applications clocks setting", "software power cap", "hardware slowdown", "sync boost",
+                 "software thermal slowdown", "hardware thermal slowdown", "hardware power brake", "display clock setting",
+                 "board limit policy (0x200)", "reliability policy (0x400)"]
+        for k, name in enumerate(names):
+            self.assertEqual(lc.clock_reasons(1 << k), [name])
+        self.assertEqual(lc.clock_reasons((1 << 11) - 1), names)
+        self.assertEqual(lc.clock_reasons(0x1800), ["a reason with no name known (0x1800)"])
+        self.assertEqual(lc.clock_limits(0x7, True), ["applications clocks setting"], "idle and the power cap, at rest only")
+        self.assertEqual(lc.clock_limits(0x5, False), ["idle", "software power cap"])
+
+
+class TheWordsAtTheirEdges(unittest.TestCase):
+    def test_durations(self):
+        for s, said in ((-5, "0 s"), (0, "0 s"), (89, "89 s"), (89.4, "89 s"), (90, "1 min 30 s"), (119.6, "2 min 00 s"),
+                        (3599, "59 min 59 s"), (3600, "1 h 00"), (3661, "1 h 01"), (7140, "1 h 59"), (7325, "2 h 02")):
+            self.assertEqual(lc.dur_words(s), said, s)
+
+    def test_the_clock_held_in_a_sentence(self):
+        h = {"mhz": 1011, "max_mhz": 3003, "watts": 5.6, "reasons": 0x420}
+        self.assertEqual(lc.held_words(h, "this lane loads"), "The GPU's clock is held at 1,011 MHz of 3,003, 6 W, while this lane "
+                         "loads; the driver says what limits it: software thermal slowdown, reliability policy (0x400).")
+
+    def causes(self, **kw):
+        base = dict(held=None, driver=None, kernel=None, last=None, smi=None, foreign=[], xid=None, refused=0, disk=None)
+        return lc.boot_causes(**{**base, **kw})
+
+    def test_one_and_several(self):
+        self.assertIn("logged 1 Xid error since", self.causes(xid={"n": 1, "last": "x"})[0])
+        self.assertIn("logged 2 Xid errors since", self.causes(xid={"n": 2, "last": "x"})[0])
+        self.assertIn("refused 1 allocation since", self.causes(refused=1)[0])
+        self.assertIn("refused 2 allocations since", self.causes(refused=2)[0])
+        self.assertEqual(self.causes(xid={"n": 0, "last": None}), [])
+
+    def test_a_program_with_no_name_and_its_gigabytes(self):
+        self.assertEqual(self.causes(foreign=[{"name": "", "pid": 9, "bytes": 2_449_999_999}]),
+                         ["A program (pid 9) holds 2.4 GB of GPU memory and is not this lane's."])
+
+    def test_the_driver_and_the_kernel_each_when_both_are_known(self):
+        last = {"driver": "1.0", "kernel": "6.1", "day": "2026-11-24"}
+        self.assertEqual(self.causes(driver="2.0", kernel="6.1", last=last),
+                         ["The NVIDIA driver is 2.0; this lane last started under 1.0, on 2026-11-24."])
+        self.assertEqual(self.causes(driver="1.0", kernel="6.2", last=last),
+                         ["The kernel is 6.2; this lane last started under 6.1, on 2026-11-24."])
+        for last in ({"driver": None, "kernel": None, "day": "x"}, {"day": "x"}):
+            self.assertEqual(self.causes(driver="2.0", kernel="6.2", last=last), [])
+
+    def todo(self, **kw):
+        return lc.boot_todo(**{**dict(held=None, driver="2.0", kernel="6.1", last={"driver": "1.0", "kernel": "6.1"}), **kw})
+
+    def test_going_back_is_proposed_for_a_driver_that_changed_and_says_what_else_did(self):
+        one, both = "the one thing read here that changed", "it and the kernel are what changed"
+        self.assertIn(one, self.todo()[1])
+        self.assertIn(both, self.todo(kernel="6.2")[1])
+        self.assertIn(one, self.todo(kernel=None)[1], "a kernel not read is not one that changed")
+        self.assertIn(one, self.todo(last={"driver": "1.0"})[1])
+        for none in ({"driver": "1.0"}, {"driver": None}, {"last": None}, {"last": {"driver": None, "kernel": "6.0"}}):
+            self.assertEqual(len(self.todo(**none)), 1, none)
+        self.assertEqual(len(self.todo(held={"mhz": 942})), 3)
+        self.assertIn("cut its power", self.todo(driver="1.0", held={"mhz": 942})[1])
 
 
 if __name__ == "__main__":
