@@ -1569,6 +1569,7 @@ _effort_move_logged = _LoggedOnce()
 _model_rename_logged = _LoggedOnce()
 _effort_off_logged = _LoggedOnce()
 _unread_logged = _LoggedOnce()
+_schema_mend_logged = _LoggedOnce()
 
 
 def _prune_patterns(node, dropped, depth=0, abandoned=None):
@@ -2115,6 +2116,87 @@ def sanitize_tool_schemas(body, path):
     if not dropped:
         return body, []
     return rewritten(j), dropped
+
+
+# And what its check_schema (Draft 2020-12, whatever draft a schema names) refuses of the schemas that other
+# drafts and other languages write, each a 400 to every request of the session (v6.63): an array of schemas
+# under items (draft 7's tuple, what zod writes of z.tuple), a boolean exclusiveMinimum or exclusiveMaximum
+# (OpenAPI 3.0), a null required or properties (a nil slice or map of Go's), a required on the property
+# itself (draft 3). Each is written in 2020-12's words, its meaning kept; a schema 2020-12 takes is never
+# touched, and its body goes on byte for byte (the prefix cache reads the tools first).
+SCHEMA_MARKS = re.compile(rb'"items"\s*:\s*\[|"exclusiveM(?:in|ax)imum"\s*:\s*(?:true|false)'
+                          rb'|"required"\s*:\s*(?:null|true|false)|"properties"\s*:\s*null')
+SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas")
+SCHEMA_LISTS = ("prefixItems", "anyOf", "oneOf", "allOf")
+SCHEMA_ONES = ("items", "additionalItems", "additionalProperties", "not", "if", "then", "else", "contains",
+               "propertyNames", "unevaluatedItems", "unevaluatedProperties")
+
+
+def _mend_schema(node, mended, depth=0):
+    """Write one schema, and those inside it, in 2020-12's words, in place. Only where a schema stands: a
+    property may be named items or required, and a default or an enum holds data."""
+    if not isinstance(node, dict) or depth > 48:
+        return
+    if isinstance(node.get("items"), list) and "prefixItems" not in node:
+        new = {}
+        for k, v in node.items():
+            if k == "items":
+                if v:
+                    new["prefixItems"] = v
+            elif k == "additionalItems":
+                new["items"] = v            # what follows the tuple, whose word is items there
+            else:
+                new[k] = v
+        node.clear()
+        node.update(new)
+        mended.add("items")
+    for word, bound in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
+        if isinstance(node.get(word), bool):
+            limit = node.get(bound)
+            if node[word] and isinstance(limit, (int, float)) and not isinstance(limit, bool):
+                node[word] = node.pop(bound)
+            else:
+                del node[word]              # false, or true of no bound: no limit of its own
+            mended.add(word)
+    if "required" in node and (node["required"] is None or isinstance(node["required"], bool)):
+        del node["required"]                # a property's own, true, was read by the schema that holds it
+        mended.add("required")
+    if "properties" in node and node["properties"] is None:
+        node["properties"] = {}
+        mended.add("properties")
+    props = node.get("properties")
+    if isinstance(props, dict):
+        named = [name for name, sub in props.items() if isinstance(sub, dict) and sub.get("required") is True]
+        have = node.get("required", [])
+        if named and isinstance(have, list):
+            node["required"] = have + [name for name in named if name not in have]
+    for key in SCHEMA_MAPS:
+        if isinstance(node.get(key), dict):
+            for sub in node[key].values():
+                _mend_schema(sub, mended, depth + 1)
+    for key in SCHEMA_LISTS:
+        if isinstance(node.get(key), list):
+            for sub in node[key]:
+                _mend_schema(sub, mended, depth + 1)
+    for key in SCHEMA_ONES:
+        _mend_schema(node.get(key), mended, depth + 1)
+
+
+def mend_tool_schemas(body, path):
+    """(the body to forward, the words mended in its tools' schemas). The same bytes for a body with none
+    of the marks, unparsed, and for one whose schemas need none of it."""
+    if not body or not path.startswith("/v1/") or not SCHEMA_MARKS.search(body):
+        return body, ()
+    try:
+        j = json.loads(body)
+    except Exception:
+        return body, ()
+    if not isinstance(j, dict):
+        return body, ()
+    mended = set()
+    for schema in _tool_param_schemas(j):
+        _mend_schema(schema, mended)
+    return (rewritten(j), tuple(sorted(mended))) if mended else (body, ())
 
 
 def _image_dims(raw):
@@ -7877,6 +7959,11 @@ class H(BaseHTTPRequestHandler):
         if self._sampling_refused(body):
             return
         body, dropped = sanitize_tool_schemas(body, self.path)
+        body, mended = mend_tool_schemas(body, self.path)
+        for word in mended:                 # once per word, not per request
+            if _schema_mend_logged.first(word):
+                log(f"{self._peer} tool schema: '{word}' written as JSON Schema 2020-12 takes it (the engine would 400 the "
+                    f"request otherwise)")
         body, moved_effort, dropped_effort = route_reasoning_effort(body, self.path)
         if moved_effort and _effort_move_logged.first(moved_effort):   # once per level, not per request
             shown = repr(moved_effort[:40]) + ("..." if len(moved_effort) > 40 else "")
