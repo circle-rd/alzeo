@@ -66,6 +66,25 @@ refused, where its weights were downloaded again under the mount point. An insta
 refused with their names. An engine still loading is waited for, not started over. sudo's timestamp lasts as long as the run,
 whose downloads outlast it. get.sh says what git said, never a password; the preflight reads its numbers in no locale.
 
+**The proxy takes what real clients send (v6.63)**, each case met with the client itself against a stand-in engine:
+- A stream's keepalive has the shape of its route. A chat stream's had an empty `choices`, and the commonest loop there is,
+  `chunk.choices[0].delta.content`, raised an IndexError once the first token took more than 10 s; inside `/v1/responses` it
+  raised in openai-python's `.stream()` and read as an error in the AI SDK.
+- A PDF no longer ends a Claude Code session. Its Read tool sends one as a `document` block SGLang refuses, at that turn and at
+  every one after it, `/compact` included: the model is told in the block's place how to read the file. An image is the same on
+  the lanes that read text only; what the person sends in this turn is still the engine's to refuse, in its own words.
+- A tool schema of another draft no longer ends a session (tuples, boolean `exclusiveMinimum`, a null `required` or
+  `properties`, a `required` on the property): it is written in 2020-12's words, and one the engine takes goes on byte for byte.
+- The Responses API gets its lane's window: a prompt was judged a token a byte, and Codex refused past about 200,000 tokens on
+  the 27B's 1M; it is counted by the engine.
+- A body sent in chunks is read, HTTP/1.0 clients (nginx's default, ab) get no chunks, `HEAD` works, another method is a 405.
+- A key in `x-api-key` works, and a refused key, a base URL set wrong, a box with no lane and a port at its ceiling each say what
+  is wrong and what to do; the engine's own words of a 503 are passed on, its key never.
+- An engine silent for an hour ends an OpenAI stream with its error and a cut, where it ended as a whole empty answer. Durations
+  are counted on the monotonic clock. With no descriptor left, accept() waits and says so, and the unit has 65,536.
+- `claude-local` says what the proxy says, pi keeps the tokens OpenCode 2's config says, and the speech server no longer loses
+  the connection after a body it did not read.
+
 **Two halves that read the same thing read it the same**, each pair found by running both ends. "Is this checkpoint whole?"
 has one answer in lanes.sh, the cockpit and ckpt-fetch.py, held on the layout of every repository pinned: since v1.52.0 a
 whole MiniMax-H3 partition or Qwen-Image 2.1 Turbo read as missing at every update, which then left their lane's runtime and
