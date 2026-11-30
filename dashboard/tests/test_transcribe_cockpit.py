@@ -350,6 +350,35 @@ class ItsContainerIsInTheUnitsTable(Base):
         self.assertTrue(blocked and "outside systemd" in blocked[0], blocked)
 
 
+class ItsStartShowsTheStagesItsEngineCounts(Base):
+    """The page draws a start as done stages of a list (now.js, lanes.js): the list of a llama.cpp lane was SGLang's, one
+    stage longer, with a graph capture llama.cpp does not do, and the transcribe lane showed a draft done that it has not
+    (found in an audit, 2026-11-30). At every line of the recorded boot, what is done begins the list."""
+
+    def test_what_is_done_begins_the_list_at_every_line_of_a_boot(self):
+        lc = self.ck.lc
+        unsloth = "qwen38-flash-unsloth.service"
+        kept = (self.ck.llamacpp_engine_state, self.ck.transcribe_engine_state, self.ck.FLASH_UNSLOTH_UNIT_PATH)
+        self.addCleanup(lambda: [setattr(self.ck, k, v) for k, v in zip(
+            ("llamacpp_engine_state", "transcribe_engine_state", "FLASH_UNSLOTH_UNIT_PATH"), kept)])
+        self.ck.FLASH_UNSLOTH_UNIT_PATH = self.box / U          # (any file: installed)
+        self.ck.run = lambda argv, **kw: ""
+        ended = {}
+        for k in range(len(BOOT) + 1):
+            boot = lc.parse_llamacpp_boot_log(BOOT[:k])
+            state = lambda unit, **kw: ({"state": "warming-up"}, boot, True)          # noqa: E731
+            self.ck.llamacpp_engine_state = self.ck.transcribe_engine_state = state
+            out = self.ck.collect_lifecycle()
+            engines = out.get("data", out)["engines"]
+            for unit in (unsloth, U):
+                stages, done = engines[unit]["stages"], engines[unit]["stage_done"]
+                self.assertEqual(done, stages[:len(done)], (unit, k, BOOT[max(k - 1, 0)]))
+                ended[unit] = (len(done), stages)
+        self.assertEqual({u: n == len(stages) for u, (n, stages) in ended.items()}, {unsloth: True, U: True})
+        self.assertIn("loading-draft", ended[unsloth][1])
+        self.assertNotIn("loading-draft", ended[U][1], "the transcribe lane has no draft")
+
+
 class ItsAddressIsWhatThePageOffers(Base):
     """The api collector carries the lane's own address (its unit's bind and port) so the page can
     offer it while the lane serves; no key leaves the unit (review of v1.53.0, 2026-11-19)."""

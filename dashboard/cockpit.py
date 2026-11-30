@@ -4003,15 +4003,16 @@ def collect_lifecycle():
             served_target = target if st["state"] in ("ready", "degraded") else None
         else:
             served_target = ("image-turbo" if served == IMAGE_TURBO_MODEL else "image") if served else None
+        stages = (lc.VIDEO_STAGES if is_video else lc.IMAGE_STAGES if is_image else lc.KOLIBRI_STAGES if is_kolibri
+                  else lc.NEMOTRON_STAGES if is_nemotron else lc.LLAMACPP_STAGES if is_llamacpp
+                  else lc.TRANSCRIBE_STAGES if is_transcribe else lc.STAGES)
         engines[unit] = {"state": st["state"],
                          **configured,
                          "served_target": served_target,
-                         "stage_done": boot.get("done", []),
+                         "stage_done": [s for s in boot.get("done", []) if s in stages],
                          # which stage list this engine walks, and what it is loading
                          # now: the UI draws each from here rather than assuming
-                          "stages": list(lc.VIDEO_STAGES if is_video else lc.IMAGE_STAGES if is_image
-                                         else lc.KOLIBRI_STAGES if is_kolibri
-                                         else lc.NEMOTRON_STAGES if is_nemotron else lc.STAGES),
+                          "stages": list(stages),
                           "detail": boot.get("detail", ""),
                           "kind": "video" if is_video else "image" if is_image else "text",
                          # systemd's own word for how the last run ended: "timeout" is a

@@ -281,6 +281,7 @@ def parse_flash_local_boot_log(lines: list[str]) -> dict:
 # Its /health answers 503 until "model loaded" and 200 after (its server-http.cpp). It writes no progress through the
 # weights, so the stage says which file is read and the bar the time, from the lane's usual boot.
 LLAMACPP_STAGES = ("init", "loading-weights", "loading-draft", "allocating-kv", "warming-up")
+TRANSCRIBE_STAGES = tuple(s for s in LLAMACPP_STAGES if s != "loading-draft")   # the same server, with no draft
 LLAMACPP_MARKERS = [
     # (substring, stage it opens, what is being done while that line is the latest)
     ("llama_server: initializing", "init", "starting llama.cpp"),
