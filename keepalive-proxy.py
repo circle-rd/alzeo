@@ -2453,6 +2453,52 @@ RESPONSES_MEDIA_PARTS = {"input_image": ("image_url", "image_url"), "input_file"
                          "input_audio": ("input_audio", "input_audio")}
 
 
+# A /v1/responses prompt is counted as its JSON text (v6.63): the engine's count routes take no input items,
+# and judged by its size it was a token a byte where a wedge is possible. On the 27B's 1M window a Codex
+# session of 820 kB, about 200,000 tokens, read "about ~820044 tokens" and was refused, where 2.5 MB of the
+# same text passed on /v1/chat/completions (Codex 0.144.4 and a fake engine, 2026-11-30). The text is an
+# upper count of the prompt: JSON writes a newline and a quote in two characters and names every field,
+# the template writes a few marks around an item; what it writes around the tools, more than their JSON
+# holds, is counted by their JSON twice, and what it adds by itself by these.
+RESPONSES_OVERHEAD = 1024               # the template's own words: the tools' instructions, the turn it opens
+RESPONSES_ITEM = 8                      # its marks around one item
+
+
+def _responses_media_tokens(kind, payload):
+    """What a /v1/responses media part costs, as _media_tokens prices a block of its kind."""
+    if isinstance(payload, dict):
+        payload = payload.get("url") or payload.get("data")
+    if kind != "image_url" or not isinstance(payload, str):
+        return _media_tokens({"type": kind})
+    # SGLang takes a bare base64 string as an image too: its header is read the same way
+    url = payload if payload.startswith("data:") or "://" in payload else "data:;base64," + payload
+    return _media_tokens({"type": kind, "image_url": {"url": url}})
+
+
+def responses_text(j, media):
+    """A /v1/responses request's prompt as one text for the engine to count, its media priced into media[0]
+    and left out, with what the template adds; None when the engine holds a part of it (an earlier
+    response, an item by its id)."""
+    items = j.get("input")
+    if items is None or j.get("previous_response_id") or j.get("conversation") \
+            or any(isinstance(i, dict) and i.get("type") == "item_reference" for i in (items if isinstance(items, list) else ())):
+        return None
+
+    def strip(v):
+        if isinstance(v, list):
+            return [strip(x) for x in v]
+        if not isinstance(v, dict):
+            return v
+        kind, field = RESPONSES_MEDIA_PARTS.get(v["type"], (None, None)) if isinstance(v.get("type"), str) else (None, None)
+        if kind:
+            media[0] += _responses_media_tokens(kind, v.get(field))
+            return {"type": v["type"]}
+        return {k: strip(x) for k, x in v.items()}
+    media[0] += RESPONSES_OVERHEAD + RESPONSES_ITEM * (len(items) if isinstance(items, list) else 1)
+    parts = [strip(j[k]) for k in ("instructions", "input", "tools", "tools") if j.get(k) is not None]
+    return json.dumps(parts, ensure_ascii=False)
+
+
 def uncountable_media(body, path):
     """(tokens, bytes): what the media of a /v1/responses or /generate body cost, by
     _media_tokens, and how many bytes of the body their payloads are. (0, 0) for any other."""
@@ -2581,6 +2627,10 @@ def tokenize_count(body, path):
                 req["tools"] = j["tools"]
         elif isinstance(j.get("prompt"), (str, list)):
             req["prompt"] = j["prompt"]
+        elif path.split("?")[0] == "/v1/responses":
+            req["prompt"] = responses_text(j, media)
+            if req["prompt"] is None:
+                return None
         elif (path.split("?")[0] == "/generate"
               and not any(j.get(k) for k in ("image_data", "video_data", "audio_data"))):
             # The native shape (2026-10-16): judged by its size alone, a body of digits went
