@@ -757,6 +757,21 @@ class ReadRoutes(Base):
                           ("weights", "/home/u/.cache/huggingface/hub/models--x")])
         self.assertIn(["bash", str(REPO / "uninstall.sh"), "--list"], self.box.calls)
 
+    def test_the_inventory_lists_every_kind_of_row_the_script_prints(self):
+        """Nine of its twenty-one kinds were read: the lanes' runtimes, the flash lanes' tables and the diffusion
+        caches, what takes the most room after the weights, were dropped (discussion 78, 2026-11-30)."""
+        text = (REPO / "uninstall.sh").read_text()
+        printed = set(re.findall(r'echo "  ([a-z-]+) +',
+                                 text[text.index('echo "── Inventory'):text.index('echo "──"\n')]))
+        self.assertGreaterEqual(len(printed), 21, printed)
+        self.box.table = {"uninstall.sh --list": "".join(f"  {k:<9} what of {k}\n" for k in sorted(printed))}
+        try:
+            st, body = self.get("/api/inventory", self.login())
+        finally:
+            self.box.table = {}
+        self.assertEqual((st, [i["kind"] for i in body["items"]]), (200, sorted(printed)))
+        self.assertEqual(set(self.cp.INVENTORY_KINDS), printed)      # none it would read and nothing prints
+
     def test_only_allowlisted_log_sources_are_readable(self):
         """The name comes from the URL. Anything not on the list is a 404, so a
         URL can never name a journal unit or a container of its own choosing."""

@@ -222,6 +222,22 @@ class LibrarysEngineImagesFitTheirPanel(unittest.TestCase):
         self.assertTrue(breaks, "no rule at every width lets the image's name break anywhere")
 
 
+class TheInventorysNamesFitTheirPanel(unittest.TestCase):
+    """An image's row of "What this repo installed" gives each of its names since v1.59.1 (discussion 78), a digest among
+    them: one word of 88 characters, which would push the table past its panel behind a scroll nothing shows."""
+
+    def test_the_names_of_an_image_break_anywhere(self):
+        what = "qwen38-pinned:27b-e3a4f06001a2 lmsysorg/sglang@sha256:" + "e3" * 32 + " (36.5GB)"
+        r = run(self, r"""
+        __fetch = async (url, init) => url.startsWith('/api/inventory') ? __response(200, {items: [{kind: 'image', what: %s}]})
+          : new Promise(() => {});
+        await scanInventory();
+        report([...$('inv-table').tBodies[0].rows[0].cells].map(c => ({text: c.textContent, cls: c.className})));
+        """ % json.dumps(what))
+        self.assertEqual([c["text"] for c in r], ["image", what])
+        self.assertIn("brk", r[1]["cls"].split())
+
+
 class LibrarysSizesKeepTheirUnit(unittest.TestCase):
     """Library's Size and On disk columns, squeezed on a desk screen, laid "73.4" over "GiB": a
     size read as two values (found in the cockpit's test session, 2026-10-15, in the checkpoints

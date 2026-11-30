@@ -7361,6 +7361,12 @@ def disk_rows(caches: list, runtimes: list) -> list[dict]:
 
 
 DIFFUSION_UNITS = ("qwen38-image.service", "qwen38-image-h3.service", "qwen38-video.service")
+# The kinds of row uninstall.sh --list prints, for "What this repo installed" (GET /api/inventory). Nine were named of
+# its twenty-one: the runtimes, the tables and the diffusion caches, what takes the most room after the weights, showed
+# nowhere in a panel that says it is the inventory (found with discussion 78, 2026-11-30).
+INVENTORY_KINDS = ("unit", "drop-ins", "sudoers", "wrapper", "runtime", "weights", "backup", "config", "record", "legacy",
+                   "pair", "marker", "setting", "launcher", "kept", "opencode", "image", "ple-file", "table", "spill",
+                   "cache")
 # Library's runtimes and disks, apart from the registry's scan: they walk the venvs (hundreds of thousands of files,
 # 1.75 s on the reference box) and ask docker, which every Delete's plan, rescanning the registry, did again under its
 # lock (code review of v1.51.0). Read by Library's view only, kept STORAGE_TTL.
@@ -8189,9 +8195,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             items = []
             for line in out.splitlines():
                 m = re.match(r"\s{2}(\S+)\s+(.*)", line)
-                if m and m.group(1) in ("unit", "drop-ins", "backup", "config",
-                                        "legacy", "launcher", "image",
-                                        "weights", "ple-file"):
+                if m and m.group(1) in INVENTORY_KINDS:
                     items.append({"kind": m.group(1), "what": m.group(2)})
             return self.send_json({"items": items})
         if path.startswith("/api/logs/"):
