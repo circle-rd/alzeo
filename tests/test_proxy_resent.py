@@ -191,7 +191,7 @@ class OnlyAClientThatLeftBeforeAnyAnswerCounts(unittest.TestCase):
     def gave_up(self, outcome, first=None):
         self.mod._GAVE_UP.clear()
         handler = type("H", (), {})()
-        handler._prompt_fp, handler._first, handler._t0 = "f" * 16, first, time.time() - 600
+        handler._prompt_fp, handler._first, handler._t0 = "f" * 16, first, time.monotonic() - 600
         self.mod.H._note_gave_up(handler, outcome)
         return bool(self.mod._GAVE_UP)
 
