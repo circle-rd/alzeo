@@ -98,7 +98,7 @@ class TheFileThatWinsIsEditedToo(unittest.TestCase):
 
     def test_the_fit_reads_it_as_a_file_of_its_own(self):
         text = (REPO / "oc-fit-limits.py").read_text()
-        self.assertIn('("user", Path.home() / ".config/opencode/opencode.jsonc")', text)
+        self.assertIn('*(("user", p) for p in shadow_config())', text)
         self.assertIn('"OC_ONE_FILE": "1"', text)
         h = Home(block(1, 1), block(2, 2))
         self.assertEqual(h.run("oc-merge-limits.py", h.json, "qwen38", "qwen3.8-27b", 548000, 32000, OC_ONE_FILE="1").returncode, 0)

@@ -307,7 +307,7 @@ class SudosTimestampLastsAsLongAsTheRun(Tmp):
 class AnInstallBesideALaneStartedByHand(Tmp):
     """The image lane is restarted to run new files (v1.40.6), but not under a run that says it starts and stops none."""
     TEXT = (REPO / "install-image.sh").read_text()
-    BLOCK = TEXT[TEXT.index('  if [ "$SMOKE" -eq 0 ] && [ -n "${QWEN38_KEEPS_SERVING:-}" ]'):]
+    BLOCK = TEXT[TEXT.index('  if [ "$SMOKE" -eq 0 ] && lane_serves_older "$UNIT" "${LANE_FILES[@]}"; then'):]
     BLOCK = BLOCK[:BLOCK.index("\n  fi\n") + 6]
 
     def run_block(self, **env):

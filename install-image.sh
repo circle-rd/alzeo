@@ -241,11 +241,11 @@ install_service(){
   # A serving image lane restarts to run them (Hasan, 2026-10-30, v1.40.6): about 70 s, and an image being made
   # then is lost. Its own sockets' filter came in with a unit, which a lane that kept serving never read. The
   # video lane, 12 to 15 min to boot, keeps its NOTE.
-  if [ "$SMOKE" -eq 0 ] && [ -n "${QWEN38_KEEPS_SERVING:-}" ] && lane_serves_older "$UNIT" "${LANE_FILES[@]}"; then
-    echo "NOTE: the image lane, started by hand, goes on serving with the files it started with: its next start takes the new ones"
-  elif [ "$SMOKE" -eq 0 ] && lane_serves_older "$UNIT" "${LANE_FILES[@]}"; then
-    echo "the image lane serves older files than the ones installed now (its unit, its runtime or its start scripts): restarting it (about 70 s)"
-    sudo systemctl restart "$UNIT" \
+  if [ "$SMOKE" -eq 0 ] && lane_serves_older "$UNIT" "${LANE_FILES[@]}"; then
+    # not under a run of install.sh that starts and stops no lane (QWEN38_KEEPS_SERVING)
+    [ -z "${QWEN38_KEEPS_SERVING:-}" ] || echo "NOTE: the image lane, started by hand, goes on serving with the files it started with: its next start takes the new ones"
+    [ -n "${QWEN38_KEEPS_SERVING:-}" ] || echo "the image lane serves older files than the ones installed now (its unit, its runtime or its start scripts): restarting it (about 70 s)"
+    [ -n "${QWEN38_KEEPS_SERVING:-}" ] || sudo systemctl restart "$UNIT" \
       || echo "NOTE: the image lane did not restart; it runs the older files until: sudo systemctl restart $UNIT"
   fi
   # Installed, not switched to: the lane this box serves stays the lane it serves. The image
