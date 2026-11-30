@@ -618,7 +618,7 @@ HOLD_POLL_S = float(os.environ.get("PROXY_HOLD_POLL_S", "2") or 2)
 # pause. Without the bound and the pause, the request went back to it in a loop with no
 # sleep until PROXY_HOLD_MAX_S (found in review before v6.28 shipped).
 HOLD_ROUNDS_MAX = 10
-_HOLD_SEEN = {"ts": -1e9, "coming": False}
+_HOLD_SEEN = {"ts": -1e9, "coming": False, "units": None}     # units: those coming, None when systemd did not say
 _HOLD_LOCK = threading.Lock()
 
 
@@ -650,11 +650,13 @@ def text_lane_coming():
                 out = subprocess.run(["systemctl", "show", *HOLD_UNITS, "-p", "ActiveState", "--value"],
                                      capture_output=True, text=True, timeout=3).stdout.split()
                 coming = any(st in ("active", "activating", "reloading") for st in out)
+                units = [u for u, st in zip(HOLD_UNITS, out) if st in ("active", "activating", "reloading")]
                 if not coming:
-                    coming = any(kind in _BACK_JOBS for _, kind in unit_jobs())
-                _HOLD_SEEN["coming"] = coming
+                    units = [u for u, kind in unit_jobs() if kind in _BACK_JOBS]
+                    coming = bool(units)
+                _HOLD_SEEN.update(coming=coming, units=units if len(out) == len(HOLD_UNITS) else None)
             except Exception:
-                _HOLD_SEEN["coming"] = False
+                _HOLD_SEEN.update(coming=False, units=None)
             _HOLD_SEEN["ts"] = now
         return _HOLD_SEEN["coming"]
 
@@ -796,22 +798,61 @@ def unit_start_texts(unit):
     return with_scripts(out)
 
 
-def engine_gone_reason():
-    """What an unanswering engine means on this box, and what brings it back."""
+def engine_gone():
+    """(what an unanswering engine means on this box and what brings it back, when to ask again: the
+    Retry-After of a lane on its way back, None for what no wait brings back)."""
     image = image_lane_serving()
     if image:
         return (f"This box is serving images right now ({image}), and a text engine "
                 "does not come back by itself: switch back to a text lane from the cockpit's "
-                "switcher, or run ./switch-model.sh with a text target")
+                "switcher, or run ./switch-model.sh with a text target"), None
     if video_lane_serving():
         return ("This box is serving video right now (qwen38-video.service), and a text engine "
                 "does not come back by itself: switch back to a text lane from the cockpit's "
-                "switcher, or run ./switch-model.sh with a text target")
+                "switcher, or run ./switch-model.sh with a text target"), None
     if transcribe_lane_serving():
         return ("This box is transcribing speech right now (qwen38-transcribe.service), and a text engine "
                 "does not come back by itself: switch back to a text lane from the cockpit's "
-                "switcher, or run ./switch-model.sh with a text target")
-    return "It is stopped, restarting or still loading (a restart takes minutes, about 9 on a DGX Spark)"
+                "switcher, or run ./switch-model.sh with a text target"), None
+    text_lane_coming()
+    units = _HOLD_SEEN["units"] if HOLD_UNITS else None
+    if units:
+        return (f"{', '.join(units)} is starting, loading or restarting, which takes minutes "
+                "(about 9 at most on a DGX Spark)"), "30"
+    if units is not None:
+        # v6.63: no lane at all, and it read "stopped, restarting or still loading", with a Retry-After
+        # for what comes back by nobody's doing but the operator's: opencode wrote it again every 30 s
+        # (2.3.2), and the OpenAI SDK waited 60 s before it showed it (3.60.0, 2026-11-30)
+        return ("No lane serves on this box: start one in the cockpit, Lanes, or with ./switch-model.sh and "
+                "the lane's name"), None
+    return "It is stopped, restarting or still loading (a restart takes minutes, about 9 on a DGX Spark)", "30"
+
+
+def why_unreachable(why):
+    """What an engine that does not answer is said by, in words: an exception's, without Python's dressing,
+    or what a caller of this wrote, a secret masked."""
+    text = str(getattr(why, "reason", None) or why)
+    text = re.sub(r"<urlopen error (.*)>", r"\1", text)
+    return mask_text(re.sub(r"\[Errno -?\d+\] ", "", text))[:400]
+
+
+def answered_status(code, raw):
+    """Why a 502, 503 or 504 of the engine's leaves a request unanswered, in its own words when it has
+    some ("Loading model", "The request queue is full."): they were dropped until v6.62, its answer and
+    the journal's line saying it was starting or shutting down, whatever it had said (2026-11-30)."""
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        doc = None
+    err = doc.get("error") if isinstance(doc, dict) else None
+    words = err.get("message") if isinstance(err, dict) else err
+    if not isinstance(words, str) or not words.strip():
+        words = next((doc[k] for k in ("message", "detail") if isinstance(doc.get(k), str)), "") if isinstance(doc, dict) else ""
+        if doc is None and not re.match(rb"\s*<", raw or b""):       # a page of HTML says nothing of the engine
+            words = raw.decode("utf-8", "replace")
+    words = mask_text(" ".join(words.split()))[:300]
+    return f'it answered HTTP {code}: "{words}"' if words else \
+           f"it answered HTTP {code}, as it does while starting or shutting down"
 
 # The interface this proxy listens on. It answered on every one of them until v6.21, and
 # on the reference box seven days of journal showed 8,288 requests, every last one from
@@ -1454,6 +1495,13 @@ def mask_secrets(node):
         if len(UPSTREAM_API_KEY) >= 8:
             node = node.replace(UPSTREAM_API_KEY, "<masked>")
     return node
+
+
+def mask_text(text):
+    """A text of the engine's as mask_secrets leaves it, and without the key this proxy signs its calls with."""
+    text = mask_secrets(text)
+    key = _door_key() or ""
+    return text.replace(key, "<masked>") if len(key) >= 8 else text
 
 
 def strip_key_fields(data):
@@ -6324,17 +6372,24 @@ class H(BaseHTTPRequestHandler):
         """The engine is not there (stopped, crashed, restarting, loading): say exactly that,
         503 with Retry-After, never a size refusal (30/08: a restarting engine made the size
         fallback call a 68k-token request "~409k tokens"). quiet: once a minute in the journal."""
+        why = why_unreachable(exc)
         if quiet:
-            _say_once_a_minute("engine unreachable, pair list", f"engine unreachable: {exc} (the other box's reads of "
+            _say_once_a_minute("engine unreachable, pair list", f"engine unreachable: {why} (the other box's reads of "
                                                                 f"this box's list are written once a minute)")
         else:
-            log(f"engine unreachable: {exc}")
-        msg = (f"keepalive-proxy: the engine behind {UPSTREAM} is not answering ({exc}). "
-               f"{engine_gone_reason()}; this request was NOT refused for its size. Retry it "
-               f"unchanged once GET {UPSTREAM}/health answers 200.")
+            log(f"engine unreachable: {why}")
+        msg, retry = self._gone_words(why)
         body = json.dumps({"type": "error", "error": {"type": "engine_unavailable", "message": msg}}).encode()
-        try: self._answer(503, {"Content-Type": "application/json", "Retry-After": "30"}, body)
+        try: self._answer(503, {"Content-Type": "application/json", **retry}, body)
         except Exception: pass
+
+    def _gone_words(self, why):
+        """(the message, its Retry-After header if any) of an engine that does not answer. Never the engine's
+        own address, which is no client's: one on another machine was told to ask its own 127.0.0.1:30000."""
+        words, retry = engine_gone()
+        return (f"keepalive-proxy: this box's engine is not answering ({why}). {words}. This request was NOT refused "
+                f"for its size: send it again, unchanged, once GET /health on this address answers 200.",
+                {"Retry-After": retry} if retry else {})
 
     def _warming(self):
         """The pool of a restarted engine is not measured yet and this prompt is too big to
@@ -6356,7 +6411,7 @@ class H(BaseHTTPRequestHandler):
             # ...or its lane was stopped by order: the other box is told, and binds nothing (decision 1031)
             died_by_order = bool(self._pair_hop()) and unit_stopping_by_order()
         if herr.code in (502, 503, 504):
-            self._unavailable(f"it answered HTTP {herr.code}, as it does while starting or shutting down", quiet)
+            self._unavailable(answered_status(herr.code, raw), quiet)
             self._done(f"503 engine unreachable (upstream {herr.code})", quiet=quiet); return
         headers = dict(herr.headers)
         if 300 <= herr.code < 400:
@@ -9191,10 +9246,11 @@ class H(BaseHTTPRequestHandler):
             _gen_discard(self)          # held, it is not in flight
             return ("unreachable", str(cerr), "refused" if engine_refused(cerr) else None)
         if herr is not None and herr.code in (502, 503, 504):
-            try: herr.read(); herr.close()
+            raw = b""
+            try: raw = herr.read(65536); herr.close()
             except Exception: pass
             _gen_discard(self)
-            return ("upstream", f"it answered HTTP {herr.code}, as it does while starting or shutting down", herr.code)
+            return ("upstream", answered_status(herr.code, raw), herr.code)
         if herr is not None: self._upstream_error(herr); return None
         self._relay(resp)
         return None
@@ -9302,12 +9358,9 @@ class H(BaseHTTPRequestHandler):
                 pass
             if herr.code in (502, 503, 504):
                 invalidate_pool()
-                self._plain(503, {**json_hdr, "Retry-After": "30"},
-                            json.dumps({"detail": {"error_type": "engine_unavailable", "message":
-                                                   f"keepalive-proxy: the engine behind {UPSTREAM} answered "
-                                                   f"HTTP {herr.code}, as it does while starting or shutting "
-                                                   f"down; this request was NOT refused for its size. Retry "
-                                                   f"it unchanged once GET {UPSTREAM}/health answers 200."}}).encode())
+                msg, retry = self._gone_words(_so_logsafe(answered_status(herr.code, raw)))
+                self._plain(503, {**json_hdr, **retry},
+                            json.dumps({"detail": {"error_type": "engine_unavailable", "message": msg}}).encode())
                 self._done(f"503 engine unreachable (upstream {herr.code})"); return
             log(f"{self._peer} systemone upstream {herr.code}")
             self._plain(herr.code, json_hdr,
@@ -9317,13 +9370,10 @@ class H(BaseHTTPRequestHandler):
             self._done(f"{herr.code} upstream"); return
         except EngineUnreachable as e:
             invalidate_pool()
-            log(f"engine unreachable: {e}")
-            self._plain(503, {**json_hdr, "Retry-After": "30"},
-                        json.dumps({"detail": {"error_type": "engine_unavailable", "message":
-                                               f"keepalive-proxy: the engine behind {UPSTREAM} is not answering "
-                                               f"({_so_logsafe(e)}). {engine_gone_reason()}; this request was "
-                                               f"NOT refused for its size. Retry it unchanged once GET "
-                                               f"{UPSTREAM}/health answers 200."}}).encode())
+            log(f"engine unreachable: {why_unreachable(e)}")
+            msg, retry = self._gone_words(_so_logsafe(why_unreachable(e)))
+            self._plain(503, {**json_hdr, **retry},
+                        json.dumps({"detail": {"error_type": "engine_unavailable", "message": msg}}).encode())
             self._done("503 engine unreachable"); return
         except SystemOneGone:
             log(f"{self._peer} systemone: the caller left before its answer")

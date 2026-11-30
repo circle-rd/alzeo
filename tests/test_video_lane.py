@@ -676,7 +676,7 @@ class TheProxyLeavesVideoAlone(unittest.TestCase):
         went, not that it is loading."""
         self.assertIn("def video_lane_serving", self.text)
         self.assertIn("qwen38-video.service", self.text[
-            self.text.index("def engine_gone_reason"):self.text.index("def engine_gone_reason") + 1200])
+            self.text.index("def engine_gone"):self.text.index("def engine_gone") + 1400])
 
     def test_nothing_video_is_relayed_through_the_text_proxy(self):
         """The proxy relays the text engine on :30000; the video lane listens on its
