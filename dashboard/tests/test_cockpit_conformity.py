@@ -172,11 +172,27 @@ class TheUpdateTierCarriesIt(unittest.TestCase):
         json.dumps(out)
 
 
+def loads(text):
+    """The repository's own modules a source loads, by its path (names with a dash) or by import."""
+    out = set(re.findall(r'spec_from_file_location\(\s*"[^"]+",[^"\n]*(?:\n[^"\n]*)?"([A-Za-z0-9_-]+\.py)"', text))
+    out |= {m + ".py" for m in re.findall(r"^\s*(?:import|from) ([a-z_]+)\b", text, re.M)}
+    return {n for n in out if (REPO / n).is_file()}
+
+
 class EveryModuleItLoadsIsWatched(unittest.TestCase):
+    """The cockpit's process holds what it loaded once: oc-permissions.py, loaded by the Agent tab's relay and by
+    oc-merge-limits.py, was in neither list, as cockpit.py alone was read here (found in an audit, 2026-11-30). Read in every
+    source of its process, and in what those load."""
+
     def test_each_repo_module_loaded_once_is_in_both_lists(self):
         text = (DASH / "cockpit.py").read_text()
-        loaded = set(re.findall(r'spec_from_file_location\("[^"]+", REPO_DIR / "([^"]+\.py)"\)', text))
-        self.assertGreaterEqual(loaded, {"engine-inputs.py", "oc-fit-limits.py", "oc-merge-limits.py", "conformity.py"})
+        loaded, todo = set(), [p.read_text() for p in sorted(DASH.glob("*.py"))]
+        while todo:
+            for name in loads(todo.pop()) - loaded:
+                loaded.add(name)
+                todo.append((REPO / name).read_text())
+        self.assertGreaterEqual(loaded, {"engine-inputs.py", "oc-fit-limits.py", "oc-merge-limits.py", "conformity.py",
+                                         "oc-permissions.py"})
         files = re.search(r"^REPO_CODE_FILES = \(([^)]*)\)", text, re.M).group(1)
         self.assertEqual(loaded, set(re.findall(r'"([^"]+)"', files)), "what the stale-code banner watches")
         restart = next(ln for ln in (DASH / "install-dashboard.sh").read_text().splitlines()

@@ -354,7 +354,8 @@ CODE_FILES = ("cockpit.py", "recipes.py", "lifecycle.py", "registry.py",
 # lane_registry.py (which lanes are installed on demand, the cockpit's guard of their cards).
 # A change to one of them alone left the cockpit running the old code, and nothing said so (found
 # in review, 2026-10-17).
-REPO_CODE_FILES = ("engine-inputs.py", "oc-fit-limits.py", "oc-merge-limits.py", "conformity.py", "boxmem.py", "lane_registry.py")
+REPO_CODE_FILES = ("engine-inputs.py", "oc-fit-limits.py", "oc-merge-limits.py", "oc-permissions.py", "conformity.py",
+                   "boxmem.py", "lane_registry.py")
 
 
 def code_fingerprint() -> dict:
