@@ -3833,6 +3833,99 @@ class TheTranscriptionTab(unittest.TestCase):
         self.assertEqual(r["cap"], "transcribing")
         self.assertIn("one file at a time", r["toast"])
 
+    def test_a_lane_said_busy_is_read_again_until_it_is_free(self):
+        # nothing read the lane's lock again after a 409: "Someone else's file is being transcribed" stayed for as long as
+        # the view was open (found 2026-11-30, 20 s later in a browser, the server saying busy: false)
+        r = run(self, r"""
+        let busy = true, asked = 0;
+        __fetch = async (url, init) => url === '/api/csrf' ? __response(200, {token: 't'})
+          : url === '/api/transcribe' && init && init.method === 'POST' ? __response(409, {error: 'this lane transcribes one file at a time'})
+          : url === '/api/transcribe' ? (asked++, __response(200, {unit: 'qwen38-transcribe.service', installed: true, port: 30036, host: '127.0.0.1', state: 'ready', available: true, busy}))
+          : new Promise(() => {});
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-transcribe.service': eng('ready', {target: 'transcribe'})})});
+        showView('transcribe'); await __settle();
+        window.FileReader = class { readAsDataURL(f){ this.result = f.dataUrl; queueMicrotask(() => this.onload && this.onload()); } };
+        trPickFiles([{name: 'a.wav', size: 10, type: 'audio/wav', dataUrl: 'data:audio/wav;base64,AAAA'}]);
+        await __settle();
+        TRS.busy = false; trSync();          // the lane read free, then another file taken before this one is sent
+        await trRun(); await __settle();
+        const at409 = {busy: TRS.busy, disabled: $('tcr-run').disabled};
+        await __advance(7000); await __settle();
+        const still = {busy: TRS.busy, disabled: $('tcr-run').disabled};
+        busy = false;
+        await __advance(4000); await __settle();
+        const free = {busy: TRS.busy, disabled: $('tcr-run').disabled, why: txt('tcr-why')};
+        // once it is free it is not read again, and neither is it from another view
+        const n = asked; await __advance(30000); await __settle(); const idle = asked - n;
+        busy = true; await trLane(); await __settle(); showView('now');
+        await __advance(4000); await __settle(); const m = asked; await __advance(30000); await __settle();
+        report({at409, still, free, idle, away: asked - m});
+        """)
+        self.assertEqual(r["at409"], {"busy": True, "disabled": True})
+        self.assertEqual(r["still"], {"busy": True, "disabled": True})
+        self.assertEqual((r["free"]["busy"], r["free"]["disabled"]), (False, False), r)
+        self.assertEqual((r["idle"], r["away"]), (0, 0))
+
+    def test_a_run_that_fails_gives_the_screen_back(self):
+        # the screen kept "Transcribing…" for good after a refusal or an unreachable cockpit (found 2026-11-30)
+        r = run(self, r"""
+        let answer = () => __response(502, {error: 'the transcribe lane did not answer'});
+        __fetch = async (url, init) => url === '/api/csrf' ? __response(200, {token: 't'})
+          : url === '/api/transcribe' && init && init.method === 'POST' ? answer()
+          : url === '/api/transcribe' ? __response(200, {unit: 'qwen38-transcribe.service', installed: true, port: 30036, host: '127.0.0.1', state: 'ready', available: true})
+          : new Promise(() => {});
+        feed({config: CONFIG, units: UNITS, lifecycle: life({'qwen38-transcribe.service': eng('ready', {target: 'transcribe'})})});
+        showView('transcribe'); await __settle();
+        window.FileReader = class { readAsDataURL(f){ this.result = f.dataUrl; queueMicrotask(() => this.onload && this.onload()); } };
+        trPickFiles([{name: 'a.wav', size: 10, type: 'audio/wav', dataUrl: 'data:audio/wav;base64,AAAA'}]);
+        await __settle();
+        await trRun(); await __settle();
+        const refused = {screen: txt('tcr-screen'), mode: $('tcr-screen').dataset.mode};
+        answer = () => __response(200, {text: 'bonjour le monde', seconds: 1.4});
+        await trRun(); await __settle();
+        answer = () => { throw new Error('Failed to fetch'); };
+        await trRun(); await __settle();
+        const gone = {screen: txt('tcr-screen'), mode: $('tcr-screen').dataset.mode, time: txt('tcr-time'), copy: !$('tcr-copy').hidden};
+        // a file picked while one is being transcribed clears the screen itself: the failure does not bring the old one back
+        answer = () => { trPickFiles([{name: 'b.wav', size: 10, type: 'audio/wav', dataUrl: 'data:audio/wav;base64,AAAA'}]); return __response(502, {error: 'no'}); };
+        await trRun(); await __settle();
+        report({refused, gone, picked: txt('tcr-screen'), toast: toastText()});
+        """)
+        self.assertEqual((r["refused"]["mode"], "Transcribing" in r["refused"]["screen"]), ("empty", False), r["refused"])
+        self.assertIn("Your transcript appears here", r["refused"]["screen"])
+        self.assertEqual(r["gone"], {"screen": "bonjour le monde", "mode": "show", "time": "1.4 s", "copy": True})
+        self.assertIn("Your transcript appears here", r["picked"])
+        self.assertIn("could not reach", r["toast"])
+
+    def test_a_file_known_by_its_extension_goes_with_a_type_the_server_takes(self):
+        # accepted by its extension, sent with the browser's own type (empty becomes application/octet-stream): the server,
+        # which reads the type alone, refused it with HTTP 400 (found 2026-11-30)
+        r = run(self, self.LANE_UP + r"""
+        const out = [];
+        for (const [name, type] of [['meeting.wav', ''], ['meeting.wav', 'audio/vnd.wave'], ['call.MP3', 'audio/x-mp3'], ['a.flac', ''],
+                                    ['take.wav', 'audio/x-wav'], ['song.mp3', 'audio/mpeg'], ['voice', 'audio/flac']]){
+          trPickFiles([{name, size: 10, type, dataUrl: `data:${type || 'application/octet-stream'};base64,UklGRg==`}]);
+          await __settle();
+          out.push(TRS.audio && [TRS.audio.type, TRS.audio.dataUrl]);
+        }
+        // a playlist's type holds "audio/mpeg" in its own name: it is no sound file, and the server refuses it
+        trPickFiles([{name: 'list.m3u', size: 10, type: 'audio/mpegurl', dataUrl: 'data:audio/mpegurl;base64,AAAA'}]);
+        await __settle();
+        report({out, playlist: !!TRS.audio});
+        """)
+        want = ["audio/wav", "audio/wav", "audio/mpeg", "audio/flac", "audio/x-wav", "audio/mpeg", "audio/flac"]
+        self.assertEqual(r["out"], [[m, f"data:{m};base64,UklGRg=="] for m in want])
+        self.assertFalse(r["playlist"])
+
+    def test_every_type_the_page_sends_is_one_the_server_takes(self):
+        cockpit = (pagejs.DASH / "cockpit.py").read_text()
+        server = set(re.findall(r'"([a-z]+/[a-z0-9.-]+)"', re.search(r"TRANSCRIBE_MIME_OK = frozenset\(\((.*?)\)\)", cockpit, re.S).group(1)))
+        self.assertGreaterEqual(server, {"audio/wav", "audio/mpeg", "audio/flac"})
+        r = run(self, "report({ok: %s.filter(t => TR_MIME_OK.test(t)), ext: Object.values(TR_EXT_MIME)});"
+                % json.dumps(sorted(server) + ["audio/vnd.wave", "audio/mpegurl", "audio/wavelet", "audio/ogg", "audio/webm", "x-audio/wav"]))
+        self.assertEqual(set(r["ok"]), server)
+        self.assertLessEqual(set(r["ext"]), server)
+
     def test_the_copy_button_copies_the_transcript(self):
         r = run(self, self.LANE_UP + r"""
         trPickFiles([{name: 'a.wav', size: 10, type: 'audio/wav', dataUrl: 'data:audio/wav;base64,AAAA'}]);
@@ -3855,6 +3948,21 @@ class TheTranscriptionTab(unittest.TestCase):
         self.assertIn("secure context", r["title"])
         self.assertIn("HTTPS", r["note"])
         self.assertFalse(r["hidden"])
+
+    def test_the_microphones_advice_is_one_that_works(self):
+        # it said to open https://<host>:30090, where nothing speaks TLS, or http://localhost:30090, which a cockpit bound
+        # to the tailnet's address does not answer (found 2026-11-30): a tunnel brings the page to localhost from anywhere
+        r = run(self, r"""
+        window.isSecureContext = false; trSyncMic();
+        const far = txt('tcr-rec-note');
+        location.hostname = 'box.example'; location.port = ''; trSyncMic();
+        report({far, plain: txt('tcr-rec-note')});
+        """, opts={"location": {"hostname": "100.101.102.103", "port": "30090", "host": "100.101.102.103:30090"}})
+        self.assertNotIn("https://", r["far"])
+        self.assertIn("ssh -N -L 30090:100.101.102.103:30090 100.101.102.103", r["far"])
+        self.assertIn("http://localhost:30090", r["far"])
+        self.assertIn("ssh -N -L 8090:box.example:80 box.example", r["plain"])     # no port in the address is 80
+        self.assertIn("http://localhost:8090", r["plain"])
 
     def test_the_micro_button_is_disabled_when_the_browser_has_no_getusermedia(self):
         r = run(self, r"""

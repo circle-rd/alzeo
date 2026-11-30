@@ -22,8 +22,10 @@ const TR_MAX_AUDIO = 64 * 1024 * 1024;
 // A webm or ogg from a phone or a browser is refused there, so it is refused here with the command
 // that converts it, and nothing is converted on the server.
 const TR_EXT_OK = /\.(wav|mp3|flac)$/i;
-const TR_MIME_OK = /audio\/(wav|x-wav|wave|mpeg|mp3|flac|x-flac)|application\/(x-)?flac/i;
-const TRS = {audio: null, inflight: null, busy: false, available: false,
+const TR_MIME_OK = /^(audio\/(wav|x-wav|wave|mpeg|mp3|flac|x-flac)|application\/(x-)?flac)$/i;
+// what a file known by its extension is sent as, when the browser's own type is none of those
+const TR_EXT_MIME = {wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac'};
+const TRS = {audio: null, inflight: null, busy: false, available: false, again: null,
              port: 30036, host: '127.0.0.1', result: null, touched: false};
 
 const trVal = id => ($(id) ? $(id).value : '');
@@ -90,6 +92,7 @@ function trRenderLane(){
 }
 
 async function trLane(){
+  clearTimeout(TRS.again);
   try{
     const r = await fetch('/api/transcribe'); if (r.status === 401) return;
     const d = await r.json();
@@ -97,6 +100,9 @@ async function trLane(){
     TRS.busy = !!d.busy;               // the lane's lock: another transcription is running
     trRenderLane(); trSync();
   }catch{ cap('tcr-cap', 'unknown', 'warn'); }
+  // a lane that works for someone else is read again until it is free, while this view is the one shown: nothing
+  // did, and after a 409 the button stayed off for good (found 2026-11-30)
+  finally{ if (TRS.busy && activeView === 'transcribe' && !document.hidden) TRS.again = setTimeout(trLane, 3000); }
 }
 
 function trProblem(){
@@ -135,8 +141,10 @@ function trPickFiles(files){
     toast(`${f.name}: the lane reads wav, mp3 and flac only. Convert it first: ffmpeg -i ${f.name} -ar 16000 -ac 1 out.wav`, 'warn', 9000);
     return;
   }
+  // the server reads the data URL's type alone: a wav the browser gives no type (or audio/vnd.wave) was refused there
+  const mime = TR_MIME_OK.test(f.type || '') ? f.type : TR_EXT_MIME[f.name.split('.').pop().toLowerCase()];
   const fr = new FileReader();
-  fr.onload = () => trAcceptAudio(f.name, f.size, f.type || 'audio/wav', String(fr.result), null, false);
+  fr.onload = () => trAcceptAudio(f.name, f.size, mime, `data:${mime};base64,${String(fr.result).split(',')[1] || ''}`, null, false);
   fr.onerror = () => toast(`${f.name} could not be read.`, 'err');
   fr.readAsDataURL(f);
 }
@@ -151,9 +159,12 @@ function trAcceptAudio(name, size, mime, dataUrl, duration, recorded){
 // the cockpit is often served on (its Tailscale address), the button is disabled and says why,
 // with no error. MediaRecorder gives webm or ogg, which the lane refuses, so the recording is
 // decoded and re-encoded as WAV (16 kHz mono PCM16) here: no conversion is added server-side.
+// The tunnel from the browser's machine to the address this page was reached by. The cockpit speaks no TLS, and one bound
+// to the tailnet's address answers no localhost of the box: the two ways out this named led nowhere (found 2026-11-30).
+const trTunnel = () => `${location.port || 8090}:${location.hostname}:${location.port || 80} ${location.hostname}`;
 function trMicState(){
   if (!window.isSecureContext)
-    return {ok: false, why: `The browser opens the microphone only on a secure context (HTTPS, or localhost): this page is served over plain HTTP on ${location.host}. Open the cockpit as https://${location.host}, or on http://localhost:${location.port}, to record here.`};
+    return {ok: false, why: `The browser opens the microphone only on a secure context (HTTPS, or localhost): this page is served over plain HTTP on ${location.host}. To record here, bring it to localhost through a tunnel (ssh -N -L ${trTunnel()}) and open http://localhost:${location.port || 8090}.`};
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
     return {ok: false, why: 'This browser has no getUserMedia: record on another browser, or drop an audio file instead.'};
   if (typeof MediaRecorder === 'undefined' || typeof AudioContext === 'undefined' || typeof OfflineAudioContext === 'undefined')
@@ -277,7 +288,8 @@ async function trRun(){
   if (!TRS.available) return toast(trLaneWhy(), 'warn');
   const t0 = Date.now();
   TRS.inflight = t0;
-  const sc = $('tcr-screen'); if (sc.dataset.mode !== 'work'){ sc.dataset.mode = 'work'; clear(sc);
+  const sc = $('tcr-screen'), before = [...sc.childNodes], beforeMode = sc.dataset.mode;
+  if (sc.dataset.mode !== 'work'){ sc.dataset.mode = 'work'; clear(sc);
     const d = el('div', 'empty'); d.append(el('b', null, 'Transcribing…'), el('span', null, 'About ten times faster than real time on this box.')); sc.append(d); }
   trSync();
   try{
@@ -285,14 +297,19 @@ async function trRun(){
     const {status, ok, out} = await postJSON('/api/transcribe', body);
     if (!ok){
       const why = out.error || (out.refused ? JSON.stringify(out.refused).slice(0, 300) : 'HTTP ' + status);
-      if (status === 409){ TRS.busy = true; trSync(); }   // the next trLane poll clears it when the lane is free
+      if (status === 409){ TRS.busy = true; trSync(); }   // trLane reads it again until the lane is free
       toast((status === 409 ? '' : `Refused (${status}): `) + why, status === 409 ? 'warn' : 'err', 8000);
       return;
     }
     trShow(out);
     toast(`Done in ${out.seconds != null ? out.seconds.toFixed(1) + ' s' : fmtDur((Date.now() - t0) / 1000)}.`, 'ok', 3000);
   }catch(e){ toast('The cockpit could not reach the transcribe lane: ' + e.message, 'err'); }
-  finally{ TRS.inflight = null; trSync(); trLane(); }
+  finally{
+    TRS.inflight = null;
+    // a run that failed leaves the screen as it was, the last transcript with its buttons or the empty one
+    if (sc.dataset.mode === 'work'){ clear(sc); sc.append(...before); sc.dataset.mode = beforeMode; }
+    trSync(); trLane();
+  }
 }
 
 // ── the same call from a terminal: the key is read on the box, never printed ──

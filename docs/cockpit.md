@@ -434,7 +434,8 @@ lanes. The key is in neither the page nor any answer; a test asserts it.
   lane reads wav, mp3 and flac (what its server sniffs at its pinned llama.cpp revision), so a
   file in anything else is refused in the page with the ffmpeg line that converts it; nothing is
   converted server-side. The microphone needs a secure context (HTTPS or localhost), so on the
-  plain HTTP the cockpit is often served on, the button is disabled and says why, with no error.
+  plain HTTP the cockpit is often served on, the button is disabled and says why, with no error,
+  and with the SSH tunnel that brings the page to localhost.
   A recording is encoded as WAV (16 kHz mono PCM16) in the browser, because MediaRecorder gives
   webm or ogg, which the lane refuses.
 - **the language**: detected by default, or chosen in a short list (French, English, and the
