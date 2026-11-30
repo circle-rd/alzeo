@@ -1197,6 +1197,10 @@ for d in os.listdir("/proc"):
     try:
         if os.stat(f"/proc/{d}").st_uid != os.getuid():
             continue
+        with open(f"/proc/{d}/environ", "rb") as f:     # another home's Load is another box's, the suite's
+            home = next((e[5:].decode(errors="replace") for e in f.read().split(b"\0") if e.startswith(b"HOME=")), None)
+        if home is not None and os.path.realpath(home) != os.path.realpath(os.environ.get("HOME") or "/"):
+            continue
         with open(f"/proc/{d}/cmdline", "rb") as f:
             argv = [a.decode(errors="replace") for a in f.read().split(b"\0")[:-1]]
     except OSError:

@@ -209,6 +209,19 @@ class AnInstallBesideAnotherOrALoad(Tmp):
         pid = self.sleeper(("bash", str(script), "flash-local"))
         self.assertIn(f"switch-model.sh flash-local (pid {pid})", self.beside())
 
+    def test_a_load_of_another_home_is_not_this_boxs(self):
+        """The suite's own, beside an install it runs in another home."""
+        script = self.d / "prepare-lane.sh"
+        script.write_text("sleep 60; :\n")
+        p = subprocess.Popen(("bash", str(script), "flash"), env={**os.environ, "HOME": str(self.d)},
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        time.sleep(0.2)
+        self.assertNotIn(f"(pid {p.pid})", self.beside())
+        r = lanes('runs_beside "$1"', self.d, env={"HOME": str(self.d)})
+        self.assertIn(f"prepare-lane.sh flash (pid {p.pid})", r.stdout)
+
     def test_a_command_that_only_names_it_is_not_one(self):
         self.sleeper(("bash", "-c", "sleep 60; : switch-model.sh"))
         self.assertNotIn("switch-model.sh", self.beside())

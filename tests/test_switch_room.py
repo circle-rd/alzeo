@@ -202,8 +202,11 @@ class TheCockpitGivesItTheTime(unittest.TestCase):
     def test_the_switch_job_outlives_a_flash_download(self):
         cockpit = (REPO / "dashboard/cockpit.py").read_text()
         block = cockpit[cockpit.index('"switch": {'):]
-        timeout = int(re.search(r'"timeout":\s*(\d+)', block).group(1))
-        self.assertGreaterEqual(timeout, 2 * 3600, "124 GB at 89 MB/s is 23 min, at 20 MB/s 1 h 45")
+        # ended for not moving, not for taking long (2026-11-30): its cap is a day, and an hour of nothing ends it
+        self.assertEqual(re.search(r'"timeout":\s*(.+?),\n', block).group(1), 'JOB_CAP_S, "idle": JOB_IDLE_S')
+        idle, cap = map(int, re.search(r"(?m)^JOB_IDLE_S, JOB_CAP_S = (\d+), (\d+)$", cockpit).groups())
+        self.assertGreaterEqual(cap, 12 * 3600, "145 GB at 4 MB/s is 10 h")
+        self.assertGreaterEqual(idle, 1800, "a layer of an image, a copy of 33 GB say nothing for long")
 
 
 if __name__ == "__main__":

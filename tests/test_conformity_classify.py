@@ -114,11 +114,11 @@ def box(context="1m", host="127.0.0.1", port="30000", hf=None, target27="RadixAr
         lanes = f"{HOME}/.local/share"
         (units / "qwen38-image.service").write_text(render("qwen38-image.service.template", {
             **common, "IMAGE_BIND": host, "IMAGE_IP_DENY": ip_deny(host), "IMAGE_IP_ALLOW": "localhost" if ip_deny(host) else "", "IMAGE_PORT": "30010", "IMAGE_LANE_DIR": f"{lanes}/qwen38-image",
-            "IMAGE_VENV": f"{lanes}/qwen38-image/venv", "IMAGE_MODEL": image_model}))
+            "IMAGE_VENV": f"{lanes}/qwen38-image/venv", "IMAGE_MODEL": image_model, "IMAGE_REV": "0" * 40}))
         (units / "qwen38-video.service").write_text(render("qwen38-video.service.template", {
             **common, "VIDEO_BIND": host, "VIDEO_IP_DENY": ip_deny(host), "VIDEO_IP_ALLOW": "localhost" if ip_deny(host) else "", "VIDEO_PORT": "30022", "VIDEO_LANE_DIR": f"{lanes}/qwen38-video",
             "VIDEO_VENV": f"{lanes}/qwen38-video/venv", "VIDEO_MODEL": "MiniMaxAI/MiniMax-H3",
-            "VIDEO_VARIANT": video_variant}))
+            "VIDEO_VARIANT": video_variant, "VIDEO_REV": "0" * 40}))
         snap = "/root/.cache/huggingface/hub/models--unsloth--Qwen3.8-Flash-Next-GGUF/snapshots/" + "f" * 40
         (units / "qwen38-flash-unsloth.service").write_text(render("qwen38-flash-unsloth.service.template", {
             **common, "PORT": "30028", "IMAGE": "ghcr.io/ggml-org/llama.cpp@sha256:" + "a" * 64, "MODEL": f"{snap}/{unsloth}",

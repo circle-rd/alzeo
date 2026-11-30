@@ -722,8 +722,10 @@ class ThePageShowsVideoTruthfully(unittest.TestCase):
         js = PAGE_JS()
         i = js.index("function vidReadFile(")
         body = js[i:js.index("function vidDrawFrames(){")]
-        self.assertIn("1280", body)
-        self.assertIn("toDataURL('image/png')", body)
+        self.assertIn("vidCrop(f)", body)
+        crop = js[js.index("function vidCrop("):js.index("function vidReadFile(")]
+        self.assertIn("1280 / Math.max(w, h)", crop)
+        self.assertIn("toDataURL('image/png')", crop)
 
     def test_the_preview_shows_the_frames_the_button_sends(self):
         """One condition per attached frame: a placeholder slot in the preview would
@@ -739,7 +741,7 @@ class ThePageShowsVideoTruthfully(unittest.TestCase):
         self.assertIn("const VID_BUDGET_S = 2 * 3600", js)
         block = js[js.index("function vidProblem()"):js.index("function vidWireBody()")]
         self.assertIn("VID_BUDGET_S", block)
-        self.assertIn("1 to 100", block)
+        self.assertIn("2 to 100", block)
 
     def test_a_run_too_long_to_hold_keeps_its_id(self):
         """A 504 means the page stopped waiting, not that the video failed: the id

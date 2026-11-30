@@ -222,8 +222,9 @@ class Unauthenticated(Base):
         before, _ = self.routes("do_GET", "do_POST")
         self.assertEqual(before, self.PUBLIC_GET)
         before, _ = self.routes("do_POST", "serve_static")
-        self.assertEqual(before - {"/api/image/edit", "/api/image/generate",
-                                   "/api/video/generate", "/api/transcribe"}, self.PUBLIC_POST)
+        # the routes whose body may be larger are named there for its cap alone, before the check
+        self.assertEqual(before - {"/api/image/edit", "/api/image/generate", "/api/video/generate", "/api/transcribe",
+                                   "/api/systemone"}, self.PUBLIC_POST)
 
     def test_every_route_behind_the_session_check_refuses_without_one(self):
         _, get = self.routes("do_GET", "do_POST")

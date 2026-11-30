@@ -940,7 +940,7 @@ class TheTabTellsTheTruth(unittest.TestCase):
         not chosen by the page."""
         d = self.js_object("IMG_DEFAULTS")
         for fact in ("size: '1024x1024'", "steps: 40", "n: 1", "cfg: ''", "dev: 'cpu'",
-                     "bg: 'auto'", "fmt: 'png'"):
+                     "fmt: 'png'"):
             self.assertIn(fact, d, fact)
 
     def test_every_size_the_page_offers_is_a_multiple_of_32(self):
@@ -1006,8 +1006,8 @@ class TheTabTellsTheTruth(unittest.TestCase):
         reset = re.search(r"function imgReset\(\)\{(.*?)\n\}", js, re.S)
         self.assertIsNotNone(reset)
         body = reset.group(1)
-        for field in ("img-size", "img-w", "img-h", "img-steps", "img-n", "img-bg", "img-fmt",
-                      "img-dev", "img-seed", "img-cfg", "img-shift", "img-neg", "img-prompt"):
+        for field in ("img-size", "img-w", "img-h", "img-steps", "img-n", "img-fmt",
+                      "img-dev", "img-seed", "img-cfg", "img-neg", "img-prompt"):
             self.assertIn(field, body, field)
         self.assertIn('id="img-reset"', INDEX.read_text())
 
