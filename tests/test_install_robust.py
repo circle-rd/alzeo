@@ -262,9 +262,11 @@ class AnInstallBesideAnotherOrALoad(Tmp):
 
 
 class AnEngineThatLoadsIsWaitedFor(Tmp):
+    UP = 9_000_000       # seconds: the machine's own uptime is a runner's few minutes, whatever the box's
+
     def loads(self, state, age_s):
-        up = float(pathlib.Path("/proc/uptime").read_text().split()[0])
-        at = "" if age_s is None else str(int((up - age_s) * 1e6))
+        at = "" if age_s is None else str(int((self.UP - age_s) * 1e6))
+        self.fake("awk", f"echo {self.UP * 1_000_000}\n")
         self.fake("systemctl", f'case "$*" in *ActiveState*) echo {state} ;; *ActiveEnterTimestampMonotonic*) echo "{at}" ;; esac\n')
         return bash("UNIT_NAME=x.service\n" + function("engine_loads") + "engine_loads", path=self.bin).returncode == 0
 

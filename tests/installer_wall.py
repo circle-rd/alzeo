@@ -159,6 +159,7 @@ def fenced_env(home=None, enabled=(), first=None, **extra):
     env = {"PATH": path, "HOME": str(home or _tmp("home-"))}
     env.update({k: str(v) for k, v in extra.items()})
     env.setdefault("QWEN38_MEMINFO", str(meminfo_128()))
+    env.setdefault("QWEN38_FSTAB", os.devnull)      # nor on its disks: GitHub's arm64 runner names a /mnt it has not mounted
     return env, record
 
 
