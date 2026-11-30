@@ -1734,7 +1734,7 @@ jobs:
       - name: The cockpit page survives losing its server (headless browser, a cockpit of its own)
         run: |
           # The browser checks in dashboard/tests/*.mjs ran nowhere (found in review,
-          # 2026-09-24). This one and the three below own what they drive: a dry-run
+          # 2026-09-24). This one and the four below own what they drive: a dry-run
           # cockpit on loopback with a key of its own, a PATH whose box commands answer
           # nothing and no network, and a browser that resolves no name. The other two
           # drive the live cockpit of a box and stay manual; they are parsed here. Parsing
@@ -1758,6 +1758,13 @@ jobs:
           # item and all of them stayed green (2026-09-30). This one taps where a finger
           # lands, on five touch screens and a laptop, and reads what the page did.
           node dashboard/tests/touch-check.mjs
+
+      - name: The Transcription view records a microphone (headless browser and its fake microphone, a cockpit of its own)
+        run: |
+          # The page re-encodes a recording with browser APIs the node tests can only fake: one fake had a
+          # method no browser has, and the button failed at every recording from v1.54.0 to v1.59.0 under
+          # green tests (found 2026-11-30). The microphone is Chrome's own fake device: no sound card.
+          node dashboard/tests/record-check.mjs
 
       - name: The Agent tab against a real opencode (headless browser, a cockpit and an opencode of its own)
         timeout-minutes: 15

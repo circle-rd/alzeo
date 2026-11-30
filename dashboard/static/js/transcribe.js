@@ -207,7 +207,7 @@ async function trRecordStop(){
     const rate = 16000;                       // the recipe's sampling rate, mono
     const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * rate)), rate);
     const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
-    const rendered = await off.render();
+    const rendered = await off.startRendering();
     const wav = trEncodeWav(rendered.getChannelData(0), rate);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     trAcceptAudio(`recording-${stamp}.wav`, wav.length, 'audio/wav',

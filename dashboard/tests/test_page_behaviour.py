@@ -3899,7 +3899,7 @@ class TheTranscriptionTab(unittest.TestCase):
         window.Blob = class { arrayBuffer(){ return Promise.resolve(new Uint8Array([1, 2, 3, 4]).buffer); } };
         window.OfflineAudioContext = class {
           createBufferSource(){ return {connect(){}, start(){}}; }
-          render(){ return Promise.resolve({getChannelData: () => new Float32Array(16).fill(0.1)}); }
+          startRendering(){ return Promise.resolve({getChannelData: () => new Float32Array(16).fill(0.1)}); }
         };
         await trRecordStart(); await __settle();
         $('tcr-rec-stop').click(); await __settle(); await __advance(50);
@@ -3943,7 +3943,7 @@ class TheTranscriptionTab(unittest.TestCase):
         window.OfflineAudioContext = class {
           constructor(ch, len, rate){ this.len = len; }
           createBufferSource(){ return {connect(){}, start(){}}; }
-          render(){ const pcm = new Float32Array(this.len).fill(0.25);
+          startRendering(){ const pcm = new Float32Array(this.len).fill(0.25);
             return Promise.resolve({getChannelData: () => pcm}); }
         };
         trSyncMic();
