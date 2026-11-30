@@ -171,7 +171,7 @@ if [ "$ACTION" = uninstall ]; then
   # Only what this script put there: LANE_DIR can be a directory shared with other work,
   # and removing it whole took the rest with it (found in review, 2026-09-24).
   if [ -d "$LANE_DIR" ]; then
-    rm -rf "$VENV" "$SRC" "$WHEEL_NOTE" "$SOURCE_NOTE"
+    rm -rf "$VENV" "$SRC" "$WHEEL_NOTE" "$SOURCE_NOTE" "$RUNTIME_NOTE"
     echo "runtime removed: $VENV and $SRC"
     rmdir "$LANE_DIR" 2>/dev/null || echo "kept $LANE_DIR: it holds files the image lane did not put there"
   fi

@@ -181,9 +181,16 @@ if [ "$ACTION" = uninstall ]; then
   fi
   # Only what this script put there: LANE_DIR can be a directory shared with other work.
   if [ -d "$LANE_DIR" ]; then
-    rm -rf "$VENV" "$SRC" "$WHEEL_NOTE" "$SOURCE_NOTE"
+    rm -rf "$VENV" "$SRC" "$WHEEL_NOTE" "$SOURCE_NOTE" "$RUNTIME_NOTE"
+    # the folder a keyframe call stages in (cockpit.py, _frames_dir), and what a cockpit that died mid-call left there
+    rm -f "$LANE_DIR"/frames/qwen38-*-frame-*.png
+    rmdir "$LANE_DIR/frames" "$LANE_DIR/outputs" 2>/dev/null || true
     echo "runtime removed: $VENV and $SRC"
-    rmdir "$LANE_DIR" 2>/dev/null || echo "kept $LANE_DIR: it holds files the video lane did not put there"
+    if [ -d "$LANE_DIR/outputs" ]; then
+      echo "kept $LANE_DIR/outputs: the videos the lane generated (delete them by hand: rm -r $LANE_DIR/outputs)"
+    fi
+    rmdir "$LANE_DIR" 2>/dev/null || [ -d "$LANE_DIR/outputs" ] \
+      || echo "kept $LANE_DIR: it holds files the video lane did not put there"
   fi
   echo "the video checkpoint is left in $HF_CACHE; delete it yourself if you want the space:"
   echo "  rm -rf $HF_CACHE/hub/models--${MODEL//\//--}"

@@ -771,7 +771,7 @@ class TheUninstallKnowsVideo(unittest.TestCase):
         """VIDEO_LANE_DIR can be shared: removing it whole took the rest with it on the
         image lane, so only venv/ and sglang/ go."""
         i = self.text.index('rm -rf "$VIDEO_LANE_DIR/venv"')
-        self.assertIn("rmdir", self.text[i:i + 300])
+        self.assertIn("rmdir", self.text[i:self.text.index("\nfi\n", i)])
         # the notes install-video.sh writes beside them, or the folder stays behind
         self.assertIn('rm -rf "$VIDEO_LANE_DIR/venv" "$VIDEO_LANE_DIR/sglang" "$VIDEO_LANE_DIR/sglang-wheel" '
                       '"$VIDEO_LANE_DIR/sglang-source"', self.text)
