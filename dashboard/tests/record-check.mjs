@@ -123,6 +123,12 @@ try {
     return false;
   };
 
+  // every microphone the page is given and how often it asked; while window.__held is a list, the browser's question stays open
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `window.__mics = []; window.__asked = 0; window.__held = null;
+    const md = navigator.mediaDevices;
+    if (md) { const give = md.getUserMedia.bind(md);
+      md.getUserMedia = async want => { window.__asked++; if (window.__held) await new Promise(r => window.__held.push(r));
+        const mic = await give(want); window.__mics.push(mic); return mic; }; }` });
   await cdp('Page.navigate', { url: BASE + '/#transcribe' });
   ok('the Transcription view loads', await waitFor("typeof wireTranscribe === 'function' && document.body.dataset.view === 'transcribe'", 20000));
   await evalJs("(window.__said = [], (t => { window.toast = (...a) => { __said.push(a[0]); return t(...a); }; })(toast), true)");
@@ -147,6 +153,20 @@ try {
   // the next one works too: the decode context of the first is closed, and the buttons are back
   ok('a second recording works as the first', await evalJs('(TRS.audio = null, trSync(), true)') && await clickUntil('#tcr-rec', '!!TRS.recording')
      && (await sleep(1200), await clickUntil('#tcr-rec-stop', '!!TRS.audio')), await toasts());
+  const open = () => evalJs("__mics.filter(m => m.getTracks().some(t => t.readyState === 'live')).length");
+  const given = await evalJs('__mics.length');
+  ok('Stop closed every microphone it was given', given >= 2 && await open() === 0, `${given} given, ${await open()} still open`);
+  // a person takes their time to answer, and a click meanwhile opened a microphone Stop never closed
+  await evalJs('(TRS.audio = null, trSync(), __mics.length = 0, window.__asked = 0, window.__held = [], true)');
+  const twice = await clickUntil('#tcr-rec', '__asked >= 1') && await clickUntil('#tcr-rec', '__asked >= 2');
+  await evalJs('(window.__held.splice(0).forEach(r => r()), window.__held = null, true)');
+  const records = await waitFor('!!TRS.recording && __mics.length >= 2', 8000);
+  const whileOn = await open();
+  await sleep(1200);                          // something to encode
+  const stopped = await clickUntil('#tcr-rec-stop', '!!TRS.audio');
+  ok('two clicks while the browser asks: it asked twice, one microphone is open, and Stop closes it',
+     twice && records && whileOn === 1 && stopped && await open() === 0,
+     `asked twice ${twice}, ${whileOn} open while it records, ${await open()} after Stop`);
   const errors = events.filter(m => m.method === 'Runtime.exceptionThrown').map(m => m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
   ok('no page exception under any of it', errors.length === 0, errors.slice(0, 3).join(' | '));
 } finally {

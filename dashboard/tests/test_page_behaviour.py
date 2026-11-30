@@ -4011,6 +4011,85 @@ class TheTranscriptionTab(unittest.TestCase):
         self.assertTrue(r["audio"])
         self.assertIn("could not be encoded", r["toast"])
 
+    def test_one_microphone_is_open_whatever_is_clicked_while_the_browser_asks(self):
+        # the browser's question stays open as long as a person takes to answer it, and may never be answered (MDN, getUserMedia),
+        # so a click asks again. Each click opened a microphone, Stop closed the last one only (a real Chrome, 2026-11-30:
+        # record-check.mjs)
+        r = run(self, self.LANE_UP + r"""
+        let asked = 0, open = 0; const questions = [];
+        const mic = () => { open++; return {getTracks: () => [{stop(){ open--; }}]}; };
+        navigator.mediaDevices = {getUserMedia: () => { asked++;
+          return new Promise((yes, no) => questions.push({allow: () => yes(mic()), refuse: () => no(new Error('denied'))})); }};
+        const recorder = class { constructor(){ this.mimeType = 'audio/webm'; } start(){} stop(){ this.onstop(); } };
+        window.MediaRecorder = recorder;
+        window.Blob = class { arrayBuffer(){ return Promise.resolve(new Uint8Array([1, 2, 3, 4]).buffer); } };
+        window.AudioContext = class { decodeAudioData(){ return Promise.resolve({duration: 1, sampleRate: 48000}); } close(){ return Promise.resolve(); } };
+        window.OfflineAudioContext = class { createBufferSource(){ return {connect(){}, start(){}}; }
+          startRendering(){ return Promise.resolve({getChannelData: () => new Float32Array(16)}); } };
+        const note = () => $('tcr-rec-note').hidden ? '' : $('tcr-rec-note').textContent;
+        const last = () => questions[questions.length - 1];
+        const stop = async () => { $('tcr-rec-stop').click(); await __settle(); await __advance(50); };
+        const said = word => (toastText() || '').split(word).length - 1;        // the toasts still on the screen, all of them
+        const start = async () => { trRecordStart(); await __settle(); return last(); };
+        const out = {}; trSyncMic();
+        await start(); out.first = [asked, $('tcr-rec').disabled, note()];
+        await __advance(300); await start(); out.again = asked;
+        await __advance(700); out.waiting = note();
+        questions[0].allow(); await __settle(); out.recording = [open, !!TRS.recording, note().slice(0, 10)];     // the first given records
+        out.buttons = [$('tcr-rec').disabled, $('tcr-rec-stop').hidden];
+        last().allow(); await __settle(); out.other = [open, !!TRS.recording];                                  // the other is closed as it comes
+        await start(); out.whileRecording = asked;
+        await stop(); out.stopped = open;
+        // questions nobody answered: one is answered late while another records, one after Stop, and neither opens anything
+        const lost = await start(), later = await start();
+        (await start()).allow(); await __settle(); await __advance(900); out.unanswered = [open, !!TRS.recording, note().slice(0, 10)];
+        lost.allow(); await __settle(); out.late = [open, !!TRS.recording];
+        await stop(); later.allow(); await __settle(); out.afterStop = [open, !!TRS.recording, $('tcr-rec-stop').hidden];
+        // refused: said at once, the other question still stands and its microphone records
+        const no = await start(), yes = await start(); no.refuse(); await __settle(); out.refused = said('The microphone was refused: denied');
+        yes.allow(); await __settle(); out.other_stands = [open, !!TRS.recording];
+        await stop(); out.stoppedAgain = open;
+        // refused alone: the button is offered again, with nothing of the question left
+        const alone = await start(); await __advance(700); alone.refuse(); await __settle();
+        out.alone = [!$('tcr-rec').disabled, note(), $('tcr-rec-stop').hidden, open];
+        (await start()).refuse(); await __settle(); await __advance(700); out.quick = note();       // answered: no hint comes after
+        // a refusal that comes once another click's microphone records says nothing
+        const mute = await start(); (await start()).allow(); await __settle(); const before = said('refused'); mute.refuse(); await __settle();
+        out.mute = [said('refused') - before, open, !!TRS.recording]; await stop();
+        // a recorder that does not start gives back the microphone it was handed, and is not a refusal
+        window.MediaRecorder = class { constructor(){ throw new Error('no codec'); } };
+        (await start()).allow(); await __settle();
+        out.unstarted = [open, !!TRS.recording, !$('tcr-rec').disabled, $('tcr-rec-stop').hidden, said('The recording could not start: no codec'), said('refused: no codec')];
+        // ... and leaves the other click's question as it stands: its microphone records, its refusal is said
+        const broken = await start(), next = await start(), third = await start(); broken.allow(); await __settle();
+        window.MediaRecorder = recorder; next.allow(); await __settle(); out.after_unstarted = [open, !!TRS.recording];
+        third.refuse(); await stop();
+        window.MediaRecorder = class { constructor(){ throw new Error('no codec'); } };
+        const b2 = await start(), r2 = await start(); b2.allow(); await __settle(); const b4 = said('refused: denied'); r2.refuse(); await __settle();
+        out.said_after = said('refused: denied') - b4;
+        report(out);
+        """)
+        self.assertEqual([1, True], r["after_unstarted"], "a recorder that fails to start ended the other click's question")
+        self.assertEqual(1, r["said_after"])
+        self.assertEqual([1, False, ""], r["first"], "a click locks the button, or says what it does not know yet")
+        self.assertEqual(2, r["again"], "a click while the browser asks does not ask again")
+        self.assertIn("if your browser asks for it, answer its question", r["waiting"])
+        self.assertEqual([1, True, "Recording."], r["recording"], "the microphone the person allowed was thrown away")
+        self.assertEqual([True, False], r["buttons"])
+        self.assertEqual([1, True], r["other"], "a microphone asked for by another click stays open")
+        self.assertEqual(2, r["whileRecording"])
+        self.assertEqual(0, r["stopped"])
+        self.assertEqual([1, True, "Recording."], r["unanswered"], "the hint of a lost question covers the recording's note")
+        self.assertEqual([1, True], r["late"])
+        self.assertEqual([0, False, True], r["afterStop"], "a question answered after Stop opened a microphone nobody sees")
+        self.assertEqual(1, r["refused"])
+        self.assertEqual([1, True], r["other_stands"], "one refusal ended the question the person then allowed")
+        self.assertEqual(0, r["stoppedAgain"])
+        self.assertEqual([True, "", True, 0], r["alone"])
+        self.assertEqual("", r["quick"])
+        self.assertEqual([0, 1, True], r["mute"])
+        self.assertEqual([0, False, True, True, 1, 0], r["unstarted"])
+
     def test_the_transcript_screen_announces_its_changes_and_the_dead_field_is_gone(self):
         # a transcript can take minutes: the screen is a live region, and TRS.watching (never
         # read nor written) is gone

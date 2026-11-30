@@ -109,15 +109,17 @@ Load's to make again: an update copied 32 GB back.
 
 **The views do what they say**, each found by reading both ends, most by running them. The Transcription view's microphone
 records (it failed at every recording since v1.54.0, on a method its tests' stand-in had and no browser does; a real Chrome
-runs it in the CI now), gives its button and screen back after a refusal, and sends a wav, mp3 or flac as the type the server
-takes. The cockpit follows `PORT=`, `PROXY_PORT=` and a proxy that speaks TLS, where it asked :30000 and :30001 whatever the
-box was installed with. The Load sheet says what a Load downloads and the room on its disk before the first click; Decide
-loads its lane's own version, not another's 136 GB. "Abort all" works on the seven vLLM and llama.cpp lanes, as the proxy has
-since v1.40.3. A lane's card chooses the lane the box starts, or none, without stopping the one that serves. The Video view
-crops a keyframe to the video's shape (the engine stretched it), offers no step count the engine refuses, and finds its videos
-on the disk after a restart of the lane. The Image view drops two settings nothing reads (Background, Flow shift), reduces a
-result to edit as it reduces a file (six of MiniMax-H3-Image's eight sizes were refused), and counts a CFG's second pass. A
-GPU cap refused with exit 0 is a refusal. Logs opens on the journal of the lane that stopped last when nothing serves.
+runs it in the CI now), records with one microphone however often it is clicked while the browser asks (an earlier click's
+stayed open after Stop), gives its button and screen back after a refusal, and sends a wav, mp3 or flac as the type the
+server takes. The cockpit follows `PORT=`, `PROXY_PORT=` and a proxy that speaks TLS, where it asked :30000 and :30001
+whatever the box was installed with. The Load sheet says what a Load downloads and the room on its disk before the first
+click; Decide loads its lane's own version, not another's 136 GB. "Abort all" works on the seven vLLM and llama.cpp lanes,
+as the proxy has since v1.40.3. A lane's card chooses the lane the box starts, or none, without stopping the one that
+serves. The Video view crops a keyframe to the video's shape (the engine stretched it), offers no step count the engine
+refuses, and finds its videos on the disk after a restart of the lane. The Image view drops two settings nothing reads
+(Background, Flow shift), reduces a result to edit as it reduces a file (six of MiniMax-H3-Image's eight sizes were
+refused), and counts a CFG's second pass. A GPU cap refused with exit 0 is a refusal. Logs opens on the journal of the lane
+that stopped last when nothing serves.
 
 **The Now view says the GPU's use**, in percent, with a glyph that fills and the clock under it. `utilization.gpu` can stay
 frozen at the last process's value (96 % at 17 W with no client): with no process on the GPU and a GPU at rest, it reads 0.

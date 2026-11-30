@@ -25,7 +25,7 @@ const TR_EXT_OK = /\.(wav|mp3|flac)$/i;
 const TR_MIME_OK = /^(audio\/(wav|x-wav|wave|mpeg|mp3|flac|x-flac)|application\/(x-)?flac)$/i;
 // what a file known by its extension is sent as, when the browser's own type is none of those
 const TR_EXT_MIME = {wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac'};
-const TRS = {audio: null, inflight: null, busy: false, available: false, again: null,
+const TRS = {audio: null, inflight: null, busy: false, available: false, again: null, recording: null, round: 0,
              port: 30036, host: '127.0.0.1', result: null, touched: false};
 
 const trVal = id => ($(id) ? $(id).value : '');
@@ -182,12 +182,24 @@ function trSyncMic(){
     if (!TRS.recording) show('tcr-rec-note', false);
   }
 }
+// every track of a microphone stopped: the browser's own recording light goes out with the last one
+const trCloseMic = stream => stream.getTracks().forEach(t => { try{ t.stop(); } catch { /* already stopped */ } });
 async function trRecordStart(){
   const st = trMicState();
   if (!st.ok) return toast(st.why, 'warn', 9000);
+  if (TRS.recording) return;
+  // The browser's question stays open as long as a person takes to answer it, and may never be answered (MDN, getUserMedia): the
+  // button stays on and a click asks again. The first microphone given records; any other asked for until then is closed as it
+  // comes. Stop closed the last one only, and the others stayed open until the page was closed (found 2026-11-30).
+  const round = TRS.round;
+  // said only of a question that stays: a permission already given answers within a tenth of a second
+  const hint = setTimeout(() => { if (round === TRS.round){
+    setText('tcr-rec-note', 'Waiting for the microphone: if your browser asks for it, answer its question.'); show('tcr-rec-note', true); } }, 600);
+  let stream = null;
   try{
-    const stream = await navigator.mediaDevices.getUserMedia(
+    stream = await navigator.mediaDevices.getUserMedia(
       {audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true}});
+    if (round !== TRS.round) return trCloseMic(stream);
     const rec = new MediaRecorder(stream);
     const chunks = [];
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -195,19 +207,24 @@ async function trRecordStart(){
     const done = new Promise(r => { resolveDone = r; });
     rec.onstop = () => resolveDone(new Blob(chunks, {type: rec.mimeType || 'audio/webm'}));
     rec.start();
-    TRS.recording = {rec, stream, done};
-    show('tcr-rec-stop', true);
-    setText('tcr-rec-note', 'Recording. The browser hands over webm or ogg, so it is decoded and encoded as WAV (16 kHz mono) here, which is what the lane reads.');
-    show('tcr-rec-note', true);
-    trSyncMic();
-  }catch(e){ toast('The microphone was refused: ' + e.message, 'err', 9000); }
+    TRS.recording = {rec, stream, done}; TRS.round++;       // it records: the other clicks' questions end here, not before
+  }catch(e){
+    if (!stream && round !== TRS.round) return;       // refused once another click's microphone records
+    if (stream) trCloseMic(stream);                   // given, and nothing records it
+    toast((stream ? 'The recording could not start: ' : 'The microphone was refused: ') + e.message, 'err', 9000);
+    return trSyncMic();
+  }finally{ clearTimeout(hint); }
+  show('tcr-rec-stop', true);
+  setText('tcr-rec-note', 'Recording. The browser hands over webm or ogg, so it is decoded and encoded as WAV (16 kHz mono) here, which is what the lane reads.');
+  show('tcr-rec-note', true);
+  trSyncMic();
 }
 async function trRecordStop(){
   const rec = TRS.recording; if (!rec) return;
   TRS.recording = null;
   show('tcr-rec-stop', false);
   try{ rec.rec.stop(); } catch { /* already stopped */ }
-  rec.stream.getTracks().forEach(t => { try{ t.stop(); } catch { /* already stopped */ } });
+  trCloseMic(rec.stream);
   trSyncMic();
   try{
     const blob = await rec.done;
