@@ -20,8 +20,12 @@ is, and that it is never counted, is checked on its own.
 import http.server
 import importlib.util
 import os
+import re
+import resource
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -282,6 +286,64 @@ class ConnectionCeiling(unittest.TestCase):
         for _ in range(8):                               # past both ceilings of this harness
             self.silent()
         self.assertTrue(self.health().startswith(b"HTTP/1.1 200"))
+
+
+class NoDescriptorLeft(unittest.TestCase):
+    """accept() fails at once and leaves its connection in the queue: the proxy came back to it in a loop
+    with no pause, a core at 100 % and no line in the journal (measured under ulimit -n 64, 2026-11-30)."""
+
+    def test_the_unit_gives_the_proxy_more_than_systemd_s_own_limit(self):
+        unit = (HERE.parents[1] / "qwen38-keepalive.service.template").read_text()
+        self.assertGreaterEqual(int(re.search(r"^LimitNOFILE=(\d+)$", unit, re.M).group(1)), 65536)
+
+    def test_it_waits_says_so_once_and_serves_again(self):
+        engine = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        engine.daemon_threads = True
+        threading.Thread(target=engine.serve_forever, daemon=True).start()
+        self.addCleanup(engine.server_close)
+        self.addCleanup(engine.shutdown)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as home, open(os.path.join(home, "journal"), "w+") as journal:
+            proc = subprocess.Popen([sys.executable, "-u", str(HERE.parents[1] / "keepalive-proxy.py"), str(port)],
+                                    env={"PATH": os.environ.get("PATH", ""), "HOME": home, "PROXY_BIND": "127.0.0.1",
+                                         "UPSTREAM": f"http://127.0.0.1:{engine.server_port}"},
+                                    stdout=journal, stderr=journal,
+                                    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64)))
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.kill)
+            held = []
+            self.addCleanup(lambda: [c.close() for c in held])
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                try:
+                    socket.create_connection(("127.0.0.1", port), 1).close()
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            for _ in range(80):
+                held.append(socket.create_connection(("127.0.0.1", port), 5))
+
+            def cpu():
+                with open(f"/proc/{proc.pid}/stat") as f:
+                    fields = f.read().rsplit(")", 1)[1].split()
+                return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+            time.sleep(1.0)
+            before = cpu()
+            time.sleep(2.0)
+            used = cpu() - before
+            for c in held:
+                c.close()
+            self.assertLess(used, 0.6, "seconds of CPU in 2 s of waiting for a descriptor")
+            journal.seek(0)
+            said = [ln for ln in journal.read().splitlines() if "a connection waits" in ln]
+            self.assertEqual(len(said), 1, said)
+            self.assertIn("LimitNOFILE", said[0])
+            time.sleep(1.0)
+            with socket.create_connection(("127.0.0.1", port), 5) as c:
+                c.sendall(b"GET /health HTTP/1.1\r\nHost: p\r\n\r\n")
+                self.assertTrue(c.recv(100).startswith(b"HTTP/1.1 200"))
 
 
 if __name__ == "__main__":

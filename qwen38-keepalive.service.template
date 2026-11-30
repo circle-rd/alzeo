@@ -36,6 +36,11 @@ Environment=PROXY_BIND=__PROXY_BIND__
 # machine it runs on and holds the two together.
 MemoryMax=2G
 MemorySwapMax=0
+# systemd's own limit is 1,024 descriptors, and a request in flight takes two (its client's, the
+# engine's): 163 agents' requests queued on the flash lane's pool, as on 2026-10-03, took a third of
+# it. Past it no connection is accepted, the cockpit's included. A descriptor costs the proxy nothing
+# until it is open, and its connections' threads are bounded by MemoryMax.
+LimitNOFILE=65536
 # The proxy is what a client's bytes reach first, on every address the box has (PROXY_BIND),
 # so it gets no more of the machine than it uses: it reads its code, its key, and what the
 # operator names (QWEN38_CLIENT_KEYS_FILE, the TLS pair, the lanes' launch scripts), runs

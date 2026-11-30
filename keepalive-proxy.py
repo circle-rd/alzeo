@@ -561,7 +561,7 @@ before relaying them at once: measured 2026-08-23, median inter-event gap 0 ms
 / max 1307 ms through the proxy vs a steady 118 ms direct. read1() returns as
 soon as bytes are available, so the stream stays token by token.
 """
-import base64, collections, concurrent.futures, hashlib, hmac, http.client, io, ipaddress, json, math, os, queue, re, select, socket, ssl, string, subprocess, sys, threading, time, urllib.parse, urllib.request, urllib.error, uuid
+import base64, collections, concurrent.futures, errno, hashlib, hmac, http.client, io, ipaddress, json, math, os, queue, re, select, socket, ssl, string, subprocess, sys, threading, time, urllib.parse, urllib.request, urllib.error, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -6195,6 +6195,22 @@ class Server(ThreadingHTTPServer):
         self._conn_refusal_logged = None
         super().__init__(*args, **kwargs)
 
+    def get_request(self):
+        return self._accept()
+
+    def _accept(self):
+        """The next connection. With no descriptor left, accept() fails at once and the connection stays
+        in the queue: serve_forever came back to it in a loop with no pause, a core at 100 % and not a
+        line in the journal (measured, 2026-11-30). A pause, and a line a minute."""
+        try:
+            return self.socket.accept()
+        except OSError as e:
+            if e.errno in (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM):
+                _say_once_a_minute("no descriptor", f"a connection waits: {e.strerror} (the connections open here reached the "
+                                                    f"limit of the proxy's descriptors, LimitNOFILE in its unit)")
+                time.sleep(0.2)
+            raise
+
     def _conn_release(self, addr):
         with self._conn_lock:
             n = self._conn_open.get(addr, 0) - 1
@@ -6279,7 +6295,7 @@ class PairServer(Server):
     from_network = True
 
     def get_request(self):
-        conn, addr = self.socket.accept()
+        conn, addr = self._accept()
         tls = (pair_conf() or {}).get("tls")
         if not tls:
             conn.close()
