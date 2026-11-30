@@ -7286,7 +7286,7 @@ ACTIONS["delete_image"] = {
 }
 
 
-# ---- Library's Delete of a lane's runtime, or of the diffusion runtime's caches ----------------------------------------
+# ---- Library's Delete of a lane's runtime, of the flash lanes' tables, or of the diffusion runtime's caches ------------
 # The image, MiniMax-H3-Image and video lanes run a venv of their own (8 to 17 GiB), built as the user at their first Load
 # (prepare-lane.sh); the diffusion runtime writes two caches at its first start, outside the lanes' folders (lanes.sh,
 # video_first_start_caches: 30 GB on the reference box, 2026-11-17). Deleted, the runtime is "not prepared" and the
@@ -7294,19 +7294,91 @@ ACTIONS["delete_image"] = {
 # Only what the lane's installer put there goes, as uninstall.sh removes it: the folder (IMAGE_LANE_DIR and the
 # others) can be shared with other work, and removing the rest of it took that work with it (found in review,
 # 2026-09-24; code review of v1.51.0). What a lane made stays: its outputs/ (the images and videos generated).
+# The flash lanes' tables were the largest files Library did not list (discussion 78, 2026-11-30): the flash lane's
+# (PLE, 47.7 GiB), which its launcher removes and writes again at each start, and the FP4-Local lane's copies of its own
+# (32 GB), which its Load makes again when they are missing (lane_startable, then its switch's --stage).
 RUNTIME_ENTRIES = ("venv", "sglang", "sglang-wheel", "sglang-source", "runtime-changed")
 DIFFUSION_UNITS = ("qwen38-image.service", "qwen38-image-h3.service", "qwen38-video.service")
 # each item in a job's line and in the feed (the page has its own names, base.js RUNTIME_NAME)
 RUNTIME_LABEL = {"image": "image runtime", "image-h3": "image-h3 runtime", "video": "video runtime",
-                 "diffusion-caches": "diffusion caches"}
+                 "diffusion-caches": "diffusion caches", "flash-table": "flash lane's PLE table",
+                 "flash-local-table": "FP4-Local lane's copies of its n-gram table"}
 RUNTIME_ITEMS = tuple(RUNTIME_LABEL)
 # what brings each back, said by its plan and by its job
 RUNTIME_BACK = {i: f"The {i} lane's next Load builds it again, as the user (prepare-lane.sh). What the lane made, in its "
                    "outputs folder, stays." for i in ("image", "image-h3", "video")}
 RUNTIME_BACK["diffusion-caches"] = ("The diffusion runtime writes them again at the next start of an image or video lane, "
                                     "which then takes longer.")
+RUNTIME_BACK["flash-table"] = ("The flash lane removes it and writes it again at each of its starts: the next one takes no "
+                               "longer, and needs that room free again on this disk.")
+RUNTIME_BACK["flash-local-table"] = ("The FP4-Local lane's next Load copies them again from its checkpoint, each checked by "
+                                     "its sha256. Until then the lane does not start.")
 # the items without which their lane does not start, until its Load: said when that lane starts with the box
-RUNTIME_STOPS_ITS_LANE = ("image", "image-h3", "video")
+RUNTIME_STOPS_ITS_LANE = ("image", "image-h3", "video", "flash-local-table")
+# a process that works on an item whatever its command line names: the tool that makes the copies, whose default folder
+# is in none of its arguments
+RUNTIME_WORKER = {"flash-local-table": re.compile(r"/ple-table\.py(?=\s|$)")}
+TABLE_COPIES = ".qwen38-ple-copies"     # ple-table.py's list of the copies it keeps in a folder, one name a line
+
+
+def folders_once(dirs) -> list:
+    """These folders, each once by where it really is (a home with a trailing slash, a link), in their order."""
+    out: dict = {}
+    for d in dirs:
+        if d:
+            out.setdefault(os.path.realpath(d), Path(d))
+    return list(out.values())
+
+
+def flash_table_files() -> list:
+    """The flash lane's table: the files its launcher removes before each start (qwen38-flash-launch.sh.template), in the
+    folder it mounts (PLE_DIR) and in the default one. Never another file there: PLE_DIR can be a person's own folder."""
+    try:
+        text = UNIT_PATHS["qwen38-flash.service"].read_text(errors="replace")
+    except OSError:
+        text = ""
+    out: list = []
+    for d in folders_once([*re.findall(r"-v\s+([^\s:]+):/ple(?=[\s:]|$)", text), Path.home() / "flashnext-ple"]):
+        table = sorted(d.glob("ple_table_*.bin"))
+        out += table + sorted(d.glob("ple_table_*.bin.complete")) if table else []
+    return out
+
+
+def flash_local_copies() -> list:
+    """The FP4-Local lane's copies of its n-gram table, by the list ple-table.py keeps in their folder, the list last (cut
+    short, a Delete leaves it naming what is left); none without one of them. The folders are those its installer's
+    --uninstall reads: the one its unit mounts them from, the one chosen (FLASH_LOCAL_PLE_DIR, kept) and the default.
+    Never another file there, whatever its name: the folder can be a person's own."""
+    try:
+        text = (UNIT_DIR / FLASH_LOCAL_UNIT).read_text(errors="replace")
+    except OSError:
+        text = ""
+    try:
+        chosen = (CONFIG_DIR / "flash-local-ple-dir").read_text(errors="replace").split("\n", 1)[0].strip()
+    except OSError:
+        chosen = ""
+    dirs = [os.path.dirname(src) for src in
+            re.findall(r"-v\s+(\S+?):/root/\.cache/huggingface/hub/\S+/blobs/[0-9a-f]{64}:ro", text)]
+    out: list = []
+    for d in folders_once([*dirs, chosen if chosen != "none" else "", Path.home() / "flash-local-ple"]):
+        try:
+            names = [n for n in dict.fromkeys((d / TABLE_COPIES).read_text().split()) if re.fullmatch(r"[0-9a-f]{64}", n)]
+        except (OSError, UnicodeDecodeError):
+            continue
+        files = [f for n in names for f in (d / n, d / (n + ".part")) if f.is_file() and not f.is_symlink()]
+        out += files + [d / TABLE_COPIES] if files else []
+    return out
+
+
+def runtime_what(item: str, paths) -> str:
+    """What a Delete of item removes, as its sheet and its job say it: the paths, or a table's files by their folder."""
+    folders = ", ".join(dict.fromkeys(str(p.parent) for p in paths))
+    if item == "flash-table":
+        return f"ple_table_*.bin in {folders}"
+    if item == "flash-local-table":
+        n = sum(1 for p in paths if re.fullmatch(r"[0-9a-f]{64}", p.name))
+        return f"the {n} copies its {TABLE_COPIES} lists in {folders}"
+    return ", ".join(str(p) for p in paths)
 
 
 def runtime_paths(item: str) -> tuple[list, tuple]:
@@ -7314,6 +7386,10 @@ def runtime_paths(item: str) -> tuple[list, tuple]:
     if item == "diffusion-caches":
         home = Path.home()
         return [home / ".cache/sglang/diffusion/host_spill", home / ".cache/sgl_diffusion/decode_dtype_store"], DIFFUSION_UNITS
+    if item == "flash-table":
+        return flash_table_files(), ("qwen38-flash.service",)
+    if item == "flash-local-table":
+        return flash_local_copies(), (FLASH_LOCAL_UNIT,)
     unit = {"image": IMAGE_UNIT_PATH, "image-h3": IMAGE_H3_UNIT_PATH, "video": VIDEO_UNIT_PATH}[item]
     d = Path.home() / ".local/share" / f"qwen38-{item}"
     try:
@@ -7424,7 +7500,7 @@ def registry_view(fresh: bool) -> dict:
 
 
 def runtime_rows() -> list[dict]:
-    """Library's runtimes and caches, the largest first: each item's bytes and disk, for its table."""
+    """Library's runtimes, tables and caches, the largest first: each item's bytes and disk, for its table."""
     rows = []
     for item in RUNTIME_ITEMS:
         paths = [p for p in runtime_paths(item)[0] if os.path.lexists(p)]
@@ -7435,27 +7511,28 @@ def runtime_rows() -> list[dict]:
     return sorted(rows, key=lambda r: -r["bytes"])
 
 
-def runtime_users(paths, units) -> tuple[list, list]:
-    """What uses these paths now, each a refusal: (the units that run and the processes that run from them or read them, a
-    lane started by hand from its venv included (code review of v1.51.0); the containers that mount them, another
-    project's too, whatever their user may read of /proc (revue of v1.51.0, 2026-11-19))."""
+def runtime_users(item: str, paths, units) -> tuple[list, list]:
+    """What uses these paths of an item now, each a refusal: (the units that run and the processes that run from them or
+    read them, a lane started by hand from its venv included (code review of v1.51.0); the containers that mount them,
+    another project's too, whatever their user may read of /proc (revue of v1.51.0, 2026-11-19))."""
     under = [re.compile(re.escape(str(p)) + r"(?=/|\s|$)") for p in paths]
+    under += [RUNTIME_WORKER[item]] if item in RUNTIME_WORKER else []
     return (units_running(units) + processes_reading(lambda s: any(u.search(s) for u in under)),
             containers_mounting(paths))
 
 
 def runtime_plan(item: str) -> dict:
-    """What Library's Delete of a runtime or of the caches does, as the page shows it before and the job does it after: the
-    paths it removes and the bytes that frees on which disk, what uses them now (users, mounted: each a refusal), what
-    brings them back, and the lanes that start with the box and would not without them (boot). {"refused": why} when
-    this user may not remove them: a deletion that met a folder of root's half way would leave a runtime broken."""
+    """What Library's Delete of a runtime, a table or the caches does, as the page shows it before and the job does it after:
+    what it removes and the bytes that frees on which disk, what uses it now (users, mounted: each a refusal), what
+    brings it back, and the lanes that start with the box and would not without it (boot). {"refused": why} when this
+    user may not remove it: a deletion that met a folder of root's half way would leave a runtime broken."""
     paths, units = runtime_paths(item)
     paths = [p for p in paths if os.path.lexists(p)]
-    out = {"item": item, "paths": [str(p) for p in paths], "bytes": 0, "mount": "", "by_mount": {}, "users": [],
-           "mounted": [], "back": RUNTIME_BACK[item], "boot": []}
+    out = {"item": item, "paths": [str(p) for p in paths], "what": runtime_what(item, paths), "bytes": 0, "mount": "",
+           "by_mount": {}, "users": [], "mounted": [], "back": RUNTIME_BACK[item], "boot": []}
     if not paths:
         return out
-    out["users"], out["mounted"] = runtime_users(paths, units)
+    out["users"], out["mounted"] = runtime_users(item, paths, units)
     folder = rg.unwritable(paths)
     if folder:
         out["refused"] = f"this user may not change {folder} (another user's, root's?)"
@@ -7476,8 +7553,9 @@ def runtime_kept(plan: dict) -> str | None:
 
 
 def job_delete_runtime(job: Job):
-    """Library's Delete of a lane's runtime (its outputs/ kept) or of the diffusion runtime's caches, planned again now:
-    refused while a lane that runs it serves or starts, a process reads it or a container mounts it."""
+    """Library's Delete of a lane's runtime (its outputs/ kept), of a flash lane's table or of the diffusion runtime's
+    caches, planned again now: refused while a lane that runs it serves or starts, a process reads it or a container
+    mounts it."""
     item = job.params["item"]
     label = RUNTIME_LABEL[item]
     plan = runtime_plan(item)
@@ -7488,7 +7566,7 @@ def job_delete_runtime(job: Job):
     if not why:
         # read again just before anything goes: its size was counted in between (seconds for a venv), and a lane started
         # meanwhile must not lose what it loads, as a repository's Delete does it (revue of v1.51.0, 2026-11-19)
-        plan["users"], plan["mounted"] = runtime_users(paths, runtime_paths(item)[1])
+        plan["users"], plan["mounted"] = runtime_users(item, paths, runtime_paths(item)[1])
         why = runtime_kept(plan)
     if why:
         return False, [f"kept the {label}: {why}"], {"ok": False}
@@ -7498,7 +7576,7 @@ def job_delete_runtime(job: Job):
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p)
         else:
-            p.unlink()
+            p.unlink(missing_ok=True)
     after = {m: disk_free(m) for m in mounts}
     # a disk whose statvfs failed is in no total: never a "-2.0 GB more free" (revue of v1.51.0, 2026-11-19)
     read_disks = [m for m in mounts if before[m] >= 0 and after[m] >= 0]
@@ -7507,7 +7585,7 @@ def job_delete_runtime(job: Job):
            "freed": freed})
     said = (", ".join(f"{(after[m] - before[m]) / 1e9:.2f} GB more free on {m}" for m in read_disks)
             or "its disk could not be read, what it freed is not said")
-    return True, [f"deleted {', '.join(str(p) for p in paths)}: {size / 1e9:.2f} GB counted, {said}", plan["back"]], \
+    return True, [f"deleted {plan['what']}: {size / 1e9:.2f} GB counted, {said}", plan["back"]], \
         {"ok": True, "bytes": size}
 
 
