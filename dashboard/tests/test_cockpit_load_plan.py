@@ -69,6 +69,14 @@ class ThePlan(unittest.TestCase):
         with mock.patch.object(self.ck, "registry_snapshot", lambda *a, **k: {"targets": []}):
             self.assertEqual(self.ck.load_plan("kolibri")["state"], "unknown")
 
+    def test_a_lane_is_taken_off_the_boot_by_its_exact_command(self):
+        # the page's "Do not start at boot" (visual audit, 2026-11-30): a lane's unit only, the command its sudoers allow
+        spec = self.ck.ACTIONS["boot_off"]
+        self.assertEqual(spec["argv"]({"unit": "qwen38-inkling.service"}), ["sudo", "-n", "/usr/bin/systemctl", "disable", "qwen38-inkling.service"])
+        for unit in ("qwen38-keepalive.service", "opencode-web.service", "ssh.service", ""):
+            self.assertEqual(self.ck.start_action("boot_off", {"unit": unit})[0], 400, unit)
+        self.assertEqual(self.ck.job_phrase("boot_off", {"unit": "qwen38-inkling.service"}), "no longer start qwen38-inkling with the box")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

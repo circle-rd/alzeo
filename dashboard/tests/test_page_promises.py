@@ -169,5 +169,45 @@ class LogsWithNothingServing(unittest.TestCase):
         self.assertEqual((r["at"], r["later"], r["n"]), ("qwen38-flash", "qwen38-flash", 2))
 
 
+class TheLaneTheBoxStarts(unittest.TestCase):
+    """Which lane starts with the box was a step of a Load, which stops the lane that serves, and no lane at all could not
+    be chosen: the capsule said "no lane starts at boot; load one from Lanes" and the card "manual start", with no verb."""
+
+    BODY = r"""
+    feed({config: CONFIG, units: UNITS, lanes_ready: {flash: %s}, lanes_startable: {flash: %s},
+          lifecycle: life({'qwen38-sglang.service': eng('ready', {target: 'stock'}), 'qwen38-flash.service': eng('stopped', {target: 'flash-nvda'})})});
+    const F1 = LCARDS.get('qwen38-flash.service').atBoot, S1 = LCARDS.get('qwen38-sglang.service').atBoot;
+    """
+
+    def test_another_lane_is_made_the_boot_lane_by_the_switch_alone(self):
+        r = run(self, self.BODY % ("true", "true") + r"""
+        const label = F1.textContent; F1.click();
+        report({label, cmd: txt('sh-cmd'), title: txt('sh-title'), steps: !$('sh-journey').hidden, warns: txt('sh-warns'), boot: txt('sh-lede')});
+        """)
+        self.assertEqual((r["label"], r["cmd"], r["steps"]), ("Start at boot", "bash switch-model.sh flash-nvda", False))
+        self.assertIn("goes on serving until the next boot", r["warns"])
+        self.assertIn("It never restarts anything", r["boot"])
+
+    def test_the_boot_lane_can_be_no_lane(self):
+        r = run(self, self.BODY % ("true", "true") + r"""
+        const label = S1.textContent; S1.click();
+        report({label, cmd: txt('sh-cmd'), title: txt('sh-title'), lede: txt('sh-lede'), verb: $('sh-go').textContent});
+        """)
+        self.assertEqual((r["label"], r["cmd"]), ("Do not start at boot", "sudo -n /usr/bin/systemctl disable qwen38-sglang.service"))
+        self.assertEqual(r["title"], "No longer start Qwen3.8 27B with the box")
+        self.assertIn("no lane serves until one is loaded", r["lede"])
+
+    def test_a_lane_not_prepared_offers_its_load_and_not_this(self):
+        for ready, startable in (("false", "true"), ("true", "false")):
+            r = run(self, self.BODY % (ready, startable) + "report({f: F1.hidden, s: S1.hidden});")
+            self.assertEqual(r, {"f": True, "s": False}, (ready, startable))
+
+    def test_the_servers_command_is_one_its_sudoers_already_allow_for_every_lane(self):
+        lines = (pagejs.DASH / "sudoers-cockpit.template").read_text().splitlines()
+        units = re.search(r"^ENGINE_UNITS = \((.*?)\)", (pagejs.DASH / "lifecycle.py").read_text(), re.M | re.S).group(1)
+        for unit in re.findall(r'"([^"]+)"', units):
+            self.assertIn(f"__USER__ ALL=(root) NOPASSWD: /usr/bin/systemctl disable {unit}", lines)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

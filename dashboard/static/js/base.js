@@ -660,6 +660,7 @@ const gpuCapName = cap => cap === 'none' ? 'no cap' : `${fmtN(Number(cap))} MHz`
 const ACTION_PHRASE = {
   speech_boot: p => p.verb === 'enable' ? 'start the speech lane with the box' : 'no longer start the speech lane with the box',
   unit: p => `${p.verb || 'act on'} ${laneLabel(String(p.unit || ''))}`,
+  boot_off: p => `no longer start ${LANE_NAME[p.unit] || p.unit || 'a lane'} with the box`,
   switch: p => `point the boot at ${TARGET_NAME[p.target] || p.target || 'a target'}`,
   flush_cache: () => 'flush the engine cache', abort_all: () => 'abort every generation in flight',
   smoke: () => 'run a smoke generation', diag_bundle: () => 'write a diagnostics bundle',
@@ -749,6 +750,7 @@ const EXPLAIN = {
     if (p.verb === 'restart') return `systemd restarts ${lane}; it answers again in ${readyIn(p.unit)}.`;
     return `systemd starts ${lane}: it loads its weights and answers in ${readyIn(p.unit)}. Follow the boot in the dock and on the Now view.`;
   },
+  boot_off: p => `systemd no longer starts ${LANE_NAME[p.unit]} with the box. It stays as it is now, serving or stopped, and after the next boot no lane serves until one is loaded, here or with switch-model.sh.`,
   switch: p => (TARGET_NOTE[p.target] ? TARGET_NOTE[p.target] + '\n\n' : '') +
     `switch-model.sh verifies the checkpoint, makes this lane the one enabled at boot and ${TARGET_UNIT(p.target) === VIDEO_UNIT || TARGET_UNIT(p.target) === IMAGE_H3_UNIT ? 'changes nothing else'
       : TARGET_UNIT(p.target) === TRANSCRIBE_UNIT ? 'fetches what its GGUF files lack and puts in its unit for them: the proxy and opencode, text clients, stay as they are'
@@ -825,7 +827,8 @@ EXPLAIN.delete_runtime = p => {
     + 'No lane, container or process uses it now. The cockpit plans it again when you confirm, and deletes only then.';
 };
 const TITLE = {unit: p => `${cap1(p.verb)} ${laneLabel(p.unit)}`,
-  speech_boot: p => p.verb === 'enable' ? 'Start the speech lane with the box' : 'No longer start the speech lane with the box', switch: p => `Point the boot at ${TARGET_NAME[p.target] || p.target}`,
+  speech_boot: p => p.verb === 'enable' ? 'Start the speech lane with the box' : 'No longer start the speech lane with the box',
+  boot_off: p => `No longer start ${LANE_NAME[p.unit]} with the box`, switch: p => `Point the boot at ${TARGET_NAME[p.target] || p.target}`,
   flush_cache: () => 'Flush the engine cache', abort_all: () => 'Abort every generation in flight', smoke: () => 'Run a smoke generation',
   diag_bundle: () => 'Write a diagnostics bundle', fit_opencode: () => 'Fit the opencode limits',
   delete_strays: () => 'Delete the stray revisions',
@@ -837,7 +840,7 @@ const TITLE = {unit: p => `${cap1(p.verb)} ${laneLabel(p.unit)}`,
   prepare: p => `Build the ${laneOfTarget(p.target)} lane's runtime`,
   gpu_clock: p => p.cap === 'none' ? 'Lift the GPU clock cap' : `Cap the GPU clock at ${gpuCapName(p.cap)}`};
 const VERB = {unit: p => cap1(p.verb) + ' ' + (LANE_NAME[p.unit] || laneLabel(p.unit)),
-  speech_boot: p => p.verb === 'enable' ? 'Start it with the box' : 'Stop starting it with the box', switch: () => 'Point the boot', flush_cache: () => 'Flush',
+  speech_boot: p => p.verb === 'enable' ? 'Start it with the box' : 'Stop starting it with the box', boot_off: () => 'Stop starting it with the box', switch: () => 'Point the boot', flush_cache: () => 'Flush',
   abort_all: () => 'Abort all', smoke: () => 'Run the probe', diag_bundle: () => 'Write the bundle', fit_opencode: () => 'Fit the limits',
   delete_strays: () => 'Delete them', delete_repo: p => p.lose === 'yes' ? 'Delete it anyway' : 'Delete it',
   delete_image: p => p.lose === 'yes' ? 'Delete it anyway' : 'Delete it', delete_runtime: () => 'Delete it', fetch: () => 'Download', clients: () => 'Set the clients', prepare: () => 'Build it',
@@ -847,6 +850,7 @@ const VERB = {unit: p => cap1(p.verb) + ' ' + (LANE_NAME[p.unit] || laneLabel(p.
 // where None runs nothing and only forgets the cap kept
 const argvFor = (name, p) => name === 'unit' ? ['sudo', '-n', '/usr/bin/systemctl', p.verb, p.unit]
   : name === 'speech_boot' ? ['sudo', '-n', '/usr/bin/systemctl', p.verb, SPEECH_UNIT]
+  : name === 'boot_off' ? ['sudo', '-n', '/usr/bin/systemctl', 'disable', p.unit]
   : name === 'switch' ? ['bash', 'switch-model.sh', p.target] : name === 'fetch' ? ['bash', 'switch-model.sh', p.target, '--fetch']
   : name === 'clients' ? ['bash', 'switch-model.sh', p.target, '--clients']
   : name === 'prepare' ? ['bash', 'prepare-lane.sh', laneOfTarget(p.target)].concat(['flash', '27b'].includes(laneOfTarget(p.target)) ? [p.target] : [])

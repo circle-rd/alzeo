@@ -71,6 +71,11 @@ whose preparation fetches that checkpoint), then switches, stops and starts. Its
 the unit as it is with no switch, appears once a Load has switched to it: before, the unit had no
 checkpoint or chat template to run.
 
+The sheet of a Load says what it downloads before the first click: the checkpoint not here (its size),
+begun (the rest of it) or on the box, as Library reads it, and the room on its disk, with a warning when
+it does not fit. "Start at boot" makes a prepared lane the one the box starts, with its switch alone:
+nothing stops. "Do not start at boot", on the boot lane, leaves the box with none.
+
 ![The Traffic view: the running, waiting and KV counters, the requests the keepalive proxy relayed with client, route, size, duration and outcome, and the abandoned-request guard](img/cockpit-traffic.png)
 
 *Traffic: both sides of the wire. The feed is what the proxy relayed; the guard is whether any client walked away from an answer the engine is still generating. The Running and Waiting counters come from the engine itself, and when it counts requests in flight that the proxy did not relay (a client that talks to :30000 directly, a bench), the view says so in place of the empty table's message, the badge follows the engine's count and names where it was read, and with rows present a note says how many of the engine's in-flight requests went direct. The NVIDIA Nemotron Transcribe lane's in-flight requests are read on its own port (llama.cpp's `/metrics`, with the box's key in the header, read by the cockpit and never sent to the browser) and shown beside the table, with their port, while the lane serves.*

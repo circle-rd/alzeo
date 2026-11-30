@@ -19,7 +19,7 @@ Nothing shells out free-form; every action is a fixed argv template.
 | capability | shell today | UI |
 |---|---|---|
 | Which lane serves | `systemctl start/stop qwen38-sglang / qwen38-flash / qwen38-image` | Load and Stop on each lane's card in the Lanes view, Load from the rack in Now; the server refuses a second engine while one runs, and every action is confirmed first |
-| Boot enablement | `systemctl enable/disable` | No toggle: a switch enables the target's unit and disables the others. Each card says whether its unit starts at boot |
+| Boot enablement | `systemctl enable/disable` | Each lane's card says whether it starts at boot. "Start at boot" runs its switch alone (it enables the target's unit and disables the others, and nothing stops), "Do not start at boot" disables the boot lane's unit, after which no lane starts with the box |
 | Keepalive proxy | `systemctl ... qwen38-keepalive` | Its row in the Lanes view: state, whether it starts at boot, the running version and whether it is the repo's copy, Start/Stop |
 | Switch target model | `./switch-model.sh <target>` | Switch, a step of a Load when the boot is not on that target yet or the lane lacks a file it needs (a Load that only applies an update to the lane that serves restarts it, with no switch): the confirmation shows the exact command, the job's live output shows what it changes. It writes the target's unit or launcher and never starts, stops or restarts an engine: the Load's next steps do |
 | Model revisions served | `--revision` in unit/launcher | Revision on the lane card; the Library view's Recipes compare it with the pin, and its Upstream watch compares each pin with Hugging Face's `main` |

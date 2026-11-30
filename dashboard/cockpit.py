@@ -304,6 +304,8 @@ def job_phrase(action: str, params: dict) -> str:
         return f"put in place the update {p.get('unit', '')} waited for"
     if action == "speech_boot":
         return "start the speech lane with the box" if p.get("verb") == "enable" else "no longer start the speech lane with the box"
+    if action == "boot_off":
+        return f"no longer start {str(p.get('unit', '')).replace('.service', '')} with the box"
     if action == "delete_runtime":
         return f"delete the {RUNTIME_LABEL.get(p.get('item'), p.get('item', ''))}"
     if action == "delete_image":
@@ -4780,6 +4782,14 @@ ACTIONS = {
         "danger": "low",
         "params": {"verb": ["disable", "enable"]},
         "argv": lambda p: ["sudo", "-n", "/usr/bin/systemctl", p["verb"], SPEECH_UNIT],
+        "timeout": 30,
+    },
+    # no lane started with the box, or this one no longer: the boot lane could be moved (a switch) and never taken away
+    # (visual audit, 2026-11-30). The other way is the switch's, which points the boot at a lane whose files are whole
+    "boot_off": {
+        "danger": "low",
+        "params": {"unit": sorted(lc.ENGINE_UNITS)},
+        "argv": lambda p: ["sudo", "-n", "/usr/bin/systemctl", "disable", p["unit"]],
         "timeout": 30,
     },
     # model switch (repo script: it never starts, stops or restarts an engine)
