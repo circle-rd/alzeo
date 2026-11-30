@@ -492,8 +492,10 @@ class TheFlashLauncherWaitsByTheSameDecisionAsUnitPut(unittest.TestCase):
         newf = b.d / "new-launch.sh"
         new = b.launch(rev=new_rev)
         newf.write_text(new)
+        put = self.TEXT[self.TEXT.index("put_whole(){"):]
+        put = put[:put.index("\n}\n") + 3]
         script = (f'REPO_DIR="{REPO}"\nRENDERED=()\nrender_tpl(){{ cat "{newf}"; }}\ndie(){{ echo "DIE: $*" >&2; exit 1; }}\n'
-                  + self.BLOCK + "\n")
+                  + put + self.BLOCK + "\n")
         env = {"PENDING_PUT": str(pending_put)}
         if docker_down:
             env["DOCKER_DOWN"] = "1"
