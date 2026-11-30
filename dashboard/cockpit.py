@@ -608,6 +608,22 @@ def box_info():
     return _BOX["info"]
 
 
+# The caches the lanes read their models from, read again once a minute: this collector runs every second, and their
+# units, which name them, change at an install. Now said 128 GiB free of the home while the models' own disk had 2 left
+# (audit of 2026-11-30).
+_MODEL_CACHES: dict = {"at": 0.0, "paths": []}
+
+
+def model_caches() -> list[str]:
+    if time.time() - _MODEL_CACHES["at"] > 60:
+        try:
+            _MODEL_CACHES["paths"] = lane_caches()
+        except Exception:                                   # noqa: BLE001 (a unit it cannot read costs the disk's row, never the machine's)
+            _MODEL_CACHES["paths"] = []
+        _MODEL_CACHES["at"] = time.time()
+    return _MODEL_CACHES["paths"]
+
+
 @guard
 def collect_machine():
     mem = {}
@@ -617,13 +633,15 @@ def collect_machine():
             mem[k] = int(v.strip().split()[0]) * 1024
     load1, load5, load15 = os.getloadavg()
     disks = {}
-    for label, path in (("home", str(Path.home())), ("docker", "/var/lib/docker")):
+    for label, path in (("home", str(Path.home())), ("docker", "/var/lib/docker"), *(("models", c) for c in model_caches())):
         try:
             st = os.statvfs(path)
-            disks[label] = {"total": st.f_frsize * st.f_blocks,
-                            "free": st.f_frsize * st.f_bavail}
         except OSError:
-            pass
+            continue
+        d = {"total": st.f_frsize * st.f_blocks, "free": st.f_frsize * st.f_bavail}
+        # several caches: the one nearest to full is the one a download would fill
+        if label not in disks or d["free"] < disks[label]["free"]:
+            disks[label] = d
     return {"node_id": "local", "mem": mem, "cpu_pct": CPU.sample(),
             "load": [load1, load5, load15], "disks": disks, "box": box_info(), "ts": time.time()}
 

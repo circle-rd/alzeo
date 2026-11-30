@@ -490,13 +490,17 @@ function renderVitals(){
   const tempKind = t == null ? 'none' : t >= 85 ? 'bad' : t >= 80 ? 'orange' : t >= 75 ? 'warn' : 'ok';
   vital('vt-temp', t != null ? t.toFixed(0) + ' °C' : unread(F.gpu), t == null ? '' : t >= 85 ? 'hot: give it air' : t >= 75 ? 'warm' : 'cool', t == null ? '' : tempKind === 'bad' ? 'err' : tempKind === 'warn' || tempKind === 'orange' ? 'warn' : '');
   setGauge('vt-temp-glyph', t == null ? null : t / 100, tempKind);
-  const dk = (m.disks || {}).home;
+  // the tightest of the disks the box works on (its home, Docker's, the models'), against the line each is watched at:
+  // Now said 128 GiB free of the home while the disk of the models had 2 left (audit, 2026-11-30)
+  const line = x => Math.min(60 * GIB, x.total * .2);
+  const [dkName, dk] = Object.entries(m.disks || {}).filter(([, x]) => x && x.total).sort((a, b) => a[1].free / line(a[1]) - b[1].free / line(b[1]))[0] || [];
+  const alone = dk && !Object.values(m.disks).some(x => x && x.total !== dk.total);
   const diskRatio = dk && dk.total ? dk.free / dk.total : null;
   // a small volume is not a full one: the warning line follows the smaller of the 60 GiB the box
   // has always watched and a fifth of the volume, so a 31 GiB container with 28 GiB free stays green
   const diskLow = dk ? dk.free < Math.min(60 * GIB, dk.total * .2) : false;
   const diskVeryLow = dk ? dk.free < Math.min(30 * GIB, dk.total * .1) : false;
-  vital('vt-disk', dk ? fmtGiB(dk.free, 0) : unread(F.machine), dk ? `of ${fmtGiB(dk.total, 0)}` : '', diskLow ? 'warn' : '');
+  vital('vt-disk', dk ? fmtGiB(dk.free, 0) : unread(F.machine), dk ? `of ${fmtGiB(dk.total, 0)}` + (alone ? '' : `, ${({home: 'home', docker: 'Docker', models: 'models'})[dkName] || dkName}`) : '', diskLow ? 'warn' : '');
   setGauge('vt-disk-glyph', diskRatio, !dk ? 'none' : diskVeryLow ? 'bad' : diskLow ? 'orange' : 'ok');
   const mem = m.mem || {}; const sw = (mem.SwapTotal || 0) - (mem.SwapFree || 0);
   const swapRatio = mem.SwapTotal ? sw / mem.SwapTotal : null;
