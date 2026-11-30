@@ -892,6 +892,8 @@ class FeedOutcomes(unittest.TestCase):
         "REFUSED corrupted output": "fail",
         "400 oversize refused": "fail",
         "400 bad Content-Length": "fail",
+        "400 bad body framing": "fail",      # v6.63: chunks and a Content-Length, chunks on HTTP/1.0, or chunks cut wrong
+        "501 body framing": "fail",          # v6.63: a Transfer-Encoding that is not chunked
         "413 body over cap": "fail",
         "413 body on an open route": "fail",   # /health, /ready, /metrics take none (2026-10-24, D04)
         "415 body encoding": "fail",   # a compressed body, which no guard can read (2026-10-17)

@@ -5794,6 +5794,10 @@ def _counted_peer(addr):
 HEADER_BYTES_MAX = int(os.environ.get("HEADER_BYTES_MAX", str(64 * 1024)) or 0)
 
 
+class _BadBody(Exception):
+    """A chunked body that cannot be taken: the status to answer and why, 0 when its caller left."""
+
+
 class _HeadersOverBudget(Exception):
     """A request's line and headers past HEADER_BYTES_MAX (raised by _HeaderBudget)."""
 
@@ -7507,6 +7511,9 @@ class H(BaseHTTPRequestHandler):
             self._stop_route(with_body); return     # the operator's: its own checks, before the wall and the door
         if self._pair_box is None and (self._wall_refused() or self._door_refused()):
             return
+        if self._framing_refused():
+            return
+        chunked = with_body and self.headers.get("Transfer-Encoding") is not None
         n = parse_body_length(self.headers.get("Content-Length"))
         if n is None:
             self._plain(400, {"Content-Type": "application/json"},
@@ -7528,7 +7535,7 @@ class H(BaseHTTPRequestHandler):
         # review, 2026-10-17): no client of this port compresses its body, and one that does is
         # told so, before the body is read.
         coding = (self.headers.get("Content-Encoding") or "").strip().lower()
-        if with_body and n and coding not in ("", "identity"):
+        if with_body and (n or chunked) and coding not in ("", "identity"):
             log(f"{self._peer} REFUSED a body in Content-Encoding {coding[:40]!r}: the guards read "
                 f"bodies as they come")
             self._plain(415, {"Content-Type": "application/json", "Accept-Encoding": "identity"},
@@ -7548,14 +7555,25 @@ class H(BaseHTTPRequestHandler):
         if with_body and n and not self._body_admitted(n):
             self._over_budget(n); return
         body = None
-        if with_body and n:
+        if with_body and (n or chunked):
             stall = BODY_STALL_S > 0 and (getattr(self.server, "from_network", False)
                                           or _counted_peer(str(self.client_address[0])))
             wait_s = min(BODY_STALL_S, CLIENT_IO_S) if stall else CLIENT_IO_S
             if stall:
                 self.connection.settimeout(wait_s)
             try:
-                body = self._read_body(n)
+                body = self._read_chunked(cap) if chunked else self._read_body(n)
+            except _BadBody as e:
+                status, why = e.args
+                if not status:
+                    log(f"{self._peer} the caller left before its chunked body arrived whole")
+                    self.close_connection = True
+                    self._done("CLIENT GONE before its body"); return
+                log(f"{self._peer} REFUSED a chunked body: {why}")
+                self._plain(status, {"Content-Type": "application/json"},
+                            json.dumps({"error": {"type": "body_too_large" if status == 413 else "invalid_request",
+                                                  "message": f"keepalive-proxy: {why}"}}).encode())
+                self._done("413 body over cap" if status == 413 else "400 bad body framing"); return
             except (socket.timeout, TimeoutError):
                 log(f"{self._peer} let go: no byte of its body for {wait_s:g} s"
                     f"{' (BODY_STALL_S)' if stall else ''}")
@@ -7565,7 +7583,9 @@ class H(BaseHTTPRequestHandler):
                 if stall:
                     self.connection.settimeout(CLIENT_IO_S)
             if body is None:
-                self._over_budget(n); return
+                self._over_budget(n or getattr(self, "_body_reserved", 0)); return
+            if chunked:
+                n = len(body)
         self._body_read = True
         if body is not None and len(body) < n:
             # The caller closed before its body arrived whole: what came is no request, and
@@ -9269,6 +9289,85 @@ class H(BaseHTTPRequestHandler):
                 _BODY_READERS.discard(me)
                 _BODY_ROOM.notify_all()         # the oldest body being read may be another now
         return out.getvalue()
+
+    def _read_chunked(self, cap):
+        """A body sent in chunks (v6.63), whole, with its chunk sizes, extensions and trailers off: the
+        engine gets it with a Content-Length, and every guard the bytes a Content-Length body gives.
+        None when the bodies in flight leave it no room (as _read_body, past BODY_SMALL_BYTES), and
+        _BadBody for one framed wrong, over cap, or cut by its caller. It was never read until v6.62:
+        its Content-Length is absent, 0 was read, and the engine answered "Field required" to a client
+        that had sent its body (.NET's PostAsJsonAsync, a fetch with a stream body, a Go or Java client
+        that streams one; Node and Python measured, 2026-11-30)."""
+        out, held, me = io.BytesIO(), 0, None
+        step = max(BODY_SMALL_BYTES, 64 * 1024)
+        try:
+            while True:
+                line = self.rfile.readline(1025)
+                if not line:
+                    raise _BadBody(0, "")
+                size = line.rstrip(b"\r\n").split(b";", 1)[0].rstrip(b" \t")
+                if len(line) > 1024 or not line.endswith(b"\n") or not re.fullmatch(rb"[0-9A-Fa-f]{1,15}", size):
+                    raise _BadBody(400, "a chunk of the request body has no size this proxy can read")
+                left = int(size, 16)
+                if not left:
+                    break
+                if cap > 0 and out.tell() + left > cap:
+                    raise _BadBody(413, f"request body exceeds the {cap}b cap")
+                while left:
+                    want = min(left, 64 * 1024)
+                    if BODY_BUDGET_BYTES > 0 and out.tell() + want > max(held, BODY_SMALL_BYTES):
+                        if me is None:
+                            with _BODY_ROOM:
+                                _BODY_BUDGET["seq"] += 1
+                                me = _BODY_BUDGET["seq"]
+                                _BODY_READERS.add(me)
+                        need = max(step, out.tell() + want - held)
+                        if not self._take_room(need, me):
+                            return None
+                        held += need
+                    piece = self.rfile.read(want)
+                    out.write(piece)
+                    if len(piece) < want:
+                        raise _BadBody(0, "")
+                    left -= want
+                if self.rfile.read(2) != b"\r\n":
+                    raise _BadBody(400, "a chunk of the request body does not end where its size says")
+            trailers = 0
+            while True:                         # the trailers, read and dropped, up to the empty line
+                line = self.rfile.readline(1025)
+                trailers += len(line)
+                if line in (b"\r\n", b"\n"):
+                    return out.getvalue()
+                if not line:
+                    raise _BadBody(0, "")
+                if trailers > 8192:
+                    raise _BadBody(400, "the request body's trailers are over 8192 bytes")
+        finally:
+            if me is not None:
+                with _BODY_ROOM:
+                    _BODY_READERS.discard(me)
+                    _BODY_ROOM.notify_all()     # the oldest body being read may be another now
+
+    def _framing_refused(self):
+        """Whether a request's Transfer-Encoding is one this proxy does not read, answered here: with a
+        Content-Length beside it or on HTTP/1.0 (400: two proxies read such a request's end at two
+        places), any coding but chunked (501). The connection ends, with what it holds."""
+        te = self.headers.get_all("Transfer-Encoding")
+        if te is None:
+            return False
+        te = ",".join(te).strip().lower()           # an empty one is no coding this proxy reads either
+        if self.headers.get("Content-Length") is not None or self.request_version in ("HTTP/0.9", "HTTP/1.0"):
+            status, why = 400, ("a request body is framed by its Content-Length or by its chunks, never both, and by its "
+                                "chunks on HTTP/1.1 only")
+        elif te != "chunked":
+            status, why = 501, f"Transfer-Encoding {te[:40]!r} is not read here: send the body chunked, or with a Content-Length"
+        else:
+            return False
+        log(f"{self._peer} REFUSED a body framed as {te[:40]!r}: {why}")
+        self._plain(status, {"Content-Type": "application/json"},
+                    json.dumps({"error": {"type": "invalid_request", "message": f"keepalive-proxy: {why}"}}).encode())
+        self._done("400 bad body framing" if status == 400 else "501 body framing")
+        return True
 
     def _take_room(self, n, me):
         """Take n more bytes of the budget for the body being read: at once when there is room
