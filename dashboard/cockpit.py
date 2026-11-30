@@ -674,15 +674,19 @@ def gpu_clock_state(mhz) -> dict:
     return {"mhz": mhz, "nvidia_smi": os.access(NVIDIA_SMI, os.X_OK), "kept": kept, "kept_bad": bad, **last}
 
 
+# under this, a GB10's GPU is at rest whatever its clock: 4 to 13 W idle, 17 with its clock stuck high, 60 to 90 at work
+GPU_REST_W = 25.0
+
+
 @guard
 def collect_gpu():
     # GB10 traps (measured): memory.used/total report [N/A]; utilization.gpu can
     # freeze stale. Power draw, temperature and compute-apps are trustworthy.
     # The graphics clock rides the same query (the cap's panel says it), read as a whole number of MHz or
     # not at all: "[N/A]" or anything else is no reading, and power and temperature stay as they were.
-    q = run(["nvidia-smi", "--query-gpu=power.draw,temperature.gpu,clocks.current.graphics",
+    q = run(["nvidia-smi", "--query-gpu=power.draw,temperature.gpu,clocks.current.graphics,utilization.gpu",
              "--format=csv,noheader,nounits"]).strip()
-    power, temp, mhz = (q.split(", ") + ["", "", ""])[:3] if q else ("", "", "")
+    power, temp, mhz, use = (q.split(", ") + [""] * 4)[:4] if q else ("", "", "", "")
     # None when nvidia-smi did not answer: an empty list is a GPU with nothing on it, and the
     # page said "No process on the GPU" of a query that timed out (found 2026-10-02)
     apps = run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader"])
@@ -695,8 +699,14 @@ def collect_gpu():
         except OSError:
             pass
         procs.append({"pid": int(pid), "mem": memtxt, "name": name})
-    mhz = mhz.strip()
-    return {"node_id": "local", "power_w": float(power) if power else None,
+    mhz, use = mhz.strip(), use.strip()
+    watts = float(power) if power else None
+    use = int(use) if use.isascii() and use.isdigit() and int(use) <= 100 else None
+    # The frozen reading (96 % for good at 17 W, the process that caused it gone, 2026-08-04): with no process on the
+    # GPU and the power of one at rest, nothing uses it.
+    if use and procs == [] and watts is not None and watts < GPU_REST_W:
+        use = 0
+    return {"node_id": "local", "power_w": watts, "use_pct": use,
             "temp_c": float(temp) if temp else None, "procs": procs,
             "clock": gpu_clock_state(int(mhz) if mhz.isascii() and mhz.isdigit() and len(mhz) <= 5 else None)}
 

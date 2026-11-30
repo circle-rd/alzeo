@@ -244,11 +244,27 @@ class Parse(Base):
         self.assertAlmostEqual(out["power_w"], 10.58, places=2)
         self.assertAlmostEqual(out["temp_c"], 46.0, places=1)
 
+    def test_gpu_reads_its_use_and_not_the_one_it_left_frozen(self):
+        """utilization.gpu can stay at the last process's value once it is gone: 96 % for good at 17 W with no
+        client (2026-08-04). With no process on the GPU and a GPU at rest, nothing uses it."""
+        app = {"--query-compute-apps": "4242, 3496 MiB\n"}
+        for answer, apps, want in (("72.40, 71, 2535, 96\n", app, 96), ("10.58, 46, 2411, 0\n", {}, 0),
+                                   ("17.40, 46, 2567, 96\n", {}, 0), ("17.40, 46, 2567, 96\n", app, 96),
+                                   ("41.00, 60, 2500, 63\n", {}, 63),       # graphics alone: no compute process, real watts
+                                   ("10.58, 46\n", {}, None), ("10.58, 46, 2411, [N/A]\n", {}, None),
+                                   ("10.58, 46, 2411, 196\n", {}, None)):
+            with self.subTest(answer=answer.strip(), apps=bool(apps)):
+                self.box({"--query-gpu=power.draw,temperature.gpu": answer, **apps})
+                out = self.cp.collect_gpu()
+                self.assertNotIn("error", out)
+                self.assertEqual(out["use_pct"], want)
+
     def test_gpu_does_not_invent_numbers_when_nvidia_smi_is_silent(self):
         self.box({})
         out = self.cp.collect_gpu()
         self.assertIsNone(out["power_w"])
         self.assertIsNone(out["temp_c"])
+        self.assertIsNone(out["use_pct"])
         self.assertEqual(out["procs"], [])
 
     def test_gpu_that_did_not_answer_has_no_process_list(self):
@@ -684,7 +700,7 @@ class Survive(Base):
                 self.assertEqual((k.get("nvrm_oom_1h"), k.get("nvrm_last")), (0, None), k)
                 g = self.cp.collect_gpu()
                 if "error" not in g:
-                    self.assertEqual((g["power_w"], g["temp_c"]), (None, None), g)
+                    self.assertEqual((g["power_w"], g["temp_c"], g["use_pct"]), (None, None, None), g)
                 u = self.cp.collect_units()
                 if "error" not in u:
                     for unit, st in u["units"].items():

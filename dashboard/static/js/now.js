@@ -460,6 +460,10 @@ function renderVitals(){
   const cpu = (m.cpu_pct || {}).cpu;
   vital('vt-cpu', cpu != null ? cpu.toFixed(0) + ' %' : unread(F.machine), (m.load || []).length ? `load ${m.load[0].toFixed(2)}` : '', cpu > 85 ? 'warn' : '');
   setBars('vt-cpu-glyph', cpu == null ? null : cpu / 100);
+  // full is a GPU at work, not one in trouble: the glyph fills and keeps its colour
+  const use = g.use_pct, mhz = (g.clock || {}).mhz;
+  vital('vt-use', use != null ? `${use} %` : unread(F.gpu), mhz != null ? `${fmtN(mhz)} MHz` : '');
+  setGauge('vt-use-glyph', use == null ? null : use / 100, 'ok');
   const procs = Array.isArray(g.procs) ? g.procs : null;
   const pw = g.power_w, pwRatio = pw == null ? null : pw / 100;
   vital('vt-gpu', pw != null ? pw.toFixed(0) + ' W' : unread(F.gpu), procs ? `${procs.length} process${procs.length === 1 ? '' : 'es'}` : '');

@@ -1541,6 +1541,31 @@ class TheNowViewStartsWithThePool(unittest.TestCase):
         self.assertIn("up 10 min", r["sub"])
 
 
+class NowSaysTheGpusUse(unittest.TestCase):
+    """Hasan, 2026-11-30: the GPU's use in Now, in percent, with something that fills."""
+
+    def test_the_percent_its_glyph_and_the_clock(self):
+        r = run(self, r"""
+        const read = () => ({v: $('vt-use').children[1].textContent, s: $('vt-use').children[2].textContent,
+          h: $('vt-use-glyph').querySelector('.gauge-fill-rect').getAttribute('height'), kind: $('vt-use-glyph').dataset.kind});
+        const before = read();
+        feed({gpu: {power_w: 72, temp_c: 71, use_pct: 96, procs: [{pid: 1, mem: '1 MiB', name: 'x'}], clock: {mhz: 2535}}});
+        const busy = read();
+        feed({gpu: {power_w: 5, temp_c: 40, use_pct: 0, procs: [], clock: {mhz: 208}}});
+        const idle = read();
+        feed({gpu: {power_w: null, temp_c: null, use_pct: null, procs: null, clock: {mhz: null}}});
+        const silent = read();
+        feed({gpu: {power_w: 5, temp_c: 40, procs: []}});          // a cockpit that has not read it yet
+        report({before, busy, idle, silent, none: read(), tiles: $('vitals').children.length});
+        """)
+        self.assertEqual(r["before"]["v"], "…")
+        self.assertEqual(r["busy"], {"v": "96 %", "s": "2,535 MHz", "h": "9.6", "kind": "ok"})
+        self.assertEqual(r["idle"], {"v": "0 %", "s": "208 MHz", "h": "0", "kind": "ok"})
+        for k in ("silent", "none"):
+            self.assertEqual((r[k]["v"], r[k]["s"], r[k]["kind"]), ("n/a", "", "none"), k)
+        self.assertEqual(r["tiles"], 7)
+
+
 class TheVitalsWearTheirReading(unittest.TestCase):
     """Each vital carries a glyph at the right of its value: five bars for the CPU, and a
     fill icon for power, temperature, disk, swap and driver refusals. The glyph follows

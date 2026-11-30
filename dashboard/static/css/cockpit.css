@@ -811,7 +811,7 @@ button.bay.soon:hover{border-color:var(--bay-soon-border)}
 .timeline .dot.cool{background:var(--mem)}
 .timeline .m{color:var(--fg-1)}
 .timeline .m small{display:block; color:var(--fg-3); font-size:var(--t-12)}
-.vitals{display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:0; margin-bottom:var(--s-5);
+.vitals{display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:0; margin-bottom:var(--s-5);
   border-radius:var(--r-panel); border:1px solid var(--surface-border); overflow:hidden;
   background:var(--surface);
   box-shadow:var(--shadow-1)}
@@ -1044,9 +1044,10 @@ body.agentmax .view{animation:none}
   .wide4{grid-template-columns:repeat(4, minmax(0,1fr))}   /* narrower, the memory's floor belt line was cut */
 }
 @media (max-width:1280px){
-  .vitals{grid-template-columns:repeat(3, minmax(0,1fr))}
-  .vital:nth-child(4){border-left:0}
-  .vital:nth-child(n+4){border-top:1px solid var(--rule-1)}
+  .vitals{grid-template-columns:repeat(4, minmax(0,1fr))}
+  .vital:nth-child(5){border-left:0}
+  .vital:nth-child(n+5){border-top:1px solid var(--rule-1)}
+  .vital:last-child{grid-column:span 2}
   .minipool{width:140px}
 }
 @media (max-width:1100px){
@@ -1105,7 +1106,6 @@ body.agentmax .view{animation:none}
   .bay{min-height:0}
   .vitals{grid-template-columns:repeat(2, minmax(0,1fr))}
   .vital:nth-child(odd){border-left:0}
-  .vital:nth-child(4){border-left:1px solid var(--rule-1)}
   .vital:nth-child(n+3){border-top:1px solid var(--rule-1)}
   .facts{font-size:var(--t-14)}
   /* a finger cannot hover a cut value to read the rest of it: on a phone they wrap */
