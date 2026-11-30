@@ -77,6 +77,24 @@ class TheLaneTheViewAddresses(Base):
                                          f"--model-path {hub}/snapshots/{named} --host 127.0.0.1 --port 30026\n")
                 self.assertIs(self.ck.lane_startable("image-h3"), want)
 
+    def test_its_start_reads_what_the_lane_serves_of_its_repository(self):
+        # a full pull begun beside it (the diffusers copy of its weights, which the lane never fetches): whole all the same,
+        # as its installer and its switch read it, by the patterns of install-image-h3.sh
+        a = "5" * 40
+        snap = self.t / "hf" / "hub" / "models--MiniMaxAI--MiniMax-H3-Image" / "snapshots" / a
+        for d in ("transformer", "transformer_diffusers"):
+            (snap / d).mkdir(parents=True)
+            (snap / d / "model.safetensors.index.json").write_text('{"weight_map": {"a": "1.safetensors"}}')
+        (snap / "transformer" / "1.safetensors").write_bytes(b"x")
+        kept = self.ck.lane_prepared
+        self.ck.lane_prepared = lambda lane: True
+        self.addCleanup(setattr, self.ck, "lane_prepared", kept)
+        (self.t / H3).write_text(f"[Service]\nEnvironment=HF_HOME={self.t / 'hf'}\nExecStart=/x/sglang serve "
+                                 f"--model-path {snap} --host 127.0.0.1 --port 30026\n")
+        self.assertIs(self.ck.lane_startable("image-h3"), True)
+        (snap / "transformer" / "1.safetensors").unlink()
+        self.assertIs(self.ck.lane_startable("image-h3"), False)
+
     def test_in_a_switch_the_lane_coming_up_before_the_one_stopping(self):
         self.box([QWEN, H3], {QWEN: "stopping", H3: "starting"})
         self.assertEqual(self.ck.image_unit(), H3)

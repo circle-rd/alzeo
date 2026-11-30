@@ -160,9 +160,11 @@ def allowed(rel: str, allow) -> bool:
 
 def snapshot_complete(snap: Path, allow=None) -> bool:
     """Every weight file each of the snapshot's indexes names is in it (a file appears there
-    only once its blob is whole): the root index of a checkpoint, what install.sh's
-    ckpt_cached checks, or one per component in a diffusers layout. With no index, a weight
-    file at all. A snapshot folder exists before the first byte of its first file. Only what
+    only once its blob is whole): the root index of a checkpoint, or one per component in a
+    diffusers layout, whose components without one have their file (component_missing). With
+    no index, a weight file at all, and the others of its split. The same answer as lanes.sh's
+    ckpt_cached and ckpt-fetch.py's complete() on every pinned layout (tests/test_ckpt_whole.py).
+    A snapshot folder exists before the first byte of its first file. Only what
     the allow patterns cover counts, as in ckpt-fetch.py's complete(): the video lane serves
     one partition of MiniMax-H3, and the index of another a full pull began does not make
     the lane's checkpoint incomplete (found building the models view, 2026-10-14)."""
@@ -170,7 +172,7 @@ def snapshot_complete(snap: Path, allow=None) -> bool:
     if not indexes:
         # a link counts once its blob is there, as in an index (a link to a blob gone did)
         if any(allowed(p.relative_to(snap).as_posix(), allow) and p.exists() for p in snap.rglob("*.safetensors")):
-            return True
+            return not component_missing(snap, allow)
         return gguf_complete(snap, allow)
     for idx in indexes:
         try:
@@ -179,7 +181,30 @@ def snapshot_complete(snap: Path, allow=None) -> bool:
             return False
         if not shards or not all((idx.parent / s).exists() for s in shards):
             return False
-    return True
+    return not component_missing(snap, allow)
+
+
+# A checkpoint split in parts names them <stem>-00001-of-00014.safetensors and so on, and its index <stem>.safetensors.index.json.
+SPLIT_PART_RE = re.compile(r"(.+)-\d{5}-of-(\d{5})\.safetensors")
+
+
+def component_missing(snap: Path, allow=None) -> bool:
+    """What no index says is missing: the other parts of a split whose index is not there yet (it comes after them), and the
+    one file of a component of a diffusion repository (a model_index.json at the root), the folder of a config.json: a VAE,
+    Qwen-Image 2.1 Turbo's text encoder."""
+    def served(name):
+        return [p for p in snap.rglob(name) if allowed(p.relative_to(snap).as_posix(), allow)]
+    for part in served("*.safetensors"):
+        m = SPLIT_PART_RE.fullmatch(part.name)
+        if m and not (part.parent / (m[1] + ".safetensors.index.json")).is_file() and not all(
+                (part.parent / f"{m[1]}-{i:05d}-of-{m[2]}.safetensors").exists() for i in range(1, int(m[2]) + 1)):
+            return True
+    if (snap / "model_index.json").is_file():
+        for config in served("config.json"):
+            files = list(config.parent.rglob("*.safetensors"))
+            if config.parent != snap and not (files and all(f.exists() for f in files)):
+                return True
+    return False
 
 
 # A GGUF split in parts names them <stem>-00001-of-00004.gguf and so on (llama.cpp's llama_split_path).
@@ -236,6 +261,13 @@ def video_allow(switch_text: str, variant: str):
     if not m:
         return None
     return (m.group(1) if variant == "fl2va" else m.group(2)).split()
+
+
+def image_h3_allow(installer_text: str):
+    """The patterns the MiniMax-H3-Image lane fetches and serves of its repository, read from install-image-h3.sh, where
+    they are written; None when it no longer reads that way."""
+    m = re.search(r'^ALLOW="([^"]+)"', installer_text or "", re.M)
+    return m.group(1).split() if m else None
 
 
 def scan_hf_cache(root: Path) -> list[dict]:

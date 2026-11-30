@@ -4551,6 +4551,11 @@ def lane_startable(lane: str):
         except OSError:
             switch_text = ""
         allow = rg.video_allow(switch_text, video_variant() or "fl2va")
+    if lane == "image-h3":
+        try:
+            allow = rg.image_h3_allow((REPO_DIR / "install-image-h3.sh").read_text())
+        except OSError:
+            pass
     # a unit that names its checkpoint by its snapshot's path (MiniMax-H3-Image since v1.50.0) serves that revision, which
     # refs/main need not name (review of v1.50)
     at = re.search(r"--model-path\s+\S*/snapshots/([0-9a-f]{40})/?(?=\s|$)", text)
@@ -8545,7 +8550,8 @@ def registry_snapshot(max_age: float = 300.0) -> dict:
         for t in ACTIONS["switch"]["params"]["target"]:
             var = TARGET_PIN[t]
             repo, rev = rg.PIN_MODELS[var], pins.get(var, "")
-            allow = rg.video_allow(switch_text, variant or "fl2va") if t == "video" else None
+            allow = rg.video_allow(switch_text, variant or "fl2va") if t == "video" else (
+                rg.image_h3_allow(read["texts"].get("install-image-h3.sh", "")) if t == "image-h3" else None)
             files = read["files"].get(t)
             dvar = TARGET_DRAFT_PIN.get(t)
             if not rev or (dvar and not pins.get(dvar)) or t in read["targets"]:

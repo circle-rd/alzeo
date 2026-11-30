@@ -68,12 +68,28 @@ def complete(path, allow=None):
     Only what the allow patterns cover counts: a snapshot keeps the index of a part a full pull
     began, as the reference box's MiniMax-H3 keeps Ref2VA's transformer index with none of its 13
     shards, beside the whole FL2VA partition its lane serves (found by the proof on the box,
-    2026-10-14). Files no index names (a diffusion model's single-file parts) are not checked
-    here: the Hub is, on a fetch."""
+    2026-10-14). What no index names is asked for as lanes.sh's ckpt_cached and the cockpit's
+    registry.snapshot_complete ask for it (tests/test_ckpt_whole.py holds the three to one
+    answer on every pinned layout): the other parts of a split whose index, which comes after
+    them, is not there yet, and, in a diffusion repository (model_index.json), the weights of
+    each folder that holds a config.json, a VAE in one file."""
     root = pathlib.Path(path)
-    indexes = [p for p in root.rglob("*.safetensors.index.json") if allowed(p.relative_to(root).as_posix(), allow)]
+
+    def served(name):
+        return [p for p in root.rglob(name) if allowed(p.relative_to(root).as_posix(), allow)]
+    indexes, weights = served("*.safetensors.index.json"), served("*.safetensors")
+    for part in weights:
+        m = re.fullmatch(r"(.+)-\d{5}-of-(\d{5})\.safetensors", part.name)
+        if m and not (part.parent / (m[1] + ".safetensors.index.json")).is_file() and not all(
+                (part.parent / f"{m[1]}-{i:05d}-of-{m[2]}.safetensors").exists() for i in range(1, int(m[2]) + 1)):
+            return False
+    if (root / "model_index.json").is_file():
+        for config in served("config.json"):
+            files = list(config.parent.rglob("*.safetensors"))
+            if config.parent != root and not (files and all(f.exists() for f in files)):
+                return False
     if not indexes:
-        return any(p.exists() for p in root.rglob("*.safetensors") if allowed(p.relative_to(root).as_posix(), allow))
+        return any(p.exists() for p in weights)
     for index in indexes:
         try:
             shards = set(json.loads(index.read_text())["weight_map"].values())

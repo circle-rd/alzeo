@@ -263,13 +263,14 @@ docker_probe(){  # same argv as docker
 # (/root/.cache/huggingface/..., as a unit that mounts the host's cache there names its GGUF) is read where
 # that mount puts it on the host, as the snapshot paths below.
 unit_path_needs(){  # $1 the path as the unit names it, $2 the cache the unit mounts (its hf)
-  local f="$1" dir rev
+  local f="$1" dir rev repo
   case "$f" in /root/.cache/huggingface/*) f="$2${f#/root/.cache/huggingface}" ;; esac
   case "$f" in
     */hub/models--*/snapshots/*)
       dir="${f%%/snapshots/*}"; rev="${f##*/snapshots/}"; rev="${rev%/}"
       if [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then
-        ckpt_cached "$dir" "$rev" || echo "path $f"
+        repo="${dir##*/models--}"; repo="${repo/--//}"
+        ckpt_cached "$dir" "$rev" "$(ckpt_served "$repo")" || echo "path $f"
       else
         [ -e "$f" ] || echo "path $f"
       fi ;;
@@ -320,7 +321,9 @@ unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
   case "$repo" in
     "") ;;
     /*) unit_path_needs "$repo" "$hf" ;;
-    *) ckpt_cached "$hf/hub/models--${repo//\//--}" "${rev:-main}" || echo "checkpoint $repo@${rev:-main}" ;;
+    *) ckpt_cached "$hf/hub/models--${repo//\//--}" "${rev:-main}" \
+         "$(ckpt_served "$repo" "$({ grep -m1 -oE -- '--model-variant [^ ]+' "$1" || true; } | cut -d' ' -f2)")" \
+         || echo "checkpoint $repo@${rev:-main}" ;;
   esac
   if ! draft_in_cache "$1"; then
     echo "draft $({ grep -m1 -oE -- '--speculative-draft-model-path [^ ]+' "$1" || true; } | cut -d' ' -f2)@$({ grep -m1 -oE -- '--speculative-draft-model-revision [^ ]+' "$1" || true; } | cut -d' ' -f2)"
@@ -626,34 +629,53 @@ flash_cannot_start(){
 engine_image(){  # $1 the launcher or the unit
   { grep -B1 -m1 -- 'python3 -m sglang.launch_server' "$1" 2>/dev/null || true; } | head -1 | awk '{print $1}'
 }
-# Whether a checkpoint is whole in a cache: every shard its index names is in the snapshot of the
-# revision, since a file appears there only once its blob is whole (a link to a blob gone is not).
-ckpt_cached(){  # $1 = the repo's cache folder, $2 = the revision (a commit or a ref name)
-  python3 - "$1" "$2" <<'PY'
-import json, pathlib, sys
-repo, rev = pathlib.Path(sys.argv[1]), sys.argv[2]
+# Whether a checkpoint is whole in a cache: every weights file its lane reads is in the snapshot of the
+# revision, since a file appears there only once its blob is whole (a link to a blob gone is not). The same
+# answer as the cockpit's registry.snapshot_complete and ckpt-fetch.py's complete, which tests/test_ckpt_whole.py
+# holds on every pinned layout: this read the indexes of a snapshot's first level alone, under one name, and a
+# whole MiniMax-H3 partition or Qwen-Image 2.1 Turbo read as missing at every update since v1.52.0 (2026-11-30).
+ckpt_cached(){  # $1 = the repo's cache folder, $2 = the revision (a commit or a ref name), [$3 = the patterns of what
+                # its lane serves of it (ckpt_served): all of it without]
+  python3 - "$1" "$2" "${3:-}" <<'PY'
+import fnmatch, json, pathlib, re, sys
+repo, rev, allow = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3].split()
 ref = repo / "refs" / rev
 snap = repo / "snapshots" / (ref.read_text().strip() if ref.is_file() else rev)
+def served(name):
+    return [p for p in snap.rglob(name)
+            if not allow or any(fnmatch.fnmatchcase(p.relative_to(snap).as_posix(), a) for a in allow)]
+def shards(index):
+    return [index.parent / s for s in set(json.loads(index.read_text())["weight_map"].values())]
 try:
-    pairs = [(snap, s) for s in set(json.loads((snap / "model.safetensors.index.json").read_text())["weight_map"].values())]
+    if (snap / "model.safetensors.index.json").is_file():
+        files = shards(snap / "model.safetensors.index.json")
+    elif (snap / "model_index.json").is_file():
+        # a diffusion repository: its weights are in the folders that hold a config.json, at any depth, behind an
+        # index of either name, or in one file; a part of a split asks for the others until its index, which comes
+        # after them, names them
+        files = [f for index in served("*.safetensors.index.json") for f in shards(index)]
+        for config in served("config.json"):
+            if config.parent != snap:
+                files += sorted(config.parent.rglob("*.safetensors")) or [config.parent / "its weights"]
+        for part in served("*.safetensors"):
+            m = re.fullmatch(r"(.+)-\d{5}-of-(\d{5})\.safetensors", part.name)
+            if m and not (part.parent / (m[1] + ".safetensors.index.json")).is_file():
+                files += [part.parent / f"{m[1]}-{i:05d}-of-{m[2]}.safetensors" for i in range(1, int(m[2]) + 1)]
+    else:
+        files = [snap / "model.safetensors"]
 except (OSError, ValueError, KeyError, TypeError, AttributeError):
-    # no index at the root: a diffusion repository (a model_index.json at the root, as MiniMax-H3-Image's)
-    # keeps its shards in subfolders that carry their own index, and every one of them must be there;
-    # checked on the box, 2026-11-19: the image-h3 lane's bare snapshot read as missing forever, its
-    # transformer/ weights unread at the root, and no Load could apply the lane's update. Otherwise the
-    # one file at the root is the check.
-    pairs = []
-    if (snap / "model_index.json").is_file():
-        for d in snap.iterdir():
-            if d.is_dir() and (d / "model.safetensors.index.json").is_file():
-                try:
-                    pairs += [(d, s) for s in set(json.loads((d / "model.safetensors.index.json").read_text())["weight_map"].values())]
-                except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                    pass
-    if not pairs:
-        pairs = [(snap, "model.safetensors")]
-sys.exit(0 if pairs and all((b / s).exists() for b, s in pairs) else 1)
+    files = []
+sys.exit(0 if files and all(f.exists() for f in files) else 1)
 PY
+}
+# The patterns of what a lane serves of its repository, as its fetch asks for them, when not all of it: a full pull
+# of the rest may have begun beside it. MiniMax-H3's partition (--model-variant), and the folders of MiniMax-H3-Image
+# its installer lists. Nothing for a repository served whole.
+ckpt_served(){  # $1 the repository, [$2 the variant its unit serves]
+  case "$1" in
+    MiniMaxAI/MiniMax-H3) if [ "${2:-}" = ref2va ]; then echo 'Ref2VA/*'; else echo 'FL2VA/*'; fi ;;
+    MiniMaxAI/MiniMax-H3-Image) sed -n 's/^ALLOW="\(.*\)"$/\1/p' "$(_lanes_dir)/install-image-h3.sh" 2>/dev/null || true ;;
+  esac
 }
 # Whether a snapshot folder is whole, when the unit names the folder itself rather than its repository:
 # every shard its index names is in it. A folder a lane loads holds the same index (the image-h3 lane's

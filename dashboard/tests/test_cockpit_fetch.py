@@ -336,7 +336,7 @@ class Fetch(unittest.TestCase):
             (enc / f).write_text("w")
         self.assertEqual(self.targets()["image-h3"]["state"], "absent")
         # its checkpoint whole beside it: on disk, the encoder needing no download
-        self.snap("MiniMaxAI/MiniMax-H3-Image", self.pins["IMAGE_H3_MODEL_PIN_REV"])
+        self.snap("MiniMaxAI/MiniMax-H3-Image", self.pins["IMAGE_H3_MODEL_PIN_REV"], part="transformer")
         self.assertEqual(self.targets()["image-h3"]["state"], "complete")
 
     def test_the_upstream_view_asks_once_for_a_checkpoint_two_lanes_pin(self):
