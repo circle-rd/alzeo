@@ -847,7 +847,8 @@ def why_unreachable(why):
     or what a caller of this wrote, a secret masked."""
     why = getattr(why, "reason", None) or why
     # an error of a file names it: a path of the box is no client's
-    text = why.strerror if isinstance(why, OSError) and why.filename and why.strerror else str(why)
+    cause = why.__cause__ if isinstance(why, EngineUnreachable) and why.__cause__ is not None else why
+    text = cause.strerror if isinstance(cause, OSError) and cause.filename and cause.strerror else str(why)
     text = re.sub(r"<urlopen error (.*)>", r"\1", text)
     return mask_text(re.sub(r"\[Errno -?\d+\] ", "", text))[:400]
 
