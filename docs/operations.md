@@ -181,6 +181,18 @@ other text lane follows its own rule (since v1.37.7). Its way back is a Load fro
 `./install.sh --with-<lane>` prepares it whole instead, and that run fetches it all at once. The uninstall of a side lane gives the boot back only to a text lane that can start, its
 image and its checkpoint on the box.
 
+**A box with no lane at boot stays so** (since v1.59.1): somebody ran `sudo systemctl disable` on the lane that had
+the boot, or a side lane at boot was uninstalled with no text lane that can start, and the cockpit says "no lane starts
+at boot; load one from Lanes". A plain run brings its units, proxy, cockpit and lanes up to date, starts no lane, gives
+the boot to none and fetches no lane's weights, and its end says how to load one: a Load from the cockpit (or
+`./switch-model.sh <target>`), which makes it the boot lane, or `sudo systemctl start <its unit>`, which leaves the boot
+as it is. opencode's default stays on the lane it names. The same run on a box where a lane serves that is not its boot
+lane (started with `systemctl start`, or still loading) neither stops it nor starts another, and leaves the boot as it
+was. `MODEL_CHOICE=<target> ./install.sh` and `--recommended` make their lane the boot lane and start it;
+`--with-<lane>` and `--all-weights` install their lanes whole now and start none, as on a box that boots a side lane.
+What tells such a box from an install cut before its end is `~/.config/qwen38/text-lane`, the text lane the box had at
+boot last, written once its unit is enabled; `./uninstall.sh` removes it with the units.
+
 Since v1.36.0 a run lists, before its first step, what it keeps and what it moves against what
 the release recommends (`./install.sh --plan` prints the list alone and changes nothing), and
 writes down in `~/.config/qwen38/installed.json` the release it installed and the choices it

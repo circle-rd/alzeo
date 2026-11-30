@@ -12,8 +12,9 @@ walled() is a copy of the script that ends at a wall: a line that prints WALL an
 before the part that acts on the machine, so a refusal that does not fire shows up as the
 wall and nothing past it can run. The copy reads its units from a directory the test owns,
 never /etc/systemd/system. fence() is a PATH entry that answers for the commands that act on
-the box: each one records its call and fails, except `systemctl is-enabled`, which answers
-from the units the test says are enabled.
+the box: each one records its call and fails, except the two reads of systemctl:
+`is-enabled`, which answers from the units the test says are enabled, and `show`, which
+answers that nothing runs.
 """
 import atexit
 import datetime
@@ -123,7 +124,8 @@ def units_dir(units=None):
 def fence(enabled=()):
     """(PATH entry, record file). Put the entry first on PATH: each command in FENCED
     appends its argv to the record and exits 97; `systemctl is-enabled [--quiet] UNIT`
-    answers 0 for the units in `enabled`, 1 for the others, and records nothing."""
+    answers 0 for the units in `enabled`, 1 for the others, `systemctl show` answers nothing
+    (no unit runs), and neither is recorded."""
     d = _tmp("fence-")
     record = d / "calls"
     record.touch()
@@ -131,7 +133,7 @@ def fence(enabled=()):
         body = f'#!/bin/sh\necho "{name} $*" >> "{record}"\nexit 97\n'
         if name == "systemctl":
             cases = "".join(f'    *" {u}") exit 0 ;;\n' for u in enabled)
-            body = ('#!/bin/sh\ncase "$1" in\n  is-enabled)\n    case " $*" in\n' + cases +
+            body = ('#!/bin/sh\ncase "$1" in\n  show) exit 0 ;;\n  is-enabled)\n    case " $*" in\n' + cases +
                     '    esac\n    exit 1 ;;\nesac\n' + body.split("\n", 1)[1])
         (d / name).write_text(body)
         (d / name).chmod((d / name).stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

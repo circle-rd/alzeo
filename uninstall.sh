@@ -275,6 +275,10 @@ if [ "$PRIV" -eq 1 ]; then
     # after an uninstall is the one leftover that is not merely clutter.
     sudo rm -f "$SUDOERS_FILE" "$PYSPY_WRAPPER"
     sudo systemctl daemon-reload
+    # The text lane the box had at boot last (lanes.sh) names nothing once its unit is gone, and install.sh reads it:
+    # with the config kept, a new install cut before its unit was enabled passed for a box whose boot lane somebody took
+    # away, which an update leaves with none (install.sh, STARTS_NONE).
+    rm -f "$CONFIG_DIR/text-lane" "$CONFIG_DIR/lane-before-image" "$CONFIG_DIR/lane-before-video" "$CONFIG_DIR/lane-before-kolibri"
     PRIV_DONE=1
   else
     echo "NOTE: sudo was refused, so the services, their units and the cockpit's sudoers entry stay,"

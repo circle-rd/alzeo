@@ -1042,7 +1042,7 @@ class InstallShSaysTheSame(unittest.TestCase):
         p.same(f"{where} its <LANE>_BOOT=0", [LANE_OF_VAR.get(v, v) for v in got], SIDE)
         m, where = one(rel, sh, r"^SIDE_BOOT=\$\(\((.*)\)\)$")
         p.same(f"{where} SIDE_BOOT", [LANE_OF_VAR.get(v, v) for v in re.findall(r"([A-Z0-9_]+)_BOOT", m.group(1))], SIDE)
-        m, where = one(rel, sh, r'^if \[ -z "\$ATS_CANNOT" \] (?:&& \[ "\$[A-Z0-9_]+_BOOT" -eq 0 \] ?)+; then$')
+        m, where = one(rel, sh, r'^if \[ -z "\$ATS_CANNOT" \] (?:&& \[ "\$[A-Z0-9_]+_BOOT" -eq 0 \] ?)+&& \[ -z "\$STARTS_NONE" \]; then$')
         p.same(f"{where} the text path's [ \"$<LANE>_BOOT\" -eq 0 ]",
                [LANE_OF_VAR.get(v, v) for v in re.findall(r'"\$([A-Z0-9_]+)_BOOT"', m.group(0))], SIDE)
         got, where = finds(rel, sh, r'^\s*\[ "\$([A-Z0-9_]+)_BOOT" -eq 1 \] && SERVING_LANE="[^"]*"$')

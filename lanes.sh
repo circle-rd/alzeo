@@ -422,6 +422,19 @@ patch_served_checkpoint(){  # 27b|flash, target, unit, hf cache, repo, revision
   python3 "$(_lanes_dir)/patch-template.py" "$hf" "$out" "$rev" "$repo" \
     || die "template patch failed for $repo (the unit was NOT rewritten yet)"
 }
+# The lane that serves or loads now, by its unit, whatever starts at boot; nothing when none does. One at most, as each
+# lane's unit is in Conflicts= with the others. A lane that loads counts (activating: its preflight waits for the GPU's
+# memory, or systemd for the next start of one that failed), and is-active does not see it.
+lane_serving(){
+  local u
+  for u in qwen38-sglang.service qwen38-flash.service qwen38-image.service qwen38-video.service qwen38-kolibri.service qwen38-nemotron.service qwen38-nemotron-super.service qwen38-flash-local.service qwen38-ornith-122b.service qwen38-flash-unsloth.service qwen38-image-h3.service qwen38-transcribe.service qwen38-lfm25.service qwen38-lfm3.service qwen38-inkling.service; do
+    case "$(systemctl show -p ActiveState --value "$u" 2>/dev/null)" in
+      active|activating|reloading) echo "$u"; return 0 ;;
+    esac
+  done
+  return 0
+}
+
 lane_serves_older(){  # $1 unit, $2... its files: true when it serves and one of them is newer than its start
   local unit="$1" started f; shift
   [ "$(systemctl show -p ActiveState --value "$unit" 2>/dev/null)" = active ] || return 1

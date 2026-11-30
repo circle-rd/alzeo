@@ -819,6 +819,10 @@ the installed unit or launcher (or the marker file) unless the env var or flag
 is passed explicitly, or --recommended. A value only an older release's default put there, which
 nothing records as chosen, moves to today's default (since v1.36.0); the list
 printed before step 1 says which, and --plan prints it alone.
+A box with no lane at boot keeps none, and a lane that serves without being the
+boot lane goes on serving (since v1.59.1): such a run starts and stops no lane,
+gives the boot to none, and says how to load one. MODEL_CHOICE= and
+--recommended name the lane to serve; --with-<lane> installs its lane whole now.
 
 Env overrides (defaults are pinned to the versions validated on the reference
 box, the 27B image on 2026-10-23):
@@ -1203,14 +1207,39 @@ SIDE_BOOT=$((IMAGE_BOOT + VIDEO_BOOT + KOLIBRI_BOOT + NEMOTRON_BOOT + NEMOTRON_S
 # the same one the code below picks when nothing is enabled.
 text_lane_migrate
 TEXT_LANE_LAST="$(text_lane_last)"
+# A plain run starts no lane and gives the boot to none (STARTS_NONE, why) where that is a person's to do (2026-11-30):
+#   boot    no lane starts at boot, as the cockpit says it ("no lane starts at boot; load one from Lanes"). The record
+#           just read tells it from an install cut before its unit was enabled: it is written right after that enable,
+#           by a switch, and by a run that finds a text lane at boot, so a box that has it had one, and somebody took
+#           it away since (systemctl disable, a side lane at boot uninstalled). systemd says the word, disabled: no
+#           answer from it is not that. The run took the 27B for such a box's lane, enabled it, loaded its 90 GB beside
+#           what held the memory, and fetched its weights again when they had been deleted from Library.
+#   beside  a lane serves that is not the boot lane (SERVES, started by hand). The run stopped it when it was the other
+#           text lane, and when it was a side lane died at step 9: systemd refuses a restart while a unit it conflicts
+#           with both ways is active ("Transaction order is cyclic"), and the text lane was enabled by then.
+# MODEL_CHOICE= and --recommended ask for a lane to serve, a box with no text lane installed gets one, and --no-service
+# and the run for the other text lane start nothing anyway; --no-start stops before step 9, and enables its lane at boot.
+STARTS_NONE=""; SERVES=""
+if [ -z "$SECONDARY" ] && [ "$NO_SERVICE" -eq 0 ] && [ -z "$_ENV_MODEL_CHOICE" ] && [ "$RECOMMENDED" -eq 0 ] \
+   && { [ -f "$SGL_UNIT_PATH" ] || [ -f "$FLASH_UNIT_PATH" ]; } && [ "$SIDE_BOOT" -eq 0 ]; then
+  SERVES="$(lane_serving)"
+  if [ -n "$SERVES" ] && systemctl is-enabled --quiet "$SERVES" 2>/dev/null; then SERVES=""; fi
+  if [ "$SGL_ENABLED" -eq 0 ] && [ "$FLASH_ENABLED" -eq 0 ] && [ -n "$TEXT_LANE_LAST" ]; then
+    for _u in qwen38-sglang.service qwen38-flash.service; do
+      [ "$(systemctl is-enabled "$_u" 2>/dev/null || true)" != disabled ] || STARTS_NONE=boot
+    done
+    unset _u
+  fi
+  if [ -z "$STARTS_NONE" ] && [ -n "$SERVES" ] && [ "$NO_START" -eq 0 ]; then STARTS_NONE=beside; fi
+fi
 if [ "$FLASH_READABLE" -eq 1 ] && [ "$FLASH_ENABLED" -eq 1 ] && [ "$SGL_ENABLED" -eq 1 ]; then
   echo "NOTE: both qwen38-sglang and qwen38-flash are enabled (only one can serve the port)."
   echo "      Following the 27B unit; run ./switch-model.sh to resolve this cleanly."
 fi
 if [ "$FLASH_READABLE" -eq 1 ] && [ "$FLASH_ENABLED" -eq 1 ] && [ "$SGL_ENABLED" -eq 0 ]; then
   INSTALLED_CHOICE=flash
-elif [ "$SIDE_BOOT" -gt 0 ] && [ "$TEXT_LANE_LAST" = "qwen38-flash.service" ] && [ "$FLASH_READABLE" -eq 1 ]; then
-  INSTALLED_CHOICE=flash          # the text lane this box used before it switched to a side lane
+elif { [ "$SIDE_BOOT" -gt 0 ] || [ "$STARTS_NONE" = boot ]; } && [ "$TEXT_LANE_LAST" = "qwen38-flash.service" ] && [ "$FLASH_READABLE" -eq 1 ]; then
+  INSTALLED_CHOICE=flash          # the text lane this box used before it switched to a side lane, or lost its boot
 elif [ "$SGL_READABLE" -eq 1 ]; then
   INSTALLED_CHOICE=27b
 elif [ "$FLASH_READABLE" -eq 1 ]; then
@@ -1773,10 +1802,27 @@ lane_wanted(){  # $1 lane (image, video, flash, 27b), $2 --no-$1 given, $3 --wit
 # The text lane this run serves is brought up to date whatever its flag says: ./install.sh --help
 # leaves a lane out "when it is not the one serving". It said "Leaving the flash lane out" over the
 # run that updated it (issue #57). True, and said, when $1 is that lane.
-serves_anyway(){ [ "$1" = "$LANE" ] && [ "$SIDE_BOOT" -eq 0 ]; }   # $1 a lane left out
+serves_anyway(){ [ "$1" = "$LANE" ] && [ "$SIDE_BOOT" -eq 0 ] && [ -z "$STARTS_NONE" ]; }   # $1 a lane left out
 # Said of it, without "brought up to date": on a GPU outside its ATS mode the flash lane that serves
 # gets its units only, and the run then says so (issue #54; both said, found in review, 2026-10-21).
 serves_said(){ echo "The ${1/27b/27B} lane is the one this run serves: --no-$1 leaves nothing out of it."; }
+# A run that starts no lane says so first (STARTS_NONE), with the lane that serves by its name (SERVES).
+SERVES_NAME=""
+if [ -n "$SERVES" ]; then
+  SERVES_NAME="${SERVES#qwen38-}"; SERVES_NAME="${SERVES_NAME%.service}"
+  SERVES_NAME="$(lane_title "${SERVES_NAME/sglang/27b}")"
+fi
+HOW_TO_LOAD=""   # for its end
+case "$STARTS_NONE" in
+  boot)
+    echo "No lane starts at boot on this box: this run brings its lanes up to date, starts none of them and gives the boot"
+    echo "to none.${SERVES_NAME:+ The $SERVES_NAME lane, started by hand, goes on serving.} Load the lane you want from the cockpit."
+    HOW_TO_LOAD="  load one  : Load on a lane in the cockpit's Lanes view, or ./switch-model.sh <target> and the command it prints: it starts at boot from then on
+  for now   : sudo systemctl start <its unit> starts a lane that is ready, and leaves the boot as it is" ;;
+  beside)
+    echo "The $SERVES_NAME lane serves and is not this box's boot lane: this run brings the lanes up to date beside it,"
+    echo "without stopping it or starting another." ;;
+esac
 WANT_IMAGE=0; WANT_VIDEO=0; WANT_FLASH=0; WANT_27B=0; WANT_KOLIBRI=0; WANT_NEMOTRON=0; WANT_NEMOTRON_SUPER=0; WANT_FLASH_LOCAL=0; WANT_ORNITH_122B=0; WANT_FLASH_UNSLOTH=0; WANT_IMAGE_H3=0; WANT_TRANSCRIBE=0; WANT_LFM25=0; WANT_LFM3=0; WANT_INKLING=0; WANT_SPEECH=0
 TOO_BIG=()
 if [ -z "$SECONDARY" ]; then
@@ -2185,7 +2231,8 @@ if [ "$LANE" = "flash" ] && ATS_CANNOT="$(flash_cannot_start)"; then
   [ -n "$SECONDARY" ] || echo "NOTE: the flash lane cannot start on this box: $ATS_CANNOT. Its units only, none of its downloads, and this run starts nothing."
   UNITS_ONLY=1
 fi
-# Beside a side lane at boot, the text lane above is the one the box served last. Left out by its flag,
+# Beside a side lane at boot, and on a run that starts no lane (STARTS_NONE), the text lane above is the one the box
+# served last. Left out by its flag,
 # or not prepared (its image or its checkpoint not on the box), it gets its units only, as the case
 # above: none of its downloads, nothing started, the box's port, cache and binds kept, read from that
 # same lane; named (--with-<lane>), or with --all-weights, it is updated whole. The other text lane
@@ -2195,7 +2242,7 @@ fi
 # lane not prepared is what keeps those downloads off the next one too.
 LEFT_OUT=0; LEFT_WHY=""
 TEXT_NAMED="$WITH_27B"; [ "$LANE" = flash ] && TEXT_NAMED="$WITH_FLASH"
-if [ "$SIDE_BOOT" -gt 0 ]; then
+if [ "$SIDE_BOOT" -gt 0 ] || [ -n "$STARTS_NONE" ]; then
   if { [ "$LANE" = flash ] && [ "$WANT_FLASH" -eq 0 ]; } || { [ "$LANE" = 27b ] && [ "$WANT_27B" -eq 0 ]; }; then
     LEFT_OUT=1; LEFT_WHY="left out (--no-$LANE)"
     # --no-service prepares this lane for ./run.sh in the foreground: with its downloads left out, the run
@@ -2362,10 +2409,12 @@ if [ -z "$SECONDARY" ] && ss -tlnH 2>/dev/null | awk '{print $4}' | grep -q ":$P
   # The port may be held by either of OUR engines: same-engine reinstall
   # (converge) or a cross-engine switch (the old engine is stopped at step 9).
   if docker inspect qwen38-sglang --format '{{join .Args " "}}' 2>/dev/null | grep -qE -- "--port ${PORT}(\s|$)"; then
-    echo "Note: qwen38-sglang is already running on :$PORT, installing over it ($([ "$LANE" = flash ] && echo 'lane switch at the final step' || echo 'converging config'))."
+    if [ -n "$STARTS_NONE" ]; then echo "Note: the Qwen3.8 27B lane is serving on :$PORT; this run updates the lanes beside it."
+    else echo "Note: qwen38-sglang is already running on :$PORT, installing over it ($([ "$LANE" = flash ] && echo 'lane switch at the final step' || echo 'converging config'))."; fi
   elif docker inspect qwen38-flash --format '{{join .Args " "}}' 2>/dev/null | grep -qE -- "--port ${PORT}(\s|$)" \
        || docker inspect qwen38-flash --format '{{json .HostConfig.PortBindings}}' 2>/dev/null | grep -q "\"${PORT}\""; then
-    echo "Note: qwen38-flash is already running on :$PORT, installing over it ($([ "$LANE" = 27b ] && echo 'lane switch at the final step' || echo 'converging config'))."
+    if [ -n "$STARTS_NONE" ]; then echo "Note: the Qwen3.8 Flash-Next lane is serving on :$PORT; this run updates the lanes beside it."
+    else echo "Note: qwen38-flash is already running on :$PORT, installing over it ($([ "$LANE" = 27b ] && echo 'lane switch at the final step' || echo 'converging config'))."; fi
   elif docker inspect qwen38-kolibri --format '{{join .Args " "}}' 2>/dev/null | grep -qE -- "--port ${PORT}(\s|$)"; then
     echo "Note: the Kolibri-1 lane is serving on :$PORT; this run updates the lanes beside it."
   elif docker inspect qwen38-nemotron --format '{{join .Args " "}}' 2>/dev/null | grep -qE -- "--port ${PORT}(\s|$)"; then
@@ -3279,6 +3328,16 @@ PY
       || die "oc-limits.sh --preserve failed for $OC_FIT_CTX (repo bug: please open an issue)"
   fi
 fi
+# With no lane at boot (STARTS_NONE), opencode's default stays on the lane it names, the last one
+# loaded, and the compaction with it: pointed back at the text lane, an update took the Agent tab off
+# a lane somebody had started by hand (2026-11-30). The lines of this step read which lane that is
+# from <LANE>_BOOT, set here for them alone; an SGLang text lane has none, and the record names it.
+OC_STAYS=""
+if [ "${STARTS_NONE:-}" = boot ]; then
+  OC_STAYS="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["model"].split("/")[0])' "$CONFIG_DIR/opencode.json" 2>/dev/null || true)"
+  OC_STAYS="${OC_STAYS^^}"; OC_STAYS="${OC_STAYS//-/_}_BOOT"
+  if [[ "$OC_STAYS" =~ ^[A-Z][A-Z0-9_]*$ ]] && [ -n "${!OC_STAYS+x}" ]; then printf -v "$OC_STAYS" 1; else OC_STAYS=""; fi
+fi
 # The Kolibri lane serving at boot: opencode's default is Kolibri (OC_POINT_* below), and the
 # compaction block, global, goes with the default's window, as a switch to it sizes it. Sized
 # from the Qwen lane, a 27B in 1M mode kept 132,000 verbatim against Kolibri's threshold of
@@ -3806,6 +3865,7 @@ python3 "$REPO_DIR/oc-point-default.py" "$CONFIG_DIR/opencode.json" "$OC_POINT_L
 if [ -f "$OC_USER_CFG" ]; then
   python3 "$REPO_DIR/oc-point-default.py" "$OC_USER_CFG" "$OC_POINT_LANE" "$OC_POINT_CHOICE" "$OC_POINT_WINDOW" || true
 fi
+[ -z "${OC_STAYS:-}" ] || printf -v "$OC_STAYS" 0
 # pi and omp (docs/pi.md): their files are regenerated from the opencode.json written above, as
 # switch-model.sh does after a switch (block 4f), and only on a box that asked for them once
 # (./pi-gen.py made the directories). An update left them behind it: v1.30.0's changed Kolibri's
@@ -4371,7 +4431,7 @@ if [ -n "$SECONDARY" ]; then
   fi
   exit 0
 fi
-if [ -z "$ATS_CANNOT" ] && [ "$IMAGE_BOOT" -eq 0 ] && [ "$VIDEO_BOOT" -eq 0 ] && [ "$KOLIBRI_BOOT" -eq 0 ] && [ "$NEMOTRON_BOOT" -eq 0 ] && [ "$NEMOTRON_SUPER_BOOT" -eq 0 ] && [ "$FLASH_LOCAL_BOOT" -eq 0 ] && [ "$ORNITH_122B_BOOT" -eq 0 ] && [ "$FLASH_UNSLOTH_BOOT" -eq 0 ] && [ "$IMAGE_H3_BOOT" -eq 0 ] && [ "$TRANSCRIBE_BOOT" -eq 0 ] && [ "$LFM25_BOOT" -eq 0 ] && [ "$LFM3_BOOT" -eq 0 ] && [ "$INKLING_BOOT" -eq 0 ]; then
+if [ -z "$ATS_CANNOT" ] && [ "$IMAGE_BOOT" -eq 0 ] && [ "$VIDEO_BOOT" -eq 0 ] && [ "$KOLIBRI_BOOT" -eq 0 ] && [ "$NEMOTRON_BOOT" -eq 0 ] && [ "$NEMOTRON_SUPER_BOOT" -eq 0 ] && [ "$FLASH_LOCAL_BOOT" -eq 0 ] && [ "$ORNITH_122B_BOOT" -eq 0 ] && [ "$FLASH_UNSLOTH_BOOT" -eq 0 ] && [ "$IMAGE_H3_BOOT" -eq 0 ] && [ "$TRANSCRIBE_BOOT" -eq 0 ] && [ "$LFM25_BOOT" -eq 0 ] && [ "$LFM3_BOOT" -eq 0 ] && [ "$INKLING_BOOT" -eq 0 ] && [ -z "$STARTS_NONE" ]; then
   sudo systemctl enable "$UNIT_NAME"
   text_lane_note "$UNIT_NAME"
 else
@@ -4379,7 +4439,8 @@ else
   # the cockpit and the side-lane steps below only run once a text engine has proved
   # itself, so this path finishes here, on its own, instead of waiting for a boot it
   # must not do. A flash lane on a GPU outside its ATS mode takes it too: its start would
-  # end at once (issue #54), and its boot stays as it was.
+  # end at once (issue #54), and its boot stays as it was. So does a run that starts no lane
+  # (STARTS_NONE): nothing is enabled, started or stopped.
   # The proxy's code and unit were just rewritten above; on the text path it is restarted
   # once the engine behind it answers, which this path never waits for. Without this it
   # kept the old keepalive-proxy.py in memory until someone restarted it by hand.
@@ -4474,10 +4535,19 @@ else
   [ "$LFM25_BOOT" -eq 1 ] && SERVING_LANE="Liquid AI LFM2.5 24B-A2B"
   [ "$LFM3_BOOT" -eq 1 ] && SERVING_LANE="Liquid AI LFM3"
   [ "$INKLING_BOOT" -eq 1 ] && SERVING_LANE="Inkling 2 Mini"
+  # what a run that starts no lane leaves as it was (STARTS_NONE)
+  STAYS=""
+  case "$STARTS_NONE" in
+    boot)   STAYS="no lane starts at boot on this box, and this run started none"
+            [ -z "$SERVES" ] || STAYS="no lane starts at boot on this box, and the $SERVES_NAME lane goes on serving" ;;
+    beside) STAYS="the $SERVES_NAME lane goes on serving" ;;
+  esac
+  ENDS="$STAYS"; [ -n "$ENDS" ] || ENDS="the $SERVING_LANE lane stays this box's serving lane"
   if [ -n "$ATS_CANNOT" ]; then
     step "Done: this box is up to date, and its flash lane, which this GPU cannot start, was not started"
     echo "  why       : $ATS_CANNOT"
     [ -z "$SERVING_LANE" ] || echo "  the $SERVING_LANE lane stays this box's serving lane"
+    [ -z "$STAYS" ] || echo "  $STAYS"
     # The 27B lane beside it, in the summary's words (lane_line, which this path never reaches):
     # one with its units only, whose switch refuses, one that did not install, and a box without
     # it or without a cockpit were all told to Load it or to switch to it (found in review, 2026-10-19).
@@ -4501,7 +4571,8 @@ else
     else
       step "Done: the ${LANE/27b/27B} lane is $LEFT_WHY, so it got its units only, none of its downloads"
     fi
-    echo "  the $SERVING_LANE lane stays this box's serving lane"
+    [ -z "$SERVING_LANE" ] || echo "  the $SERVING_LANE lane stays this box's serving lane"
+    [ -z "${STAYS:-}" ] || echo "  $STAYS"
     if [ "$MODEL_CHOICE" = custom ]; then
       # a kept custom model has no switch target, and no Load prepares it: the installer is the way back
       echo "  back to it: ./install.sh --with-$LANE, which installs it whole with the custom model it keeps"
@@ -4525,8 +4596,12 @@ else
                  fi ;;
     esac
   else
-    step "Done: the text lane is up to date; the $SERVING_LANE lane stays this box's serving lane"
-    echo "  text lane : installed as $UNIT_NAME, not enabled at boot"
+    step "Done: the text lane is up to date; $ENDS"
+    if [ "$STARTS_NONE" = beside ] && systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
+      echo "  text lane : installed as $UNIT_NAME, enabled at boot as before, not started"
+    else
+      echo "  text lane : installed as $UNIT_NAME, not enabled at boot"
+    fi
     # The first target the hint names is the standard one: the project advises the standard
     # checkpoints. The abliterated one a lane was installed with comes after it; this line
     # named only that one.
@@ -4541,6 +4616,8 @@ else
         echo "  back to it: Load on that lane in the cockpit's Lanes view, or ./switch-model.sh $MODEL_CHOICE" ;;
     esac
   fi
+  [ -z "$HOW_TO_LOAD" ] || echo "$HOW_TO_LOAD"
+  [ -z "$SERVES" ] || echo "  the $SERVES_NAME lane serves what it started with: what this run changed in it comes at its next start"
   speech_line
   record_install side-boot
   star_line
