@@ -8195,7 +8195,7 @@ def session_cookie(value: str, max_age: int | None = None) -> str:
 # is not (local already, a lane that runs natively, another time quoted in the line) stays
 # as it was: what is compared is the instant, so no time zone of the container is assumed.
 _DOCKER_TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z (.*)$")
-_APP_TS = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]")
+_APP_TS = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)((?: [A-Z][A-Z0-9 ]*)?)\]")      # and SGLang's " PID135"
 LOG_STAMP_SLACK_S = 300     # a line's stamp and its transport's instant: well under 1 s apart
 
 
@@ -8252,7 +8252,7 @@ def local_log_stamp(line, at):
         return line, False
     if abs(stamped - at) > LOG_STAMP_SLACK_S:
         return line, False
-    local = "[" + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamped)) + "]"
+    local = "[" + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamped)) + m.group(2) + "]"
     return local + line[m.end():], local != m.group(0)
 
 # ── HTTP layer ───────────────────────────────────────────────────────────────

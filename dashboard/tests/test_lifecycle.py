@@ -71,6 +71,64 @@ class ParseBootLog(unittest.TestCase):
         self.assertEqual(b["stage"], "warming-up")
 
 
+class SglangsLinePrefix(unittest.TestCase):
+    """The Inkling 2 Mini lane's SGLang writes the process into its prefix, "[2026-11-29 02:34:51 PID135] ", its
+    arguments as a dict and its pools under two names: none of its milestones was read but "fired up", whose process
+    writes none. Its boots read "starting" to the end, the ones of 2026-11-24 too, and two that never got past their
+    weights (2026-11-29, NVIDIA driver 615.71.09) did for 7 min 33 s and 6 min 41 s. Its container's log on the
+    reference box, the boot of 2026-11-29 18:35 that served and the first of the two that did not."""
+
+    @classmethod
+    def setUpClass(cls):
+        fix = HERE.parent / "fixtures"
+        cls.lines = (fix / "inkling-boot.log").read_text().splitlines()
+        cls.still = (fix / "inkling-615-boot.log").read_text().splitlines()
+
+    def at(self, needle, last=False):
+        idx = [i for i, ln in enumerate(self.lines) if needle in ln]
+        self.assertTrue(idx, needle)
+        return lc.parse_boot_log(self.lines[:(idx[-1] if last else idx[0]) + 1])
+
+    def test_every_stage_of_a_boot_that_served(self):
+        for needle, stage in (("Hybrid SWA model", None), ("server_args={", "init"), ("Init parallel ends", "init"),
+                              ("Load weight begin", "loading-weights"), ("Found local HF snapshot", "loading-weights"),
+                              ("Load weight end", "loading-weights"), ("Mamba Cache", "loading-draft"),
+                              ("Full KV Cache", "allocating-kv"), ("SWA KV Cache", "allocating-kv"),
+                              ("Capture target prefill CUDA graph begin", "capturing-graphs"),
+                              ("Prefill batch", "capturing-graphs")):
+            with self.subTest(line=needle):
+                b = self.at(needle)
+                self.assertEqual((b["stage"], b["fired_up"]), (stage, False))
+        b = lc.parse_boot_log(self.lines)
+        self.assertEqual((b["stage"], b["fired_up"], b["weight_ends"]), ("warming-up", True, 2))
+        self.assertEqual(b["done"], ["init", "loading-weights", "loading-draft", "allocating-kv", "capturing-graphs"])
+        self.assertEqual(self.at("Load weight begin", last=True)["stage"], "loading-draft")
+
+    def test_the_boot_that_never_got_past_its_weights_reads_loading_weights(self):
+        b = lc.parse_boot_log(self.still)
+        self.assertEqual((b["stage"], b["done"], b["fired_up"]), ("loading-weights", ["init"], False))
+
+    def test_every_sglang_lane_of_today_has_its_init(self):
+        # the dict the 27B's, the flash lane's, LFM2.5's and Inkling's SGLang write (their own lines), and the
+        # ServerArgs( an older image wrote: a fresh boot starts from that line
+        for line in ("[2026-10-23 00:21:13] server_args={'model_path': 'RadixArk/Qwen3.8-27B-NVFP4',",
+                     "[2026-10-12 09:54:53] server_args={'model_path': 'nvidia/Qwen3.8-Flash-Next-NVFP4',",
+                     "[2026-11-19 16:07:05] server_args={'model_path': 'LiquidAI/LFM2.5-24B-A2B-FP8',",
+                     FLASH_BOOT[0]):
+            with self.subTest(line=line[:60]):
+                self.assertEqual(lc.parse_boot_log([line])["stage"], "init")
+                self.assertEqual(lc.parse_boot_log(FLASH_BOOT + [line])["stage"], "init", "a fresh boot resets")
+
+    def test_a_prefix_of_any_shape_is_read_and_a_quoted_line_is_not(self):
+        for pre in ("[2026-11-29 02:34:51 PID135]", "[2026-11-29 02:34:51 TP0]", "[2026-11-29 02:34:51 DP0 TP1 PP0]",
+                    "[2026-11-29 02:34:51]"):
+            self.assertEqual(lc.parse_boot_log([pre + " Load weight begin. avail mem=113.40 GB"])["stage"],
+                             "loading-weights", pre)
+        for ln in ("a line that quotes [2026-11-29 02:34:51] Load weight begin.", "[02:34:51] Load weight begin.",
+                   "[2026-11-29 02:34:51 PID135 Load weight begin.", "[2026-11-29 02:34:51]Load weight begin."):
+            self.assertIsNone(lc.parse_boot_log([ln])["stage"], ln)
+
+
 class DeriveState(unittest.TestCase):
     def s(self, **kw):
         base = dict(unit_active="active", unit_sub="running",

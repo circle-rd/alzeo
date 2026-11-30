@@ -21,13 +21,17 @@ from datetime import datetime
 import statistics
 
 # ── Boot-log stage markers (real lines, see tests/test_lifecycle.py) ─────────
-_TS = r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] "
+# SGLang's prefix is its time, then on some images the process that wrote the line: "[2026-11-29 02:34:51 PID135] "
+# on the Inkling 2 Mini lane's, whose boots read "starting" to the end for want of it (found on the two that never got
+# past their weights, 2026-11-29). Its arguments are a dict on every image served today and were a ServerArgs( before,
+# and a model with a sliding window names its pools ("Full KV Cache is allocated.", "SWA KV Cache is allocated.").
+_TS = r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: [A-Z][A-Z0-9 ]*)?\] "
 MARKERS = [
-    ("init",       re.compile(_TS + r"server_args=ServerArgs\(")),
+    ("init",       re.compile(_TS + r"server_args=(?:ServerArgs\(|\{)")),
     ("weights",    re.compile(_TS + r"Load weight begin\.")),
     ("ple",        re.compile(_TS + r"PLE table -> ")),
     ("weights_end", re.compile(_TS + r"Load weight end\. elapsed=([\d.]+) s, type=(\w+)")),
-    ("kv",         re.compile(_TS + r"KV Cache is allocated\.")),
+    ("kv",         re.compile(_TS + r"(?:\w+ )?KV Cache is allocated\.")),
     ("graphs",     re.compile(_TS + r"Capture .* CUDA graph begin\.")),
     ("graphs_end", re.compile(_TS + r"Capture .* CUDA graph end\.")),
     ("ready",      re.compile(_TS + r"The server is fired up and ready to roll!")),
