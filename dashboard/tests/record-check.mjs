@@ -116,14 +116,21 @@ try {
     return true;
   };
 
+  // a click where the button was when measured: a page that grows above it meanwhile moves it, and the click is lost (GitHub's
+  // runner, 2026-11-30). Measured and clicked again until what it does shows, as a person who sees nothing does.
+  const clickUntil = async (sel, done, tries = 5) => {
+    for (let i = 0; i < tries; i++) if (await click(sel) && await waitFor(done, 3000)) return true;
+    return false;
+  };
+
   await cdp('Page.navigate', { url: BASE + '/#transcribe' });
   ok('the Transcription view loads', await waitFor("typeof wireTranscribe === 'function' && document.body.dataset.view === 'transcribe'", 20000));
   await evalJs("(window.__said = [], (t => { window.toast = (...a) => { __said.push(a[0]); return t(...a); }; })(toast), true)");
   ok('its microphone button is offered on a loopback address', await waitFor("!document.getElementById('tcr-rec').disabled"),
      await evalJs("document.getElementById('tcr-rec-note').textContent"));
-  ok('a click on it records', await click('#tcr-rec') && await waitFor('!!TRS.recording'), await toasts());
+  ok('a click on it records', await clickUntil('#tcr-rec', '!!TRS.recording'), await toasts());
   await sleep(2200);
-  ok('a click on Stop ends in a file ready to send', await click('#tcr-rec-stop') && await waitFor('!!TRS.audio', 10000), await toasts());
+  ok('a click on Stop ends in a file ready to send', await clickUntil('#tcr-rec-stop', '!!TRS.audio'), await toasts());
   // what the lane reads: RIFF/WAVE, PCM 16 bits, one channel, 16 kHz, and the sound that was recorded in it
   const wav = JSON.parse(await evalJs(`(() => { if (!TRS.audio) return '{}';
     // decoded by hand: the page's own policy (connect-src) refuses a fetch of a data URL
@@ -138,8 +145,8 @@ try {
   const said = await toasts();
   ok('and the page says so', /^Recorded \d+ s as WAV/.test(said), said);
   // the next one works too: the decode context of the first is closed, and the buttons are back
-  ok('a second recording works as the first', await evalJs('(TRS.audio = null, trSync(), true)') && await click('#tcr-rec')
-     && await waitFor('!!TRS.recording') && (await sleep(1200), await click('#tcr-rec-stop')) && await waitFor('!!TRS.audio', 10000), await toasts());
+  ok('a second recording works as the first', await evalJs('(TRS.audio = null, trSync(), true)') && await clickUntil('#tcr-rec', '!!TRS.recording')
+     && (await sleep(1200), await clickUntil('#tcr-rec-stop', '!!TRS.audio')), await toasts());
   const errors = events.filter(m => m.method === 'Runtime.exceptionThrown').map(m => m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
   ok('no page exception under any of it', errors.length === 0, errors.slice(0, 3).join(' | '));
 } finally {
