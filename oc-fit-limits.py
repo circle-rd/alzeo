@@ -45,7 +45,7 @@ def _oc_major() -> str:
         return "1"
 
 
-OC_MERGE_ENV = {**os.environ, "OC_MAJOR": _oc_major()}
+OC_MERGE_ENV = {**os.environ, "OC_MAJOR": _oc_major(), "OC_ONE_FILE": "1"}     # each file is a line of its own here
 # Same knob and default as the proxy's oversize guard, so one prompt that opencode
 # is willing to build is one prompt the proxy is willing to relay.
 USABLE = 1.0 - float(os.environ.get("OVERSIZE_MARGIN_FRAC", "0.08"))
@@ -378,7 +378,8 @@ def main(argv: list[str]) -> int:
     rc, changed, merged, lowered = 0, False, False, False
     started, rewritten = (agent_started() if restart_lowered else ""), []
     for which, target in (("artifact", CONFIG_DIR / "opencode.json"),
-                          ("user", Path.home() / ".config/opencode/opencode.json")):
+                          ("user", Path.home() / ".config/opencode/opencode.json"),
+                          ("user", Path.home() / ".config/opencode/opencode.jsonc")):     # it wins over the one above
         if not target.exists():
             continue
         before = (int(target.stat().st_mtime), file_sha(target))

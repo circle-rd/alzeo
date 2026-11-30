@@ -1407,7 +1407,34 @@ def remove_providers(path: str, key_file: str) -> int:
     return 0
 
 
+def shadow(path: str):
+    """The opencode.jsonc beside the user's own opencode.json when it names a provider of this box, else None. opencode merges
+    its global files, the .jsonc over the .json (2.3.2, run on a home of its own, 2026-11-30: a model's limit in both is the
+    .jsonc's): a block pasted there kept its old limits and its old default whatever was written beside it. OC_ONE_FILE: the
+    caller lists the files itself (oc-fit-limits.py)."""
+    folder = os.path.join(os.path.expanduser("~"), ".config", "opencode")
+    if os.environ.get("OC_ONE_FILE") or os.path.abspath(path) != os.path.join(folder, "opencode.json"):
+        return None
+    beside = os.path.join(folder, "opencode.jsonc")
+    try:
+        doc = load(read(beside))
+    except (OSError, ValueError):
+        return None
+    ours = doc.get("provider") if isinstance(doc, dict) else None
+    return beside if isinstance(ours, dict) and set(OURS) & set(ours) else None
+
+
 def main(argv: list[str]) -> int:
+    beside = shadow(argv[1]) if len(argv) in (6, 7) or argv[2:3] == ["--compaction"] else None
+    rc = edit(argv)
+    if beside is None:
+        return rc
+    rc_beside = edit([argv[0], beside, *argv[2:]])
+    # 3: no entry there; one of the two files had it
+    return rc_beside if rc == 3 else rc or (0 if rc_beside == 3 else rc_beside)
+
+
+def edit(argv: list[str]) -> int:
     if len(argv) == 4 and argv[2] == "--compaction":
         if _major() == "2":
             return merge_compaction_v2(argv[1], int(argv[3]))

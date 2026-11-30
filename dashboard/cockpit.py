@@ -2696,7 +2696,8 @@ def collect_opencode():
         out["launcher"]["cap"] = int(m.group(1)) if m else None
         # OpenCode 2's launcher (the default since v1.56.0) lifts no cap and says so: the page read "output cap ?"
         out["launcher"]["major"] = 2 if "starts OpenCode 2" in txt else 1
-    for key, path in (("real", real), ("artifact", art)):
+    # the .jsonc beside it wins over it, key by key, as opencode merges them (oc-merge-limits.py, shadow)
+    for key, path in (("real", real), ("real", real.with_suffix(".jsonc")), ("artifact", art)):
         if not path.exists():
             continue
         try:
@@ -2707,7 +2708,7 @@ def collect_opencode():
         if not isinstance(cfg, dict):
             out[key]["error"] = f"not a JSON object but a {type(cfg).__name__}"
             continue
-        out[key]["default"] = cfg.get("model")
+        out[key]["default"] = cfg.get("model") or out[key]["default"]
         if key == "real":
             for prov, pv in (cfg.get("provider") or {}).items():
                 if prov not in ("qwen38", "flashnext", "kolibri", "nemotron", "nemotron-super", "flash-local", "ornith-122b",

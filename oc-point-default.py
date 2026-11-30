@@ -110,6 +110,13 @@ def main() -> None:
         print(__doc__.strip(), file=sys.stderr)
         sys.exit(2)
     path, lane, choice, window = sys.argv[2:6] if name_only else sys.argv[1:5]
+    beside = ocm.shadow(path)       # the .jsonc that wins over it, when it names a provider of this box
+    point(path, lane, choice, window, name_only)
+    if beside:
+        point(beside, lane, choice, window, name_only)
+
+
+def point(path: str, lane: str, choice: str, window: str, name_only: bool) -> None:
     want = {"flash": "flashnext/qwen3.8-flash-next", "kolibri": "kolibri/kolibri-1",
             "nemotron": "nemotron/nemotron-3.5-bolt",
             "nemotron-super": "nemotron-super/nemotron-3.5-super-vl",
