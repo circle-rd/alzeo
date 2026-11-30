@@ -32,6 +32,9 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import localports  # noqa: E402
+
 
 def _keep_env(cls):
     """Put os.environ back as this class found it (tests/test_suite_isolation.py holds it)."""
@@ -348,15 +351,13 @@ class NoDescriptorLeft(unittest.TestCase):
         threading.Thread(target=engine.serve_forever, daemon=True).start()
         self.addCleanup(engine.server_close)
         self.addCleanup(engine.shutdown)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
         with tempfile.TemporaryDirectory() as home, open(os.path.join(home, "journal"), "w+") as journal:
-            proc = subprocess.Popen([sys.executable, "-u", str(HERE.parents[1] / "keepalive-proxy.py"), str(port)],
-                                    env={"PATH": os.environ.get("PATH", ""), "HOME": home, "PROXY_BIND": "127.0.0.1",
-                                         "UPSTREAM": f"http://127.0.0.1:{engine.server_port}"},
-                                    stdout=journal, stderr=journal,
-                                    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64)))
+            proc, port = localports.spawn(lambda port: subprocess.Popen(
+                [sys.executable, "-u", str(HERE.parents[1] / "keepalive-proxy.py"), str(port)],
+                env={"PATH": os.environ.get("PATH", ""), "HOME": home, "PROXY_BIND": "127.0.0.1",
+                     "UPSTREAM": f"http://127.0.0.1:{engine.server_port}"},
+                stdout=journal, stderr=journal,
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))))
             self.addCleanup(proc.wait)
             self.addCleanup(proc.kill)
             held = []

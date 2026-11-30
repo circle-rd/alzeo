@@ -12,7 +12,6 @@ discussion #59's reply gave to copy there, which they keep beside and replace.""
 import importlib.util
 import json
 import os
-import socket
 import pathlib
 import subprocess
 import sys
@@ -20,6 +19,9 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import localports  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "claude-local.py"
@@ -282,9 +284,7 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn("may be starting", r.stderr)
 
     def test_a_proxy_that_does_not_run_is_said_not_a_lane_missing(self):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        port = localports.held(self)
         r, _ = self.launch(env={"CLAUDE_LOCAL_URL": f"http://127.0.0.1:{port}"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("nothing of this box answers at", r.stderr)

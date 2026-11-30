@@ -8,7 +8,6 @@ import http.server
 import importlib.util
 import json
 import os
-import socket
 import sys
 import threading
 import time
@@ -17,6 +16,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import localports  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 KEY = "k3y-of-this-test-0123456789"
@@ -67,9 +69,7 @@ class Base(unittest.TestCase):
         threading.Thread(target=cls.engine.serve_forever, daemon=True).start()
         cls.addClassCleanup(cls.engine.server_close)
         cls.addClassCleanup(cls.engine.shutdown)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            cls.nobody = f"127.0.0.1:{s.getsockname()[1]}"
+        cls.nobody = f"127.0.0.1:{localports.held(SimpleNamespace(addCleanup=cls.addClassCleanup))}"
 
     def serve(self, upstream):
         mod = load(f"http://{upstream}")
