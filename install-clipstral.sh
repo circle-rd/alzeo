@@ -174,6 +174,10 @@ if [ "$ACTION" = uninstall ]; then
   exit 0
 fi
 
+for f in "${CODE_FILES[@]}" clipstral-check.py clipstral-reference.json "$UNIT.template"; do
+  [ -f "$HERE/$f" ] || die "$f is missing next to this script (a partial copy?): run it from a whole clone of the repository."
+done
+
 # The unit, rendered for this box: written to $1.
 render_unit(){
   sed -e "s|__USER__|$(id -un)|g" -e "s|__GROUP__|$(id -gn "$(id -un)")|g" -e "s|__HOME__|$HOME|g" \

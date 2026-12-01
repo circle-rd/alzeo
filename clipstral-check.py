@@ -5,8 +5,8 @@
 
 clipstral-reference.json holds texts and images, each with the vector the published code gave for it, in float32, at the
 revision it names (docs/clipstral-lane.md says how it was made). They are asked in one request, mixed, as a client would;
-each vector that comes back must have 1,024 values, norm 1, and a cosine with its reference at or above `least`. One line
-each, 0 when all of them do. A box's key, for a proxy, is read from the environment (CLIPSTRAL_KEY), never from the command
+each vector that comes back must have 1,024 values, norm 1, and a cosine with its reference at or above `least`, a text's
+and an image's apart. One line each, 0 when all of them do. A box's key, for a proxy, is read from the environment (CLIPSTRAL_KEY), never from the command
 line. Standard library only.
 """
 import base64
@@ -38,6 +38,7 @@ def check(base, ref, say=print, timeout=300):
                                                  for i in ref["images"]]
     names = [repr(t["text"][:40]) for t in ref["texts"]] + [i["name"] for i in ref["images"]]
     want = [floats(x["vector"]) for x in (*ref["texts"], *ref["images"])]
+    least = [ref["least"]["texts"]] * len(ref["texts"]) + [ref["least"]["images"]] * len(ref["images"])
     headers = {"Content-Type": "application/json"}
     if os.environ.get("CLIPSTRAL_KEY"):
         headers["Authorization"] = "Bearer " + os.environ["CLIPSTRAL_KEY"]
@@ -59,7 +60,7 @@ def check(base, ref, say=print, timeout=300):
     ok = len(got) == len(asked)
     if not ok:
         say(f"   {len(got)} vectors for {len(asked)} inputs")
-    for i, (name, w) in enumerate(zip(names, want)):
+    for i, (name, w, floor) in enumerate(zip(names, want, least)):
         try:
             v = floats(got[i])
             if len(v) != DIM:
@@ -70,7 +71,7 @@ def check(base, ref, say=print, timeout=300):
             say(f"   {name}: {type(e).__name__}: {e}")
             ok = False
             continue
-        good = c >= ref["least"] and abs(norm - 1) < 1e-3
+        good = c >= floor and abs(norm - 1) < 1e-3
         ok = ok and good
         say(f"   {'ok ' if good else 'NOT'} cosine {c:.6f} with the published code, {name}")
     return ok

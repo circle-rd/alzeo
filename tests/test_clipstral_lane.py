@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import zlib
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 INSTALLER = REPO / "install-clipstral.sh"
@@ -291,7 +292,7 @@ def b64(v):
 class ItsProof(unittest.TestCase):
     """clipstral-check.py: the vectors that come back are the published code's, or the install says it is not proved."""
 
-    REF = {"model": "m", "least": 0.999, "texts": [{"text": "a", "vector": b64(vec(1, 2))}, {"text": "é", "vector": b64(vec(0, 1))}],
+    REF = {"model": "m", "least": {"texts": 0.999, "images": 0.99}, "texts": [{"text": "a", "vector": b64(vec(1, 2))}, {"text": "é", "vector": b64(vec(0, 1))}],
            "images": [{"name": "a disc", "png": base64.b64encode(b"png").decode(), "vector": b64(vec(3, 1, 4))}]}
     GOOD = [vec(1, 2), vec(0, 1), vec(3, 1, 4)]
 
@@ -354,6 +355,43 @@ class ItsProof(unittest.TestCase):
         _, _, seen = self.ask(self.GOOD, key="k1")
         self.assertEqual(seen["auth"], "Bearer k1")
         self.assertNotIn("argv[3]", (REPO / "clipstral-check.py").read_text())
+
+    def test_a_text_and_an_image_have_their_own_floor(self):
+        self.assertFalse(self.ask([vec(1, 2.4), *self.GOOD[1:]])[0], "0.999 is asked of a text here, and it is 0.998")
+        self.assertTrue(self.ask([*self.GOOD[:2], vec(3, 1, 4.4)])[0], "an image of 0.999")
+
+    def test_its_reference_is_the_pinned_models_and_whole(self):
+        """What the published code gave, once: without the file every install of the lane ended "not proved" (review of v1.60.0)."""
+        d = json.loads((REPO / "clipstral-reference.json").read_text(encoding="utf-8"))
+        self.assertEqual((d["repository"], d["revision"], d["model"]), (MODEL, REV, "mistral-multimodal-embed-1b"))
+        self.assertEqual(d["least"], {"texts": 0.9999, "images": 0.99})
+        self.assertGreaterEqual((len(d["texts"]), len(d["images"])), (5, 4))
+        self.assertTrue(any(not t["text"].isascii() for t in d["texts"]) and all(t["text"].strip() for t in d["texts"]))
+        for x in (*d["texts"], *d["images"]):
+            v = CHECK.floats(x["vector"])
+            self.assertEqual(len(v), 1024)
+            self.assertAlmostEqual(math.sqrt(math.fsum(a * a for a in v)), 1, places=5)
+        shapes = set()
+        for x in d["images"]:
+            raw = base64.b64decode(x["png"])
+            self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n", x["name"])
+            w, h = struct.unpack(">II", raw[16:24])
+            self.assertIn(f"{w}x{h}", x["name"])
+            data, i = b"", 8
+            while i < len(raw):
+                n, kind = struct.unpack(">I", raw[i:i + 4])[0], raw[i + 4:i + 8]
+                self.assertEqual(struct.unpack(">I", raw[i + 8 + n:i + 12 + n])[0], zlib.crc32(raw[i + 4:i + 8 + n]), (x["name"], kind))
+                data, i = data + (raw[i + 8:i + 8 + n] if kind == b"IDAT" else b""), i + 12 + n
+            self.assertEqual(len(zlib.decompress(data)), h * (1 + 3 * w), x["name"])
+            shapes.add(max(w, h) > 448)
+        self.assertEqual(shapes, {True, False}, "one made smaller and one made larger")
+
+    def test_an_install_without_what_it_needs_beside_it_says_which(self):
+        end = TEXT.index("is missing next to this script")
+        loop = TEXT[TEXT.rindex("for f in ", 0, end):end]
+        for name in ('"${CODE_FILES[@]}"', "clipstral-check.py", "clipstral-reference.json", '"$UNIT.template"'):
+            self.assertIn(name, loop)
+        self.assertIn("CODE_FILES=(" + " ".join(CODE) + ")", TEXT)
 
     def test_the_installer_ends_on_it(self):
         self.assertIn('python3 -I "$HERE/clipstral-check.py" "http://127.0.0.1:$PORT" "$HERE/clipstral-reference.json"', TEXT)
