@@ -389,6 +389,20 @@ class PinModelsCoversEveryLane(unittest.TestCase):
                 self.assertTrue(any(re.search(rf"^\s*{var}=", (REPO / f).read_text(), re.M) for f in rg.PIN_FILES),
                                 f"{var} is pinned in none of {rg.PIN_FILES}")
 
+    def test_the_pins_of_every_lane_the_registry_lists_are_known(self):
+        # the embeddings lanes' revisions read "unmanaged" in Library, whatever the box pinned: their installers were in
+        # neither list (review of v1.60.0)
+        sys.path.insert(0, str(REPO))
+        import lane_registry
+        for name, lane in lane_registry.LANES.items():
+            if lane["installer"] == "install-speech.sh":
+                continue            # its recognizers' revisions are in the arms of a case, which check-pins.sh reads
+            with self.subTest(name):
+                self.assertIn(lane["installer"], rg.PIN_FILES)
+                pins = rg.parse_pins((REPO / lane["installer"]).read_text())
+                self.assertTrue(pins)
+                self.assertEqual(set(pins) - set(rg.PIN_MODELS), set())
+
     def test_a_side_lane_revision_is_pinned_or_stray(self):
         pins = rg.parse_pins((REPO / "install-kolibri.sh").read_text())
         models = rg.classify([{"repo_id": "Aleph-Alpha/Kolibri-1", "disk_bytes": 1,

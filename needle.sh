@@ -32,7 +32,9 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
-case "$TIMEOUT$REPLY" in *[!0-9]*) echo "--timeout (seconds) and --reply-tokens take whole numbers" >&2; exit 2 ;; esac
+for n in "$TIMEOUT" "$REPLY"; do
+  case "$n" in ''|*[!0-9]*) echo "--timeout (seconds) and --reply-tokens take whole numbers" >&2; exit 2 ;; esac
+done
 KEY="$(cat "${HOME}/.config/qwen38/api-key")"
 BASE="http://127.0.0.1:${PORT}"
 if [ -z "$MODEL" ]; then

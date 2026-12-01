@@ -101,8 +101,8 @@ eval "$iline"
 eline="$(grep -E '^EMBED_(MODEL|REV|IMAGE|FILE|ONNX)=' "$REPO_DIR/install-embeddings.sh")"
 eval "$eline"
 # The Clipstral lane's: Mistral's model at its revision, its weights and its tokenizer by the LFS pointer's sha256. Its
-# image is the 27B lane's, checked with it above.
-cline="$(grep -E '^CLIPSTRAL_(MODEL|REV|FILE|TOKENIZER)=' "$REPO_DIR/install-clipstral.sh")"
+# image is the 27B lane's, checked to be it with the images below.
+cline="$(grep -E '^CLIPSTRAL_(MODEL|REV|FILE|TOKENIZER|IMAGE)=' "$REPO_DIR/install-clipstral.sh")"
 eval "$cline"
 # The speech lane's: llama.cpp's commit, each recognizer's two GGUF at its revision with the
 # sha256 the install checks, and Kokoro's two files, which nothing checked either (found in the
@@ -542,6 +542,8 @@ check_image 27b-base       "$IMAGE"
 # the lane on another SGLang than the text lanes', and nothing tied the two (found in review,
 # 2026-11-19).
 check_same_image lfm25-image "$LFM25_IMAGE" "$IMAGE"
+# The Clipstral lane runs on its torch, the same way.
+check_same_image clipstral-image "$CLIPSTRAL_IMAGE" "$IMAGE"
 check_image flash-base     "$FLASH_IMAGE"
 check_image kolibri-base   "$KOLIBRI_BASE_IMAGE"
 check_image nemotron-base  "$NEMOTRON_BASE_IMAGE"

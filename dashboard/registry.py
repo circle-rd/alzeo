@@ -58,6 +58,9 @@ PIN_MODELS = {
     "LFM3_REV": "LiquidAI/LFM3-1.7B-NVFP4",
     # the Inkling 2 Mini lane's: Thinking Machines' checkpoint, its DSpark draft head inside
     "INKLING_REV": "thinkingmachines/Inkling-2-Mini",
+    # the two embeddings lanes': Perplexity's pplx-embed and Mistral's Multimodal Embed
+    "EMBED_REV": "perplexity-ai/pplx-embed-v1-0.6b",
+    "CLIPSTRAL_REV": "mistralai/Mistral-Multimodal-Embed-1B",
 }
 
 # Where the pins are written: the text lanes' in the switch and the installer, every other
@@ -66,7 +69,7 @@ PIN_FILES = ("switch-model.sh", "run.sh", "install.sh",
              "install-image.sh", "install-video.sh", "install-kolibri.sh", "install-nemotron.sh",
              "install-nemotron-super.sh", "install-flash-local.sh", "install-ornith-122b.sh",
              "install-flash-unsloth.sh", "install-image-h3.sh", "install-transcribe.sh", "install-lfm25.sh",
-             "install-lfm3.sh", "install-inkling.sh")
+             "install-lfm3.sh", "install-inkling.sh", "install-embeddings.sh", "install-clipstral.sh")
 
 PIN_RE = re.compile(r'^\s*([A-Z][A-Z0-9_]*REV)="?\$?\{?[A-Z0-9_:-]*?([0-9a-f]{40})',
                     re.MULTILINE)
@@ -74,11 +77,11 @@ PIN_RE = re.compile(r'^\s*([A-Z][A-Z0-9_]*REV)="?\$?\{?[A-Z0-9_:-]*?([0-9a-f]{40
 # Images that belong to this stack (everything else is none of our business). The Kolibri and
 # Nemotron lanes run images built on the box, which carry a tag and no digest: their builds were
 # missing from Library's engine images (found on the reference box, 2026-10-16). The Flash
-# FP4-Local lane runs the community b12x image its model card names, pulled by digest, and the Unsloth
-# GGUF lane llama.cpp's own server image.
+# FP4-Local lane runs the community b12x image its model card names, pulled by digest, the Unsloth
+# GGUF lane llama.cpp's own server image, and the embeddings lane Hugging Face's TEI.
 ENGINE_IMAGE_RE = re.compile(
     r"^(lmsysorg/sglang|qwen38-flash|qwen38-dflash2|qwen38-sglang|qwen38-kolibri:|qwen38-nemotron:|vllm|eugr/spark-vllm-b12x"
-    r"|ghcr\.io/ggml-org/llama\.cpp)")
+    r"|ghcr\.io/ggml-org/llama\.cpp|ghcr\.io/huggingface/text-embeddings-inference)")
 
 
 # Where a lane's unit or launcher says its Hugging Face cache is: a text lane mounts it into
