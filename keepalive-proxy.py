@@ -4630,6 +4630,13 @@ def _cockpit_get(path):
             key = _door_key()
             if not key:
                 raise OSError("this box cannot read its own key")
+            # it proves first that it holds this box's key: what answers on the loopback may be a tunnel to another box's
+            # cockpit, and this key would have gone there (review of v1.60.0)
+            nonce = os.urandom(16).hex()
+            with _cockpit_opener().open(urllib.request.Request(base + "/api/health", headers={"X-Alzeo-Prove": nonce}), timeout=5) as r:
+                proof = json.loads(r.read(1 << 16).decode()).get("proof")
+            if not hmac.compare_digest(str(proof).encode(), hmac.new(key.encode(), b"alzeo cockpit " + nonce.encode(), "sha256").hexdigest().encode()):
+                raise OSError("what answers on its port does not prove it is this box's cockpit")
             req = urllib.request.Request(base + "/api/login", data=json.dumps({"key": key}).encode(),
                                          headers={"Content-Type": "application/json"}, method="POST")
             with _cockpit_opener().open(req, timeout=5) as r:

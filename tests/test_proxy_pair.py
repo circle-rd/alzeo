@@ -2658,6 +2658,33 @@ class ThePairsPieces(unittest.TestCase):
         self.assertTrue(gone["cockpit"], gone)
         self.assertEqual(len(FakeCockpit.logins), 2)
 
+    def test_its_key_goes_to_its_own_cockpit_alone(self):
+        """On the loopback: where an ssh tunnel to the other box's cockpit may hold the port, which got this box's key and
+        counted it as a failed login (review of v1.60.0)."""
+        srv = Engine(("127.0.0.1", 0), FakeCockpit)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        saved, url = self.mod.UPSTREAM_API_KEY, os.environ.get("QWEN38_COCKPIT_URL")
+
+        def back():
+            self.mod.UPSTREAM_API_KEY, FakeCockpit.proves, self.mod._COCKPIT["cookie"] = saved, KEY_1, None
+            os.environ.pop("QWEN38_COCKPIT_URL", None)
+            if url is not None:
+                os.environ["QWEN38_COCKPIT_URL"] = url
+        self.addCleanup(back)
+        self.mod.UPSTREAM_API_KEY = KEY_1
+        os.environ["QWEN38_COCKPIT_URL"] = f"http://127.0.0.1:{srv.server_address[1]}"
+        for other in (KEY_2, None):
+            FakeCockpit.proves, self.mod._COCKPIT["cookie"] = other, None
+            FakeCockpit.logins.clear()
+            with self.assertRaisesRegex(OSError, "does not prove it is this box's cockpit"):
+                self.mod._cockpit_get("/api/state")
+            self.assertEqual(FakeCockpit.logins, [], "this box's key went to what holds the port")
+        FakeCockpit.proves = KEY_1
+        self.mod._cockpit_get("/api/state")
+        self.assertEqual(FakeCockpit.logins, [KEY_1])
+
     def test_the_cockpit_is_found_on_the_boxs_own_loopback_at_its_units_port(self):
         # whatever address it was given besides: since v1.59.1 it answers there too. Asked at the tailnet address its unit
         # names, it was not found while Tailscale was down, and the pair's tile said nothing (2026-12-01)

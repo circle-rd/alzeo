@@ -4786,9 +4786,9 @@ def engine_table() -> dict:
 
 
 def proxy_unit_env() -> tuple[str, dict, bool]:
-    """The proxy's unit as systemd runs it: what it shows, the three names the cockpit reads of its environment (the
-    interface, the certificate, the file of client keys: nothing else of it leaves this function, which holds keys), and
-    whether a file it takes its environment from could not be read."""
+    """The proxy's unit as systemd runs it: what it shows, which holds its keys and is for this process alone, the three names
+    the cockpit reads of its environment (the interface, the certificate, the file of client keys), and whether a file it
+    takes its environment from could not be read."""
     show = run(["systemctl", "show", "qwen38-keepalive.service", "-p", "ExecStart", "-p", "Environment",
                 "-p", "EnvironmentFiles"], timeout=5) or ""
     names = r"(?<![A-Za-z0-9_])(PROXY_BIND|QWEN38_TLS_CERT|QWEN38_CLIENT_KEYS_FILE)="
@@ -4825,7 +4825,7 @@ def proxy_bearer() -> str:
     except (OSError, ValueError) as e:
         raise NoClientKey(f"{knows}, and the cockpit cannot read them ({type(e).__name__})") from None
     mine = next((k for k, label in (keys.items() if isinstance(keys, dict) else ())
-                 if isinstance(label, str) and label.strip().lower() == "cockpit" and k.strip()), None)
+                 if isinstance(label, str) and label.strip().lower() == "cockpit" and re.fullmatch(r"[!-~]+", k)), None)
     if mine is None:
         raise NoClientKey(f'{knows}, and none of them is the cockpit\'s: add one to it, labelled "cockpit" '
                           '({"<a long random key>": "cockpit"}), then sudo systemctl restart qwen38-keepalive')
@@ -9102,13 +9102,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return json.dumps({"here": here, **STATE})
 
     # ---- routes ----
+    def from_another_site(self) -> bool:
+        """Whether a browser says this request comes from another site's page: one open in the same browser locked the
+        cockpit's own login out for a minute with five tries of its own, again and again (2026-12-01). Sec-Fetch-Site says
+        it, which no page can write; a browser sends none over plain HTTP to another address than its own loopback, where
+        its Origin has to be the host it asked (review of v1.60.0). No client but a browser sends either."""
+        site = self.headers.get("Sec-Fetch-Site")
+        if site is not None:
+            return site == "cross-site"
+        return not ar.origin_allowed(self.headers.get("Origin"), self.headers.get("Host"))
+
+    def sent_on_to_localhost(self, path: str) -> bool:
+        """A page asked at http://[::1] is the same cockpit's at localhost: a content policy has no name for an IPv6 address,
+        so nothing of the Agent view opens under it."""
+        host = (self.headers.get("Host") or "").lower()
+        if not host.startswith("[::1]") or path not in ("/", "/login"):
+            return False
+        self.send_response(302)
+        self.send_header("Location", f"http://localhost{host[5:]}{path}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def do_GET(self):
         if (self.headers.get("Content-Length") or "0").strip() != "0" or self.headers.get("Transfer-Encoding"):
             self.close_connection = True        # a body nothing here reads: never this connection's next request
         path, _, query = self.path.partition("?")
         fresh = "refresh=1" in query
         if path == "/api/health":
-            return self.send_json({"ok": True, "version": VERSION})
+            out = {"ok": True, "version": VERSION}
+            asked = self.headers.get("X-Alzeo-Prove") or ""
+            if self.client_address[0] in (ar.LOOPBACK, ar.LOOPBACK6) and re.fullmatch(r"[0-9a-f]{32}", asked):
+                # to this box's proxy, which sends this box's key to its cockpit alone: a tunnel to another box's may hold
+                # the port (review of v1.60.0)
+                out["proof"] = hmac.new(api_key().encode(), b"alzeo cockpit " + asked.encode(), "sha256").hexdigest()
+            return self.send_json(out)
+        if self.sent_on_to_localhost(path):
+            return None
         if path == "/login" or path == "/favicon.ico" or path.startswith("/static/"):
             return self.serve_static(path)
         if not self.authed():
@@ -9290,12 +9320,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             self.send_json({"error": "auth"}, 401)
             return self._linger()
-        if path == "/api/login" and self.headers.get("Sec-Fetch-Site") == "cross-site":
-            # a page of another site open in the same browser: its five tries locked the cockpit's own login out for a
-            # minute, again and again (2026-12-01). The browser says it itself, and a page cannot: no client but a browser
-            # sends it.
+        if path == "/api/login" and self.from_another_site():
             self.close_connection = True
-            self.send_json({"error": "a login from another site's page is refused"}, 403)
+            self.send_json({"error": "a login from another site's page is refused (a proxy in front has to pass the Host header "
+                                     "as it came)"}, 403)
             return self._linger()
         raw = self.rfile.read(length) if length else b""
         if path == "/api/login":

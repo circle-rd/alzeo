@@ -948,6 +948,7 @@ def listen_on(configured: str) -> list[str]:
     one, for http://[::1]: before the others, as the last one is the address it was given."""
     given = [LOOPBACK if a == "localhost" else a for a in (x.strip() for x in configured.split(",")) if a] or [""]
     every = [a for a in given if a in EVERY_INTERFACE]
+    given = [a for a in given if a != LOOPBACK6]
     return ([LOOPBACK6] if address_here(LOOPBACK6) else []) + (every[:1] or list(dict.fromkeys([LOOPBACK, *given])))
 
 

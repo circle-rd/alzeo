@@ -86,7 +86,7 @@ class OneListenerPerAddress(unittest.TestCase):
                                 ("tailscale,192.168.1.10", ["127.0.0.1", "tailscale", "192.168.1.10"]),
                                 ("tailscale, 192.168.1.10,tailscale", ["127.0.0.1", "tailscale", "192.168.1.10"]),
                                 ("127.0.0.1,192.168.1.10", ["127.0.0.1", "192.168.1.10"]), ("localhost,tailscale", ["127.0.0.1", "tailscale"]),
-                                ("192.168.1.10,0.0.0.0", ["0.0.0.0"]),
+                                ("192.168.1.10,0.0.0.0", ["0.0.0.0"]), ("::1", ["127.0.0.1"]), ("::1,192.168.1.10", ["127.0.0.1", "192.168.1.10"]),
                                 # nothing between two commas is nothing: read as every interface, it opened the relay on them all
                                 ("tailscale,", ["127.0.0.1", "tailscale"]), (",,192.168.1.10, ", ["127.0.0.1", "192.168.1.10"])):
                 with self.subTest(given=given, six=six):

@@ -668,7 +668,7 @@ host the cockpit was opened by leads to the relay too:
 | an SSH tunnel or NVIDIA Sync | opens when the tunnel carries port 30091 too, on 30091 or on the port after the cockpit's |
 | a proxy that speaks TLS (`tailscale serve`, Caddy, nginx) | opens when it carries the relay too, over https, on port 30091 or on the port after the page's (444 after 443) |
 | the LAN address or the `.local` name, with the relay on the tailnet | says so, with what opens it: the tailnet address, the SSH command, the box's own screen |
-| `[::1]` on the box's own screen | opens (the cockpit and the relay serve the loopback's IPv6 address, where the box has one) |
+| `[::1]` on the box's own screen | opens as `localhost`, where the cockpit sends on: a page's content policy has no name for an IPv6 address |
 | another IPv6 literal | nothing: but for `::1`, the cockpit and the relay serve IPv4 only |
 
 Since v1.59.1 the view frames nothing it has not reached: it asks the relay who it is

@@ -20,6 +20,7 @@ What is asserted, in the order an attacker would try it:
   * one job at a time, and the audit log records the exact argv
 """
 import base64
+import hmac
 import http.client
 import importlib.util
 import json
@@ -339,12 +340,47 @@ class Login(Base):
         for key in ("wrong", API_KEY):
             for _ in range(7):
                 st, hdrs, data = self.req("POST", "/api/login", {"key": key}, headers={"Sec-Fetch-Site": "cross-site"})
-                self.assertEqual((st, json.loads(data)["error"]), (403, "a login from another site's page is refused"))
+                self.assertEqual(st, 403)
+                self.assertIn("a login from another site's page is refused", json.loads(data)["error"])
                 self.assertNotIn("Set-Cookie", hdrs)
         for site in ("same-origin", "same-site", "none", None):
             st, hdrs, _ = self.req("POST", "/api/login", {"key": API_KEY}, headers={"Sec-Fetch-Site": site} if site else {})
             self.assertEqual(st, 200, site)
             self.assertIn("Set-Cookie", hdrs)
+
+    def test_nor_over_plain_http_where_a_browser_says_its_origin_alone(self):
+        # a browser sends no Sec-Fetch header to a tailnet or a LAN address over plain HTTP, the cockpit's own case (review
+        # of v1.60.0): its Origin has to be the host it asked
+        host = f"192.168.1.20:{self.port}"
+        for origin in ("http://evil.example", "https://evil.example", "null", f"http://192.168.1.21:{self.port}", "http://192.168.1.20"):
+            for _ in range(7):
+                st, hdrs, data = self.req("POST", "/api/login", {"key": "wrong"}, headers={"Origin": origin, "Host": host})
+                self.assertEqual(st, 403, origin)
+                self.assertIn("another site's page", json.loads(data)["error"])
+        for headers in ({"Origin": f"http://{host}", "Host": host}, {"Host": host},
+                        {"Origin": "https://box.tail1234.ts.net", "Host": "box.tail1234.ts.net"},
+                        # the browser's own word first: a proxy that speaks TLS and writes its own Host
+                        {"Origin": "https://cockpit.example", "Host": "127.0.0.1:30090", "Sec-Fetch-Site": "same-origin"}):
+            st, hdrs, _ = self.req("POST", "/api/login", {"key": API_KEY}, headers=headers)
+            self.assertEqual(st, 200, headers)
+            self.assertIn("Set-Cookie", hdrs)
+
+    def test_it_proves_to_this_boxs_proxy_that_it_is_its_cockpit(self):
+        nonce = "0123456789abcdef" * 2
+        st, _, data = self.req("GET", "/api/health", headers={"X-Alzeo-Prove": nonce})
+        want = hmac.new(API_KEY.encode(), b"alzeo cockpit " + nonce.encode(), "sha256").hexdigest()
+        self.assertEqual((st, json.loads(data).get("proof")), (200, want))
+        for headers in ({}, {"X-Alzeo-Prove": "short"}, {"X-Alzeo-Prove": nonce.upper()}, {"X-Alzeo-Prove": nonce + "0"}):
+            st, _, data = self.req("GET", "/api/health", headers=headers)
+            self.assertEqual((st, "proof" in json.loads(data)), (200, False), headers)
+
+    def test_an_ipv6_address_in_the_bar_is_sent_on_to_localhost(self):
+        # a content policy has no name for one: nothing of the Agent view opened under it (review of v1.60.0)
+        for path in ("/", "/login"):
+            st, hdrs, _ = self.req("GET", path, headers={"Host": "[::1]:30090"})
+            self.assertEqual((st, hdrs.get("Location")), (302, f"http://localhost:30090{path}"))
+        self.assertEqual(self.req("GET", "/login", headers={"Host": "localhost:30090"})[0], 200)
+        self.assertEqual(self.req("GET", "/api/health", headers={"Host": "[::1]:30090"})[0], 200)
 
     def test_a_failure_is_audited(self):
         self.req("POST", "/api/login", {"key": "wrong"})

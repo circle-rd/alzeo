@@ -278,7 +278,7 @@ class TheCockpitsOwnAddress(unittest.TestCase):
                 self.assertIn(f'cd /opt/alzeo && DASH_BIND="$({how})" dashboard/install-dashboard.sh', r)
 
     def test_none_when_it_answers_or_when_the_loopback_alone_is_taken(self):
-        for rows in ("[L('127.0.0.1'), L('100.64.0.7')]", "[L('127.0.0.1', 'taken'), L('100.64.0.7')]", "[]"):
+        for rows in ("[L('127.0.0.1'), L('100.64.0.7')]", "[L('127.0.0.1', 'taken'), L('100.64.0.7')]", "[L('::1', 'taken'), L('127.0.0.1'), L('100.64.0.7')]", "[]"):
             with self.subTest(rows=rows):
                 r = run(self, "feed({config: {periods: {}}, here: HERE('127.0.0.1', '127.0.0.1', {listeners: %s})}); report($('banners').textContent);" % rows)
                 self.assertNotIn("does not answer on", r)

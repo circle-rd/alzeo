@@ -131,7 +131,7 @@ function agentWhy(){
   if (hears(local)) return [`The agent's relay listens on ${local}:${R}, and this browser gets no answer from it: a firewall, or an access rule of the tailnet, lets port ${P} through and not ${R}.`,
     [{say: `Let TCP port ${R} through as ${P} is. With ufw, on the box:`, cmd: `sudo ufw allow ${R}/tcp`}, over(host), screen]];
   const onBox = here.peer === here.local;
-  return [`The agent runs commands on the box, so its relay answers only on ${agentAnd(up.filter(a => a !== '::1'))}, and you opened the cockpit at ${host === local ? host : `${host} (${local})`}. docs/cockpit.md says how to give it another address.`,
+  return [`The agent runs commands on the box, so its relay answers only on ${agentAnd(up.some(a => a !== '::1') ? up.filter(a => a !== '::1') : up)}, and you opened the cockpit at ${host === local ? host : `${host} (${local})`}. docs/cockpit.md says how to give it another address.`,
     [...(onBox ? [{say: 'You are on the box itself. Here, by localhost:', href: url('localhost')}] : []), ...nets, ...(onBox ? [] : [over(host), screen])]];
 }
 function mountAgent(){

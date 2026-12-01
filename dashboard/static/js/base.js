@@ -1627,7 +1627,7 @@ function renderBanners(state, errors){
   else if (ocf && !ocf.ok) add('warn', 'opencode asks for more than this engine can hold.', `${ocf.why}: opencode declares ${fmtN(ocf.asked)} tokens, and ${ocf.served} can serve ${fmtN(ocf.limit)}. A session would break when the proxy refuses the prompt. Settings has "Fit the limits to this engine".`);
   // An address the cockpit was given and this box does not have (Tailscale down, or its address changed since the
   // install): the page opens here, and nobody reaches it from there, which nothing said.
-  const deaf = ((F.here || {}).listeners || []).find(l => !l.listening && l.addr !== '127.0.0.1');
+  const deaf = ((F.here || {}).listeners || []).find(l => !l.listening && l.addr !== '127.0.0.1' && l.addr !== '::1');
   if (deaf) add('warn', `The cockpit does not answer on ${deaf.addr}.`,
     `${cap1(deaf.error || '')}. It tries again by itself. If that address changed for good, give the cockpit the new one, on the box:`,
     `cd ${(F.config || {}).repo_dir || '~/dgx-spark-qwen38'} && DASH_BIND="$(${isTailnet(deaf.addr) ? 'tailscale ip -4 | head -1' : "hostname -I | awk '{print $1}'"})" dashboard/install-dashboard.sh`);
