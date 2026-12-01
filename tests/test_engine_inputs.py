@@ -468,7 +468,7 @@ class TheInstallerDecides(unittest.TestCase):
             (t / n).chmod(0o755)
         script = ("set -euo pipefail\nstep(){ echo \"STEP $*\"; }\n"
                   f'ENGINE_RUNNING_IT="{running}"; ENGINE_FP_BEFORE="{fp_before}"; LANE=27b; PORT=30000\n'
-                  'REPO_DIR=/r; ENGINE_UNIT_PATH=/u; CONFIG_DIR=/c; HF_CACHE=/h; ENGINE_CKPTS=(a@b); OTHER_UNIT=""\n'
+                  f'REPO_DIR=/r; ENGINE_UNIT_PATH=/u; CONFIG_DIR={t}; HF_CACHE=/h; ENGINE_CKPTS=(a@b); OTHER_UNIT=""\n'
                   + (f"RESTART_ENGINE={restart}\n" if restart else "")
                   + text[start:end] + 'echo "KEEP=$ENGINE_KEEP"\n')
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,

@@ -17,13 +17,14 @@ through PATH, so a fake systemctl stands in for it, in both directions (test_pro
 shape).
 """
 import http.server
+import importlib.util
+import io
 import json
 import os
 import pathlib
 import select
 import shutil
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -31,9 +32,6 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import localports  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve()
 REPO = HERE.parents[1]
@@ -158,8 +156,7 @@ class TheRelay(unittest.TestCase):
             f'[ "$*" = "is-active qwen38-clipstral.service" ] && {{ echo {state}; exit {0 if state == "active" else 3}; }}\n'
             "exit 3\n")
         (fake / "systemctl").chmod(0o755)
-        env = dict(os.environ,
-                   UPSTREAM=f"http://127.0.0.1:{self.text.server_port}",
+        env = dict(UPSTREAM=f"http://127.0.0.1:{self.text.server_port}",
                    PATH=f"{fake}:{os.environ.get('PATH', '')}", HOME=str(self.homes[0]), **more)
         if embed_upstream:
             env["EMBED_UPSTREAM"] = f"http://127.0.0.1:{self.tei.server_port}"
@@ -169,11 +166,23 @@ class TheRelay(unittest.TestCase):
             env["CLIPSTRAL_UPSTREAM"] = f"http://127.0.0.1:{self.clip.server_port}"
         else:
             env["CLIPSTRAL_UNIT_FILE"] = str(clipstral_unit)
-        proc, port = localports.spawn(lambda port: subprocess.Popen(
-            [sys.executable, str(REPO / "keepalive-proxy.py"), str(port)],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
-        return port
+        # in this process, its environment set first as its unit does: what CI's coverage floor measures
+        was = {k: os.environ.get(k) for k in env}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in was.items()])
+        os.environ.update(env)
+        spec = importlib.util.spec_from_file_location("kproxy_embeddings", REPO / "keepalive-proxy.py")
+        mod = importlib.util.module_from_spec(spec)
+        err, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.stderr = err
+        mod.log = lambda line: None
+        srv = mod.Server(("127.0.0.1", 0), mod.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
 
     def ask(self, port, path, body=None, key=KEY):
         headers = {"Content-Type": "application/json"}

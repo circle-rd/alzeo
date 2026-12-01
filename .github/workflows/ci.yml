@@ -1586,6 +1586,7 @@ jobs:
                  tests/test_proxy_score_guard.py tests/test_proxy_uncountable_shapes.py \
                  tests/test_proxy_unknown_vocab.py tests/test_proxy_video_guard.py \
                  tests/test_proxy_override_headers.py tests/test_proxy_floor_stop.py \
+                 tests/test_proxy_embeddings.py \
                  tests/test_proxy_tool_targets.py tests/test_tools.py tests/test_oc_fit_limits.py \
                  tests/test_oc_merge_limits.py tests/test_patch_kv.py"
           echo $files | tr ' ' '\n' | xargs -P 4 -n 1 sh -c \
@@ -1611,6 +1612,8 @@ jobs:
           # 2026-11-02: role 10 (v6.50, the pair) read as untested, 80%, until test_proxy_pair.py ran its
           # entry in-process too and joined the list (its in-process cases are two files of their own
           # since 2026-11-10: test_proxy_pair_inprocess.py and test_proxy_pair_one_model_inprocess.py).
+          # 2026-12-01: the embeddings relay (v6.64 to v6.66) read as untested, 84%, until its suite ran the proxy
+          # in its own process and joined the list.
           # 2026-11-14: patch-kv.py, which writes the Arete target's fp8 KV declaration into the
           # config the engine reads, gets patch-yarn.py's floor for patch-yarn.py's reason (98% measured).
           # 2026-11-20: oc-permissions.py, the OpenCode 2 matcher, lives at the root and is measured

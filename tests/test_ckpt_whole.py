@@ -276,9 +276,11 @@ class AWholeCheckpointIsReadWholeEverywhere(unittest.TestCase):
                                                        "reads its layout at the new one, and the test above then reads it")
 
     def test_every_checkpoint_a_lane_serves_by_its_index_is_here(self):
-        # the GGUF repositories and the Turbo adapter, one file of a repository of others, are named by path
+        # the GGUF repositories and the Turbo adapter, one file of a repository of others, are named by path; so are the two
+        # embeddings lanes' files, one safetensors and no index, which their units' preflights name
         by_path = {"unsloth/Qwen3.8-Flash-Next-GGUF", "ggml-org/Qwen3.8-Flash-Next-GGUF", "larryvrh/MiniMax-H3-Turbo-Lora",
-                   "mradermacher/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF"}
+                   "mradermacher/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF", "perplexity-ai/pplx-embed-v1-0.6b",
+                   "mistralai/Mistral-Multimodal-Embed-1B"}
         self.assertEqual(set(layouts()), set(rg.PIN_MODELS.values()) - by_path)
 
     def test_the_names_survive_their_short_form(self):
