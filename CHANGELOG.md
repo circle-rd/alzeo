@@ -142,6 +142,21 @@ in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
 - **opencode 2.4.3 is the pin**, 2.3.2 before. Both run side by side in one sandbox, every fact this repo depends on
   measured on each (docs/opencode.md); an agent can schedule automations, whose shell commands pass the same denies when
   they are created, and which `"automations": false` turns off.
+- **The page stays still, and calmer** (decision 1622). Nothing on it moves any more because a value, a state or a duration
+  changed: a value has a place sized for the longest it takes, what comes and goes has a slot of its own, and what the
+  cockpit has to say is one line under the head, always there, whose whole text opens over the page (a banner pushed every
+  card by 122 to 418 px, what serves changed its width by 161). `dashboard/tests/stability-check.mjs` feeds the page the life
+  of a box, snapshot after snapshot, in a browser of its own, at four widths and in the three themes: none of its boxes moves
+  by more than half a pixel, where one check in 65 passed on the page before. A lane's card is short and folds the rest under
+  More, a bar over them shows one kind of lane or the installed ones, the line of light at the foot of the head is the state
+  of the lane from any view, the GPU's use and temperature are in the head, and the indigo theme is quieter.
+- **What the page says is there to be read.** An error said in a corner stays until it is closed, and a screen reader says it
+  at once (it went after 4.2 s); a lost connection counts its seconds; Now's disk is the tightest of the home's, Docker's and
+  the models' (it said 128 GiB free of the home while the models' disk had 2 left); on a phone a create view's callout holds
+  its two lanes' buttons.
+- **The Transcription view's microphone keeps to what was asked for last** (decision 1626): a file chosen, a recording stopped
+  or a Reset while another was on its way no longer gives way to it when it arrives, a microphone granted on another view is
+  closed as it comes, and one unplugged stops and keeps what it recorded.
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
