@@ -371,7 +371,7 @@ class ItsProof(unittest.TestCase):
         """What the published code gave, once: without the file every install of the lane ended "not proved" (review of v1.60.0)."""
         d = json.loads((REPO / "clipstral-reference.json").read_text(encoding="utf-8"))
         self.assertEqual((d["repository"], d["revision"], d["model"]), (MODEL, REV, "mistral-multimodal-embed-1b"))
-        self.assertEqual(d["least"], {"texts": 0.9999, "images": 0.99})
+        self.assertEqual(d["least"], {"texts": 0.9999, "images": 0.9995})
         self.assertGreaterEqual((len(d["texts"]), len(d["images"])), (5, 4))
         self.assertTrue(any(not t["text"].isascii() for t in d["texts"]) and all(t["text"].strip() for t in d["texts"]))
         for x in (*d["texts"], *d["images"]):

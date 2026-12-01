@@ -5,7 +5,7 @@
  "model": "mistral-multimodal-embed-1b",
  "least": {
   "texts": 0.9999,
-  "images": 0.99
+  "images": 0.9995
  },
  "texts": [
   {

@@ -85,12 +85,13 @@ CLIPSTRAL_FILE="model.safetensors=e1ce98fbbe92b6110f5ce54a6e3dcc80d045f0b85409c6
 CLIPSTRAL_TOKENIZER="tokenizer.json=4cf03ba7a9f5527b5fb6f948b14d683a17a12e152ff9c7195aef3964b2e98471:17078379"
 # The 27B lane's SGLang image (install.sh's IMAGE, by its digest), for its torch on the CPU.
 CLIPSTRAL_IMAGE="lmsysorg/sglang@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae"
-# CLIPSTRAL_MEMORY: the container's cgroup cap, --memory and --memory-swap equal.
+# CLIPSTRAL_MEMORY: the container's cgroup cap, --memory and --memory-swap equal: the highest its cgroup went, 6539 MiB
+#               (eight clients at once, four photos of 12 megapixels each, 2026-12-01), plus 2 GiB, rounded up to 512 MiB.
 # CLIPSTRAL_CPUS, CLIPSTRAL_THREADS: the ten A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), a thread on each, never the X925
 #               the text engines' busy threads run on.
 # CLIPSTRAL_PRODUCTS: how the matrices are multiplied, bf16 on the cores' bf16 instructions or fp32 (docs/clipstral-lane.md has
 #               both, measured).
-CLIPSTRAL_MEMORY=8192m
+CLIPSTRAL_MEMORY=8704m
 CLIPSTRAL_CPUS=0-4,10-14
 CLIPSTRAL_THREADS=10
 CLIPSTRAL_PRODUCTS=bf16

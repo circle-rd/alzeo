@@ -63,10 +63,11 @@ library but for torch, tokenizers, safetensors and Pillow. They run in the 27B l
 that has that lane has nothing more to download than the model.
 
 The vectors are proved, not assumed. The published code was run once, in a container with no network, no rights and no
-GPU, and what it gave for a few texts and images is kept in
-[clipstral-reference.json](../clipstral-reference.json). `./install-clipstral.sh` ends by asking the lane for the same
-texts and images and comparing ([clipstral-check.py](../clipstral-check.py), which anyone can run against a lane that
-serves).
+GPU, in float32. Against it, this module in float32: the same tokens, texts' vectors equal to the last bit, the pixels of 64
+sizes of image within 9e-7, images' vectors of cosine 1.000000. What the published code gave for a few texts and images is
+kept in [clipstral-reference.json](../clipstral-reference.json), and `./install-clipstral.sh` ends by asking the lane for
+the same and comparing ([clipstral-check.py](../clipstral-check.py), which anyone can run against a lane that serves): a
+cosine of 0.9999 at least for a text, 0.9995 for an image.
 
 ## Installing, loading, removing
 
@@ -94,7 +95,41 @@ proxy and the cockpit read in its unit.
 
 ## Measured on the box
 
-MESURES_A_ECRIRE
+On the reference box (ASUS Ascent GX10, 2026-12-01), in the lane's image with its unit's flags, the ten A725 cores at their
+work and nothing else running. The last column is everything in float32, as `--products fp32` computes it.
+
+| | the lane, its products in bf16 | all in float32 |
+|---|---|---|
+| ready after its start | 7.3 s, 8.6 s with its weights out of the page cache | 7.4 and 8.7 s |
+| a text of 12 words | 103 ms | 137 ms |
+| indexing texts of 45 tokens, 32 a request | 960 tokens/s, 21 texts/s | 313 tokens/s, 7.0 texts/s |
+| indexing texts of 173 tokens, 32 a request | 1,024 tokens/s, 5.9 texts/s | 338 tokens/s, 2.0 texts/s |
+| one text of 5,566 tokens | 14.9 s | 25.6 s |
+| one photo (a JPEG of 1024x768) | 0.91 s | 2.15 s |
+| indexing photos, 8 a request | 1.2 photos/s | 0.50 photo/s |
+| one JPEG of 49 megapixels | 2.3 s | 4.0 s |
+| a text of 12 words during an indexing of texts | 0.34 s, 0.38 at most | not measured |
+| memory, loaded and at its highest | 5.3 and 6.4 GiB | 5.3 and 6.2 GiB |
+
+**The bf16 instructions, for the products alone.** The A725 multiplies bf16 matrices several times as fast as float32 ones. The
+lane's matrix products go through those instructions, which round what they read on the way in, and everything else stays
+in float32. On 60 pictures of this box (photos, textures, drawings, screenshots) and 48 phrases, against the same code
+all in float32:
+
+| | 60 pictures | cosine of a picture, least and median | of a phrase, least | the same best picture for a phrase | the same nearest picture for a picture |
+|---|---|---|---|---|---|
+| **products in bf16 (the lane)** | 68 s | 0.9999 and 1.0000 | 0.99999 | 100 % | 100 % |
+| oneDNN's own switch (`DNNL_DEFAULT_FPMATH_MODE=BF16`) | 68 s | 0.9726 and 0.9984 | 0.99999 | 92 % | 83 % |
+| the whole model in bf16, the checkpoint's type | 365 s | 0.9958 and 0.9997 | 0.99966 | 100 % | 95 % |
+| all in float32 | 155 s | 1 | 1 | 100 % | 100 % |
+
+oneDNN's switch rounds the first convolution too, the one that reads the pixels, and that one alone moves the vectors
+(cosine 0.9955 at the least with it and nothing else, 0.99997 with every product and not it, on 19 of them, the ten hardest
+included).
+
+**A query among an indexing.** A batch of texts is 4,096 tokens, 3.6 s, and 4 images, 3.2 s: smaller ones cost throughput (957
+tokens/s at 1,024, 1,047 at 2,048, 1,131 at 4,096, texts of 45 tokens). So the batches stay, and a short text passes between two layers of
+them: 0.34 s during an indexing, where it waited 3.5 s for the batch to end.
 
 ## The pins
 

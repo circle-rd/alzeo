@@ -22,6 +22,7 @@ from [BENCHMARKS.md](../../BENCHMARKS.md) and the lane pages it links, nothing h
 | MiniMax-H3 · MiniMax, video with sound | SGLang Diffusion 0.5.21 | [minimax-h3.md](minimax-h3.md) | `./switch-model.sh video` | 4 s of 480P in about 127 s with its Turbo |
 | MiniMax-H3-Image · MiniMax | SGLang Diffusion main 49f1a44 | [minimax-h3-image.md](minimax-h3-image.md) | `./switch-model.sh image-h3` | 2048x2048 in 15.6 s, 4736x3552 in 81 s |
 | NVIDIA Nemotron Transcribe 30B-A4B · NVIDIA, speech to text | llama.cpp b12316 | [nemotron-transcribe.md](nemotron-transcribe.md) | `./switch-model.sh transcribe` | French WER 2.76 % against the speech lane's 5.6 %, ready in 15 s |
+| Mistral Multimodal Embed 1B · Mistral AI, embeddings of texts and images | this repo's server, torch 2.14.1 (CPU) | [mistral-multimodal-embed-1b.md](mistral-multimodal-embed-1b.md) | `./install.sh --with-clipstral` | texts and images in one space of 1024 dimensions: 1.2 photos/s and 1,024 tokens/s on the CPU, beside every lane |
 | pplx-embed v1 0.6B · Perplexity, embeddings | TEI 1.9.4 (CPU) | [pplx-embed-v1-0.6b.md](pplx-embed-v1-0.6b.md) | `./install.sh --with-embeddings` | 1024 dimensions, 381 tokens/s on the CPU, beside every lane |
 
 Each engine is the version the lane's pinned image reads on the reference box (the cockpit says the same, and the
@@ -29,6 +30,6 @@ version its engine reports for the lane that serves).
 
 Speech (Qwen3-ASR, Kokoro) is installed with the rest, stopped, and runs on the CPU, see
 [docs/speech-lane.md](../speech-lane.md). The Nemotron Transcribe lane's page, its port and its
-measures: [docs/transcribe-lane.md](../transcribe-lane.md). The embeddings lane's, on the CPU beside
-every lane: [docs/embed-lane.md](../embed-lane.md). The lanes share one pool of unified memory and take turns
+measures: [docs/transcribe-lane.md](../transcribe-lane.md). The embeddings lanes', on the CPU beside
+every lane: [docs/embed-lane.md](../embed-lane.md) and [docs/clipstral-lane.md](../clipstral-lane.md). The lanes share one pool of unified memory and take turns
 in it, and the [cockpit](../cockpit.md) loads one with a button.

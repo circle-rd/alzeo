@@ -1,14 +1,37 @@
 # Changelog
 
-## v1.60.0 (2026-11-24): an embeddings lane, pplx-embed v1 0.6B on the CPU beside every lane, behind the proxy's /v1/embeddings
+## v1.60.0 (2026-12-01): embeddings on the CPU beside every lane, of texts (pplx-embed) and of images too (Mistral's Multimodal Embed 1B), and a cockpit that stays still
 
-Embeddings arrive as a lane of their own, for indexing beside whichever lane serves: one more
-route, `/v1/embeddings`, on the proxy's port and with the box's key. x42en asked for it in
+Embeddings arrive as two lanes of their own, for indexing beside whichever lane serves: one more
+route, `/v1/embeddings`, on the proxy's port and with the box's key. x42en asked for the first in
 [discussion #69](https://github.com/hasso5703/alzeo/discussions/69), with the model they index
 with, Perplexity's `pplx-embed-v1-0.6b` (decisions 1494 and 1536 of Hasan; installed by default
-as every lane, decision 1564).
+as every lane, decision 1564). Mistral published its Multimodal Embed 1B, which puts texts and images
+in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
 
-- **The lane.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
+- **Texts and images in one space: Mistral's Multimodal Embed 1B** (codename Clipstral, 1.24B, Apache-2.0), on
+  127.0.0.1:30030, the second lane beside every lane: a sentence finds the photos it describes. The request is the one
+  of Mistral's own embeddings API, texts and images mixed, the images in base64 inside it (PNG, JPEG, WebP, GIF), and a
+  `data:` URL given as a string is an image too, for OpenAI's SDK and LiteLLM. Through the proxy it is asked by its name
+  (v6.66), and a request that names it while it is stopped is a 404, never another model's vectors. Documents, OCR and code
+  are out of its scope, by its card: they are pplx-embed's (docs/clipstral-lane.md, docs/models/mistral-multimodal-embed-1b.md).
+- **Its server is this repo's own, its vectors the published code's.** No engine serves it (TEI, vLLM and SGLang, read on
+  2026-12-01), and its repository ships its Python, 935 lines run with `trust_remote_code=True`: that code is not run here.
+  `clipstral_model.py` was written from the model's configuration, its weights and its published description, and compared
+  with the published code, run once in a container with no network: the same tokens, texts equal to the last bit, pixels of
+  64 sizes within 9e-7, images at cosine 1.000000. `./install-clipstral.sh` ends by comparing the lane with what it gave.
+- **Fast and exact.** The A725's bf16 instructions compute its matrix products, and they alone: 60 pictures in 68 s against
+  155 s all in float32, each at cosine 0.9999 or more, the same best picture for each of 48 phrases and the same nearest for
+  each picture. oneDNN's own switch puts the first convolution on them too, which moved the vectors (0.9726 at the least, 92 %
+  and 83 % of the rankings); the whole model in bf16 took 365 s. On the box: 0.91 s a photo, 1.2 photos/s and 1,024 tokens/s
+  when indexing, ready in 7.3 s, 6.4 GiB at its highest (`CLIPSTRAL_MEMORY`, 8704m, is that plus 2 GiB).
+- **A query does not wait for an indexing.** A short text passes between two layers of whatever is computed: 0.34 s in the
+  middle of an indexing, where it waited 3.5 s for a batch of 4,096 tokens to end; the batches keep their size, and their
+  throughput.
+- **It decodes its clients' images, so it is given little**: a read-only container, every capability dropped but the one to
+  read the cache, its model's folder alone of it, loopback alone and no key. A file is read in its header before any of it is
+  decoded, 50 million pixels at most, and its decoder gets its pixels' part alone.
+- **The first lane: texts.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
   normalized floats in the OpenAI shape. Served by Hugging Face's text-embeddings-inference 1.9.4
   (the arm64 CPU image, by its digest), whose ORT backend serves the model's ONNX export (its
   candle backend, which knows the pplx architecture natively, serves the safetensors should ORT
@@ -35,7 +58,7 @@ as every lane, decision 1564).
   `--no-embeddings` leaves it out of the run that passes it; without a cockpit the summary gives
   the two commands its Load runs. A 64 GB DGX Spark refuses it, as every lane never run on one:
   the run's summary names it among the lanes left out.
-- **Through the proxy (v6.64, v6.65).** The keepalive proxy relays `POST /v1/embeddings`, and that
+- **Through the proxy (v6.64 to v6.66).** The keepalive proxy relays `POST /v1/embeddings`, and that
   route alone, to the lane while `qwen38-embed.service` is active, after the key check every
   client route has, and sends the engine no key; it reads the lane's port from its unit, so an
   `EMBED_PORT` the installer took is followed. With the lane
@@ -76,6 +99,18 @@ as every lane, decision 1564).
   proof asked the container that ran before the run: a lane serving older files than the run
   installed restarts first; and, found while fixing the first, its Load window warned that agent
   clients on :30001 lose their engine, which its Load, stopping nothing, never does.
+- **Found by the two reviews of the Clipstral lane before its release**, one of its security and one of its installation,
+  each fixed with a test that fails on the code before it: an image of 320 KB whose EXIF entries all point at the same bytes
+  took 8 GB, a progressive JPEG made for it held the turn for tens of minutes and a GIF's comment cost its length squared
+  (metadata does not reach the decoder any more, and a JPEG's scans are counted first); fifty requests computing at once ended the process (one thread computes);
+  a request of 2,048 texts of 8,192 tokens was taken and never ended; a client that left while it waited was computed all the
+  same, through the proxy too; half a character was a 500; a gray PNG of 16 bits was embedded as a white one, in silence, and an image made larger
+  read a wrong pixel on a few of its lines; a lane that starts or stops was a 404, where it is a 503 to try again; an indexing of images held the whole proxy's room for
+  bodies (its own is 128 MiB now); the container read the Hugging Face token. Its stop took 20 s and left the unit failed;
+  a start without its model was tried again every 10 s for good, where it stays failed with the reason (the embeddings
+  lane's too); a port that moved on a lane that ran was never followed; an uninstall left the update it waited for, a
+  banner for a lane that was gone; and, found by the check of the page's stillness, the card of a lane beside that served
+  had a Load beside its Stop.
 - **Also**: oc-fit-limits.py read the first line of an empty `opencode.major` as `[0]` of no lines, an IndexError
   its `except OSError` let through, at import: the whole tool failed, the cockpit's fit after a boot with it. An
   empty marker is now the default OpenCode, as a missing one is (`tests/test_oc_fit_limits.py`, check 9, fails on
@@ -87,7 +122,7 @@ as every lane, decision 1564).
   ended well, and it ran since the box started. A lane that failed or is starting again, one the boot has not reached,
   and one an update cut short had stopped itself (a mark it leaves in `~/.config/qwen38` until it ends whole) are started
   as before, and so is the lane `MODEL_CHOICE=`, `--recommended` or `RESTART_ENGINE=1` ask for
-  (`tests/test_update_no_boot_lane.py`: seven tests, four of which fail on the code before).
+  (`tests/test_update_no_boot_lane.py`: ten tests, six of which fail on the code before).
 - **`needle.sh` takes its two bounds.** A request was cut after 900 s, where a prompt of 960,000 tokens is read for 1,461 s
   on the Inkling 2 Mini lane, and a reply after 40 tokens, where a model that reasons first spends them before it answers:
   both read as a retrieval missed. `--timeout` and `--reply-tokens` set them, a reply cut at its bound is said `CUT` and a
@@ -99,7 +134,11 @@ unit it writes (the pins, the snapshot by its path, no key and loopback only, th
 the cpuset, the preflight, the room checked before a pull or a fetch, the facts the pages say);
 `tests/test_proxy_embeddings.py` the relay, its key and its 503; `dashboard/tests/test_embed_cockpit.py`
 the card, its Load and its enable; `tests/test_install_every_lane.py` that the lane is never the
-boot lane; `check-pins.sh` asks for the lane's pins every day. On the reference box (the lane's
+boot lane; `check-pins.sh` asks for the lane's pins every day. `tests/test_clipstral_model.py` (the checkpoint's own list of
+tensors, its configuration, the products alone on the bf16 instructions), `tests/test_clipstral_server.py` (the requests,
+the images, the turns), `tests/test_clipstral_lane.py` (the installer, its unit, its proof) and
+`dashboard/tests/test_clipstral_cockpit.py` are the Clipstral lane's; `tests/test_unit_lessons.py` holds every unit to what the
+others learned of their stops and their checks. On the reference box (the lane's
 proof of 2026-11-20, before the review that moved TEI to the snapshot's path): the update left
 the 27B's unit untouched and serving, the Load ran while the 27B kept answering, ten texts came
 back through the proxy as 1024-dimension vectors of norm 1, and the lane stopped left the proxy
