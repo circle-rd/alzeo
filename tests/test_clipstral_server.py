@@ -147,6 +147,18 @@ class HowItIsComputed(unittest.TestCase):
         self.assertEqual(e.calls, [])
         e.encode([("image", b"x")] * S.MAX_REQUEST_IMAGES + [("text", "a")])
 
+    def test_and_before_it_is_all_read(self):
+        """Its 2,048 texts were tokenized, or the files of its images opened, and then it was refused (review of v1.60.0)."""
+        e, read = Fake(), []
+        e.tok = types.SimpleNamespace(encode=lambda x: read.append(x) or Words().encode(x))
+        with self.assertRaises(S.Bad):
+            e.encode([("text", "word " * 7998)] * S.MAX_INPUTS)
+        self.assertEqual(len(read), S.MAX_REQUEST_TOKENS // 8000 + 1)
+        e.opened, read[:] = (lambda raw, where: read.append(raw)), []
+        with self.assertRaises(S.Bad):
+            e.encode([("image", b"x")] * (S.MAX_REQUEST_IMAGES + 1))
+        self.assertEqual(read, [])
+
     def test_what_a_client_that_left_asked_is_not_computed(self):
         e, seen = Fake(), []
 
@@ -363,10 +375,25 @@ class TheFileOfAnImage(unittest.TestCase):
         self.assertEqual(S.bare(self.jpeg(b"\0junk", exif, b"\xff\x01"))[1:], (clean, 6), "junk between its segments")
 
     def test_a_jpeg_of_too_many_scans_or_segments_is_refused(self):
-        self.assertEqual(S.bare(self.jpeg() + self.SOS * (S.MAX_SCANS - 1))[0], "JPEG")
-        for raw in (self.jpeg() + self.SOS * S.MAX_SCANS, self.jpeg(segment(0xFE, b"") * S.MAX_PARTS), b"\xff\xd8\xff", self.jpeg()[:40]):
+        scans, tail = self.jpeg()[:-2], segment(0xFE, b"") * S.MAX_PARTS
+        self.assertEqual(S.bare(scans + self.SOS * (S.MAX_SCANS - 1) + self.END)[0], "JPEG")
+        for raw in (scans + self.SOS * S.MAX_SCANS + self.END, self.jpeg(tail), scans + tail + self.END, b"\xff\xd8\xff", self.jpeg()[:40]):
             with self.assertRaises((ValueError, IndexError)):
                 S.bare(raw)
+
+    def test_what_follows_a_jpegs_end_is_not_its_own(self):
+        """A phone's motion photo is a JPEG with its film behind it, in which the two bytes of a scan come by chance: over 100
+        were counted there, and the photo refused (review of v1.60.0)."""
+        film = b"ftypmp42" + b"\xff\xda\0\x0cxx" * (3 * S.MAX_SCANS)
+        self.assertEqual(S.bare(self.jpeg() + film), ("JPEG", self.jpeg(), None))
+        # what lies in a segment between two scans is no marker
+        two = self.jpeg()[:-2] + segment(0xC4, b"\xff\xd9\xff\xda" * 300) + self.SOS + b"\xff\xd0more\xff\x01\xff\xff" + self.END
+        self.assertEqual(S.bare(two + film), ("JPEG", two, None))
+        cut = self.jpeg()[:-2]
+        self.assertEqual(S.bare(cut), ("JPEG", cut, None), "cut short, it is its decoder's to say")
+        began = time.monotonic()
+        S.bare(cut + b"\xff" * 4_000_000 + b"\0" + self.END)
+        self.assertLess(time.monotonic() - began, 5, "read once")
 
     def test_a_png_keeps_what_its_pixels_need_and_says_its_turn(self):
         head, ihdr, plte, trns = b"\x89PNG\r\n\x1a\n", chunk(b"IHDR", b"h" * 13), chunk(b"PLTE", b"p" * 6), chunk(b"tRNS", b"t")

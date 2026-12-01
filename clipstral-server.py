@@ -156,6 +156,30 @@ def upright(tiff):
     return None
 
 
+# a marker after a JPEG's coded pixels: no stuffed 0xFF, no restart, no fill byte
+MARK = re.compile(rb"\xff([^\x00\xd0-\xd7\xff])")
+
+
+def end_of_jpeg(raw, i):
+    """Where a JPEG ends, read from its first scan: at its end mark, as a decoder reads it. What follows is none of its
+    pixels: a phone's "motion photo" has its film there, in which the two bytes of a scan come by chance, and over 100
+    scans were counted in it (review of v1.60.0)."""
+    scans = 0
+    for _ in range(MAX_PARTS):
+        mark = MARK.search(raw, i)
+        if not mark:
+            return len(raw)                          # cut short: its decoder's to say
+        kind, i = mark.group(1)[0], mark.end()
+        if kind == 0xD9:
+            return i
+        scans += kind == 0xDA
+        if scans > MAX_SCANS:
+            raise ValueError("more scans than a JPEG has")
+        if kind >= 0xC0 and kind != 0xD8:            # what lies in its segment is no marker
+            i += int.from_bytes(raw[i:i + 2], "big")
+    raise ValueError("more segments than a JPEG has")
+
+
 def bare_jpeg(raw):
     keep, turn, i = [raw[:2]], None, 2
     for _ in range(MAX_PARTS):
@@ -163,10 +187,8 @@ def bare_jpeg(raw):
         while raw[i + 1] == 0xFF:                    # a marker may be preceded by any number of these
             i += 1
         kind, size = raw[i + 1], int.from_bytes(raw[i + 2:i + 4], "big")
-        if kind == 0xDA:                             # the first scan: from here on the file is the decoder's
-            if raw.count(b"\xff\xda", i) > MAX_SCANS:
-                raise ValueError("more scans than a JPEG has")
-            return b"".join([*keep, raw[i:]]), turn
+        if kind == 0xDA:                             # the first scan: from here to its end the file is the decoder's
+            return b"".join([*keep, raw[i:end_of_jpeg(raw, i)]]), turn
         if kind < 0xC0 or 0xD0 <= kind <= 0xD9:      # alone, with no segment behind it
             i += 2
             continue
@@ -351,6 +373,9 @@ class Engine:
         """Each input's vector (a list of floats) and its tokens, in order. The whole request is read before any of it is
         computed, so that one refused costs nothing."""
         out, tokens, texts, ids, images = [None] * len(inputs), [0] * len(inputs), [], [], {}
+        total, pictures = 0, sum(kind == "image" for kind, _ in inputs)
+        if pictures > MAX_REQUEST_IMAGES:
+            raise Bad(f"this request holds {pictures} images, over {MAX_REQUEST_IMAGES}: send its inputs in several")
         for i, (kind, x) in enumerate(inputs):
             if kind == "text":
                 if len(x) > MAX_TOKENS * self.longest:
@@ -365,13 +390,13 @@ class Engine:
                 texts.append(i)
                 ids.append(got)
                 tokens[i] = len(got)
+                total += len(got)
+                if total > MAX_REQUEST_TOKENS:
+                    raise Bad(f"this request holds over {MAX_REQUEST_TOKENS} tokens of text: send its inputs in several")
             else:
                 what, size = self.opened(x, f"input[{i}]")
                 images.setdefault(size, []).append((i, what))
                 tokens[i] = size[0] // self.lib.GRID * (size[1] // self.lib.GRID)
-        if sum(map(len, ids)) > MAX_REQUEST_TOKENS or len(inputs) - len(texts) > MAX_REQUEST_IMAGES:
-            raise Bad(f"this request holds {sum(map(len, ids))} tokens of text and {len(inputs) - len(texts)} images, over "
-                      f"{MAX_REQUEST_TOKENS} or {MAX_REQUEST_IMAGES}: send its inputs in several")
         work = [([texts[k] for k in group], self.texts, [ids[k] for k in group])
                 for group in batches([len(x) for x in ids], BATCH_TOKENS)]
         for some in images.values():
