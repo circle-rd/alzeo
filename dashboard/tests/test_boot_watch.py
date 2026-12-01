@@ -87,7 +87,11 @@ class WhatAStartUsuallyTakes(unittest.TestCase):
         const = dict(re.findall(r"(\w+) = '(qwen38-[\w-]+\.service)'", base))
         line = re.search(r"const READY_DEFAULT = \{(.*?)\};", base).group(1)
         page = {const[name]: float(v) for name, v in re.findall(r"\[(\w+)\]: (\d+)", line)}
-        self.assertEqual(page, lc.REFERENCE_BOOT_S)
+        # a lane beside every lane is none of the GPU's turn: no boot of it is watched, and its Load's words alone use its time
+        beside = {const[n] for n in re.search(r"const BESIDE_UNITS = new Set\(\[(.*?)\]\)", base).group(1).split(", ")}
+        self.assertEqual(beside, {"qwen38-embed.service", "qwen38-clipstral.service"})
+        self.assertLess(beside, set(page))
+        self.assertEqual({unit: s for unit, s in page.items() if unit not in beside}, lc.REFERENCE_BOOT_S)
         self.assertEqual(set(lc.REFERENCE_BOOT_S), set(lc.ENGINE_UNITS))
 
 
