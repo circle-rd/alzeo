@@ -1535,8 +1535,8 @@ def embed_unit_model(text: str):
 
 
 def embed_unit_files(text: str) -> list:
-    """The files a lane beside's unit checks before its engine starts, where it checks them: its
-    ExecStartPre names the snapshot on the host and each file of it the engine reads (snap="..."; for f in ...; do
+    """The files a lane beside's unit checks before its engine starts, where it checks them: the head of its
+    ExecStart names the snapshot on the host and each file of it the engine reads (snap="..."; for f in ...; do
     [ -f "$snap/$f" ]), and its start stops at 78 without any of them. [] for a unit that checks none."""
     m = re.search(r'snap="([^"]+)"; for f in ([^;]+); do \[ -f "\$snap/\$f" \]', text)
     return [Path(m.group(1)) / f for f in m.group(2).split()] if m else []

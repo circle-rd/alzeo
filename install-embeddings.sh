@@ -197,6 +197,7 @@ if [ "$ACTION" = uninstall ]; then
     sudo rm -f "$INSTALLED"; sudo systemctl daemon-reload
     echo "unit removed"
   fi
+  unit_pending_clear "$INSTALLED"      # an update that waited for its Load: the cockpit went on saying so
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   pin_untag embeddings
   echo "the image stays until a docker image prune (docker rmi it yourself if nothing else uses it)"
@@ -220,6 +221,7 @@ render_unit(){
 # The one part that needs root: the unit. A lane loaded on demand takes the new unit whenever
 # it changes, as the transcribe lane does (lanes.sh's unit_put keeps the note for a serving lane).
 install_service(){
+  local was; was="$(installed_flag --port)"
   step "Service"
   RENDER="$(mktemp)"; trap 'rm -f "$RENDER"' EXIT
   render_unit "$RENDER"
@@ -232,6 +234,7 @@ install_service(){
     *)    sudo systemctl daemon-reload
           echo "unit installed at $INSTALLED" ;;
   esac
+  [ "$put" = pending ] || beside_port_moved "$UNIT" "$was" "$PORT"
 }
 
 # --stage: the unit for the model in the cache, with no sudo.

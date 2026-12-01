@@ -28,8 +28,8 @@ IMAGE = PINS["EMBED_IMAGE"]
 
 def exec_command(unit: str) -> str:
     """The ExecStart command as systemd runs it: the lines a backslash ends joined."""
-    i = unit.index("ExecStart=/usr/bin/docker run")
-    return unit[i:unit.index("\n", unit.index("--port"))].replace("\\\n", " ")
+    i = unit.index("exec /usr/bin/docker run")
+    return unit[i:unit.index("'\n", unit.index("--port", i))].replace("\\\n", " ")
 
 
 class TheStagedUnit(unittest.TestCase):
@@ -158,12 +158,29 @@ class TheStagedUnit(unittest.TestCase):
         rc, out = self.stage()
         self.assertEqual(rc, 0, out)
         unit = self.out.read_text()
-        pre = re.search(r"ExecStartPre=/bin/bash -c '(.*?)'\n", unit)
-        self.assertIsNotNone(pre, "the unit checks nothing before it starts")
+        pre = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", unit, re.S)
+        self.assertIsNotNone(pre, "the unit checks nothing before its engine")
         self.assertIn(f"snapshots/{REV}", pre.group(1))
         self.assertIn("model.safetensors", pre.group(1))
         self.assertIn("exit 78", pre.group(1))
         self.assertIn("RestartPreventExitStatus=78", unit)
+        self.assertEqual([ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=") and "exit 78" in ln], [],
+                         "the check is a start step, whose 78 systemd starts again every 10 s")
+        # it waits 90 s for a disk mounted late, then 78; with every file there the engine runs at once
+        head = " ".join(pre.group(1).replace("\\\n", " ").split())
+        files = re.search(r'for f in ([^;]+); do \[ -f', head).group(1).split()
+        snap = pathlib.Path(re.search(r'snap="([^"]+)"', head).group(1))
+        head = head.replace(str(snap), str(self.t / "snap"))
+        for have, rc, waits in (((), 78, 30), (files[:-1], 78, 30), (files, 0, 0)):
+            shutil.rmtree(self.t / "snap", True)
+            for f in have:
+                (self.t / "snap" / f).parent.mkdir(parents=True, exist_ok=True)
+                (self.t / "snap" / f).write_text("x")
+            r = subprocess.run(["bash", "-c", "sleep(){ echo waited; }; " + head + " exit 0"], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, waits), (len(have), r.stderr[-300:]))
+            if rc:
+                self.assertIn("preflight: qwen38-embed.service lacks its model: ", r.stderr)
+                self.assertIn("./install-embeddings.sh --fetch", r.stderr)
 
     def test_the_preflight_checks_every_file_the_engine_reads(self):
         """The checkpoint is whole to lanes.sh's ckpt_cached as soon as model.safetensors is
@@ -173,8 +190,8 @@ class TheStagedUnit(unittest.TestCase):
         RestartPreventExitStatus blocks, instead of TEI dying in a restart loop every 10 s."""
         rc, out = self.stage()
         self.assertEqual(rc, 0, out)
-        pre = re.search(r"ExecStartPre=/bin/bash -c '(.*?)'\n", self.out.read_text())
-        self.assertIsNotNone(pre, "the unit checks nothing before it starts")
+        pre = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", self.out.read_text(), re.S)
+        self.assertIsNotNone(pre, "the unit checks nothing before its engine")
         for path in re.findall(r"([\w./]+)=[0-9a-f]{40,64}:\d+", TEXT):
             self.assertIn(path, pre.group(1), f"the preflight does not check {path}")
 
@@ -743,6 +760,40 @@ class ThePins(unittest.TestCase):
 
     def test_the_uninstall_keeps_the_model_and_says_so(self):
         self.assertIn("the model is kept", TEXT)
+
+
+class APortThatMoves(unittest.TestCase):
+    """EMBED_PORT=30128 ./install.sh wrote the unit and left the lane that ran on 30028: the proxy, which reads the unit, asked
+    30128 for good, the cockpit showed it starting, and its Load said it was already serving (review of v1.60.0)."""
+
+    def moved(self, was, now, active, restarts=True):
+        with tempfile.TemporaryDirectory() as t:
+            for name, body in (("systemctl", f'[ "$1" = is-active ] && exit {0 if active else 3}; exit 1'),
+                               ("sudo", f'echo "sudo $*"; exit {0 if restarts else 1}')):
+                f = pathlib.Path(t) / name
+                f.write_text("#!/bin/sh\n" + body + "\n")
+                f.chmod(0o755)
+            r = subprocess.run(["bash", "-euc", f'. "{REPO}/lanes.sh"; beside_port_moved {UNIT} "{was}" "{now}"; echo end'],
+                               env={"PATH": f"{t}:/usr/bin:/bin", "HOME": t}, capture_output=True, text=True)
+            self.assertTrue(r.stdout.endswith("end\n"), r.stderr)
+            return r.stdout[:-4]
+
+    def test_a_lane_that_runs_starts_again_there(self):
+        self.assertEqual(self.moved("30028", "30128", True),
+                         f"sudo systemctl restart {UNIT}\nits port moved from 30028 to 30128: restarted there\n")
+        self.assertIn(f"NOTE: {UNIT} still answers on port 30028, and its unit names 30128 now: sudo systemctl restart {UNIT}",
+                      self.moved("30028", "30128", True, restarts=False))
+        for was, now, active in (("30028", "30028", True), ("", "30128", True), ("30028", "30128", False)):
+            self.assertEqual(self.moved(was, now, active), "", (was, now, active))
+
+    def test_both_lanes_do_it_and_an_uninstall_drops_what_waited(self):
+        for name in ("install-embeddings.sh", "install-clipstral.sh"):
+            text = (REPO / name).read_text()
+            body = text[text.index("install_service(){"):text.index("\n}\n", text.index("install_service(){"))]
+            self.assertLess(body.index('was="$(installed_flag --port)"'), body.index("unit_put"), name)
+            self.assertGreater(body.index('[ "$put" = pending ] || beside_port_moved "$UNIT" "$was" "$PORT"'), body.index("unit_put"))
+            gone = text[text.index('if [ "$ACTION" = uninstall ]; then'):]
+            self.assertIn('unit_pending_clear "$INSTALLED"', gone[:gone.index("\nfi\n")], name)
 
 
 if __name__ == "__main__":

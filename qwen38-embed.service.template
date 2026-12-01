@@ -13,12 +13,12 @@ Type=simple
 User=__USER__
 Group=__GROUP__
 ExecStartPre=-/usr/bin/docker rm -f qwen38-embed
-# What the engine reads has to be there before it runs: the model's snapshot in the cache the
-# container mounts, every file of it, not the weights alone (the tokenizer and the configs count
-# for TEI as much: a snapshot whole to lanes.sh's ckpt_cached but short of them would die in a
-# restart loop, where 78 leaves the unit failed with this line in its journal, no loop, and the
-# lane's card says what to do: its Load fetches the model).
-ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__"; for f in model.safetensors onnx/model.onnx onnx/model.onnx_data onnx/model.onnx_data_1 config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.json merges.txt added_tokens.json 1_Pooling/config.json; do [ -f "$snap/$f" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap/$f (Load the lane from the cockpit, or ./install-embeddings.sh --fetch)" >&2; exit 78; }; done'
+# What the engine reads has to be there before it runs: the model's snapshot in the cache the container mounts, every file
+# of it, not the weights alone (the tokenizer and the configs count for TEI as much: a snapshot whole to lanes.sh's
+# ckpt_cached but short of them would die in a restart loop). The head of ExecStart checks it, as the unit's main process,
+# whose 78 RestartPreventExitStatus holds (an ExecStartPre's it does not: one try every 10 s, without end): the unit stays
+# failed with this line in its journal, and the lane's card says what to do, its Load fetches the model. A cache on a disk
+# mounted late at boot gets 90 s to come.
 # Hugging Face's text-embeddings-inference (TEI), the engine the model's own card documents, pinned
 # by its digest (cpu-arm64-1.9.4, the arm64 build: its ORT backend serves the model's ONNX export,
 # and its candle backend knows the pplx architecture natively, backends/candle/src/models/pplx1.rs
@@ -49,7 +49,11 @@ ExecStartPre=/bin/bash -c 'snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/s
 #     never listens beyond this box: the only door to it is the proxy, with the box's key.
 #   --memory/--memory-swap equal: the cgroup cap (EMBED_MEMORY), measured with the rest.
 #   --cpuset-cpus: the A725 cores (EMBED_CPUS), so a busy lane never shares the big cores with it.
-ExecStart=/usr/bin/docker run --rm --name qwen38-embed \
+ExecStart=/bin/bash -c 'for t in {0..30}; do lacks=""; \
+  snap="__HF_CACHE__/hub/models--__EMBED_MODEL_DASH__/snapshots/__EMBED_REV__"; for f in model.safetensors onnx/model.onnx onnx/model.onnx_data onnx/model.onnx_data_1 config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.json merges.txt added_tokens.json 1_Pooling/config.json; do [ -f "$snap/$f" ] || { lacks="$f"; break; }; done; \
+  [ -n "$lacks" ] || break; [ "$t" = 30 ] || sleep 3; done; \
+  [ -z "$lacks" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap/$lacks (its disk is not mounted, or the model was never fetched: Load the lane from the cockpit, or ./install-embeddings.sh --fetch)" >&2; exit 78; }; \
+  exec /usr/bin/docker run --rm --name qwen38-embed \
   --memory __EMBED_MEMORY__ --memory-swap __EMBED_MEMORY__ \
   --cpuset-cpus __EMBED_CPUS__ \
   --network host --no-healthcheck \
@@ -60,10 +64,10 @@ ExecStart=/usr/bin/docker run --rm --name qwen38-embed \
   --dtype float32 --pooling mean \
   --served-model-name pplx-embed-v1-0.6b \
   --max-batch-tokens __EMBED_MAX_BATCH_TOKENS__ \
-  --hostname 127.0.0.1 --port __EMBED_PORT__
+  --hostname 127.0.0.1 --port __EMBED_PORT__'
 ExecStop=-/usr/bin/docker stop -t 20 qwen38-embed
 Restart=on-failure
-# 78: the model the engine reads is missing (the ExecStartPre above), which no new start brings
+# 78: the model the engine reads is missing (the head of ExecStart), which no new start brings
 # back; the unit stays failed with the reason in its journal
 RestartPreventExitStatus=78
 RestartSec=10

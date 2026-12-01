@@ -38,8 +38,8 @@ _spec.loader.exec_module(CHECK)
 
 def command(unit):
     """The ExecStart command as systemd runs it: the lines a backslash ends joined."""
-    i = unit.index("ExecStart=/usr/bin/docker run")
-    return unit[i:unit.index("\n", unit.index("--port"))].replace("\\\n", " ")
+    i = unit.index("exec /usr/bin/docker run")
+    return unit[i:unit.index("'\n", unit.index("--port", i))].replace("\\\n", " ")
 
 
 class Staged(unittest.TestCase):
@@ -132,16 +132,20 @@ class ItsUnit(Staged):
         server, model = (REPO / CODE[0]).read_text(), (REPO / CODE[1]).read_text()
         self.assertIn('"tokenizer.json"', server)
         self.assertIn('"model.safetensors"', model)
-        line = next(ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=/bin/bash")).split("=", 1)[1]
-        for have, rc in (((), 78), (fetched[:1], 78), (fetched, 0)):
+        head = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", unit, re.S).group(1).replace("\\\n", " ")
+        self.assertEqual([ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=") and "exit 78" in ln], [],
+                         "the check is a start step, whose 78 systemd starts again every 10 s")
+        # it waits 90 s for a disk mounted late, then 78; with every file there the server runs at once
+        for have, rc, waits in (((), 78, 30), (fetched[:1], 78, 30), (fetched, 0, 0)):
             shutil.rmtree(self.hf, True)
             snap = pathlib.Path(m.group(1))
             snap.mkdir(parents=True)
             for f in have:
                 (snap / f).write_text("x")
-            r = subprocess.run(["bash", "-c", line], capture_output=True, text=True)
-            self.assertEqual(r.returncode, rc, (have, r.stderr))
+            r = subprocess.run(["bash", "-c", "sleep(){ echo waited; }; " + head + " exit 0"], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, waits), (have, r.stderr))
             if rc:
+                self.assertIn("preflight: qwen38-clipstral.service lacks its model: ", r.stderr)
                 self.assertIn("./install-clipstral.sh --fetch", r.stderr)
 
     def test_what_it_lacks_is_named_to_an_update_and_to_the_cockpit(self):

@@ -340,6 +340,8 @@ if [ -d "$IMAGE_H3_LANE_DIR" ] && { [ "$PRIV" -eq 0 ] || [ "$PRIV_DONE" -eq 1 ];
          "$IMAGE_H3_LANE_DIR/sglang-source" "$IMAGE_H3_LANE_DIR/runtime-changed"
   rmdir "$IMAGE_H3_LANE_DIR" 2>/dev/null || echo "kept $IMAGE_H3_LANE_DIR: it holds files the MiniMax-H3-Image lane did not put there"
 fi
+# The Clipstral lane's code, this repo's two files in a folder of their own, where the config is kept.
+if [ -d "$CONFIG_DIR/clipstral" ] && { [ "$PRIV" -eq 0 ] || [ "$PRIV_DONE" -eq 1 ]; }; then rm -rf "${CONFIG_DIR:?}/clipstral"; fi
 # The speech lane's runtime, under the same rule: venv/, llama.cpp/ and the routes' script.
 # Its models/ stay, with a reclaim command below, as every other checkpoint does.
 if [ -d "$SPEECH_LANE_DIR" ] && { [ "$PRIV" -eq 0 ] || [ "$PRIV_DONE" -eq 1 ]; }; then

@@ -27,9 +27,9 @@
 # of this script asks the lane for the same texts and images, on every box.
 #
 # WHY THE 27B LANE'S IMAGE. Its torch (with oneDNN and Arm's Compute Library on the CPU), its
-# tokenizers, safetensors and Pillow are all the server imports, and it is the image of the lane
-# every new box installs: nothing more to download there, and no Python environment of the lane's
-# own to keep current.
+# tokenizers, safetensors and Pillow are all the server imports, and it is the image of the lane a
+# new box boots by default: nothing more to download on a box that has it, and no Python environment
+# of the lane's own to keep current.
 #
 # WHY NO KEY AND LOOPBACK ONLY. The only door to it from the network is the proxy, which checks the
 # box's key on /v1/embeddings as on every client route. Programs on the box reach it directly on its
@@ -95,7 +95,7 @@ CLIPSTRAL_THREADS=10
 CLIPSTRAL_DTYPE=bf16
 # The model whole, 2.50 GB, rounded up: the room its fetch asks.
 CLIPSTRAL_GB=3
-# The image on disk, in GiB rounded up, where the box lacks it (install-lfm25.sh's figure for the same image).
+# The room the image's pull asks at its peak, in GiB, where the box lacks it (install-lfm25.sh's figure for the same image).
 IMAGE_GB=48
 
 # The lane's port, read back as install-transcribe.sh reads its (the unit is this lane's only
@@ -162,6 +162,7 @@ if [ "$ACTION" = uninstall ]; then
     sudo rm -f "$INSTALLED"; sudo systemctl daemon-reload
     echo "unit removed"
   fi
+  unit_pending_clear "$INSTALLED"      # an update that waited for its Load: the cockpit went on saying so
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   pin_untag clipstral
   rm -rf "${CONFIG_DIR:?}/clipstral"
@@ -187,6 +188,7 @@ render_unit(){
 # The one part that needs root: the unit. A lane loaded on demand takes the new unit whenever
 # it changes, as the transcribe lane does (lanes.sh's unit_put keeps the note for a serving lane).
 install_service(){
+  local was; was="$(installed_flag --port)"
   step "Service"
   RENDER="$(mktemp)"; trap 'rm -f "$RENDER"' EXIT
   put_code
@@ -200,6 +202,7 @@ install_service(){
     *)    sudo systemctl daemon-reload
           echo "unit installed at $INSTALLED" ;;
   esac
+  [ "$put" = pending ] || beside_port_moved "$UNIT" "$was" "$PORT"
   drop_old_code
 }
 
