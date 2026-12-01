@@ -2007,7 +2007,7 @@ if [ "$CHOICE" = "inkling" ]; then
       echo "Its unit already named this checkpoint. Started before it did, the lane serves what it loaded: sudo systemctl restart $INKLING_UNIT_NAME"
     fi
   else
-    echo "Effective after:  sudo systemctl start $INKLING_UNIT_NAME   (or next reboot; ready in about 2 min 30, longer at its first start)"
+    echo "Effective after:  sudo systemctl start $INKLING_UNIT_NAME   (or next reboot; ready in about 3 min, longer at its first start)"
   fi
   # opencode follows the lane, as on a text switch: the lane's provider becomes the default of the
   # generated config and of the one opencode reads, and the server that reads them restarts when

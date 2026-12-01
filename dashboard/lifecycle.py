@@ -713,7 +713,7 @@ REFERENCE_BOOT_S = {"qwen38-sglang.service": 540.0, "qwen38-flash.service": 780.
                     "qwen38-nemotron-super.service": 660.0, "qwen38-ornith-122b.service": 420.0,
                     "qwen38-flash-unsloth.service": 420.0, "qwen38-image.service": 70.0,
                     "qwen38-image-h3.service": 451.0, "qwen38-video.service": 720.0, "qwen38-transcribe.service": 15.0,
-                    "qwen38-lfm25.service": 290.0, "qwen38-lfm3.service": 160.0, "qwen38-inkling.service": 150.0}
+                    "qwen38-lfm25.service": 290.0, "qwen38-lfm3.service": 160.0, "qwen38-inkling.service": 180.0}
 
 
 def boot_usual(history: dict, unit: str, target: str | None = None) -> dict:

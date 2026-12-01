@@ -83,6 +83,7 @@ speed is a lower bound:
 | | the lane since v1.60.0 | v1.59, the recipe's |
 |---|---|---|
 | ready, its weights out of the page cache | 127, 131 and 142 s | 247 and 275 s |
+| ready, from its installed unit's start | 163, 179 and 226 s (three starts) | 229 to 302 s, median 244 (seven starts, 2026-11-29 to 12-01) |
 | KV cache | 1,197,056 tokens | 1,085,440 |
 | 48 agents for 30 min, four runs, tok/s in all | 164.5, 152.8, 175.3, 164.1 (and 153.3, 165.5, 169.8, 148.8) | 160.3, 167.7, 160.3, 156.0 |
 | their turns failed, errors of the engine | 0, 0 | 0, 0 |
@@ -95,6 +96,10 @@ A needle in a prompt of 960,037 tokens was found, in 1,936 s after 30 min of age
 on 2026-11-24, under another NVIDIA driver and at 47 W where this run was at 37: the difference is not these flags', which
 are the fastest of the three at 300,037 tokens on a new engine, and is not explained. Reading the weights with no mmap alone
 gives the whole of the shorter start (131 s).
+
+The installed unit's starts spread more than the campaign's containers: the first captured its graphs in 91 s where the others
+took 63, and the weights, which this box keeps on an external USB SSD, were read in 20, 69 and 116 s, where the containers with
+the same flags read them in 21 to 30.
 
 ## Measured on the reference box
 

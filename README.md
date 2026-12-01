@@ -757,12 +757,12 @@ on the text port behind the same proxy and key, as model `inkling-2-mini`. It re
 pick **Inkling 2 Mini** and press **Load**; from a terminal, `./prepare-lane.sh inkling` the first time, then
 `./switch-model.sh inkling`.
 
-The 27B stays the lane a box serves by default. With the flags it has since v1.60.0 (2026-12-01) the lane is ready in
-127 to 142 s, where it took 247 to 275, and served 48 agents for 30 min at 161.8 tok/s in all; at its share of 0.76
-(2026-11-24) it held 84.4 GiB of GPU memory once ready, and its own unit found a needle in a prompt of 960,037 tokens
-and decoded 62.6 tok/s on `bench.sh`, both days with the GPU clock capped at 2,000 MHz. At the recipe's share of 0.45
-it was measured on the reference box on 2026-11-22, against the 27B lane the same evening by the same tools (the
-quality from 2026-11-22 to 24, which the share does not change):
+The 27B stays the lane a box serves by default. With the flags it has since v1.60.0 the lane was ready 163, 179 and 226 s
+after its unit's start (2026-12-01), where the seven starts before took 229 to 302 s, and served 48 agents for 30 min at
+161.8 tok/s in all; at its share of 0.76 (2026-11-24) it held 84.4 GiB of GPU memory once ready, and its own unit found
+a needle in a prompt of 960,037 tokens and decoded 62.6 tok/s on `bench.sh`, both days with the GPU clock capped at
+2,000 MHz. At the recipe's share of 0.45 it was measured on the reference box on 2026-11-22, against the 27B lane the
+same evening by the same tools (the quality from 2026-11-22 to 24, which the share does not change):
 
 | | Inkling 2 Mini, the recipe at 0.45 | Qwen3.8 27B, its unit |
 |---|---|---|

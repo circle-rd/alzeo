@@ -23,7 +23,7 @@
 # build, with the cookbook's DGX Spark recipe and its DSpark draft, at the 27B lane's memory share (0.76, where the recipe
 # gives 0.45), so that its KV cache holds the model's whole window of 1,048,576 tokens. On the reference box
 # (~/qa-tools/etudes/inkling), at 0.76 on 2026-11-24: ready in 237 s, a KV cache of 1,091,200 tokens, MemAvailable 24.37
-# GiB at its lowest while it loaded; with the flags of its own it has since 2026-12-01, ready in 127 to 142 s and a KV
+# GiB at its lowest while it loaded; with the flags of its own it has since 2026-12-01, ready in 163 to 226 s and a KV
 # cache of 1,197,056 tokens (docs/inkling-lane.md). At the recipe's 0.45 on 2026-11-22 to 24: a KV cache of 490,496 tokens, GSM8K 250
 # at 0.964 (its default effort, temperature 0) and 0.980 (its default effort, temperature 1.0), HumanEval 0.976, three
 # tool calls of three, and a median of 64.7 tokens/s in bench.sh against 72.3 for the 27B lane.
@@ -193,7 +193,7 @@ step "5/5 Proving it serves (a reply and a tool call, then the box goes back to 
 # Its effort at the template's lowest level (reasoning_effort 0.0, "none"), which its card says does not turn the
 # reasoning off: the reply is given room for that reasoning before it (2,048 tokens).
 VLANE_SERVED=inkling-2-mini; VLANE_KWARGS='{"reasoning_effort":0.0}'; VLANE_REPLY_TOKENS=2048
-VLANE_PARSERS="the inkling2 tool-call parser is"; VLANE_BOOT="about 2 min 30 (longer at its first start)"; VLANE_WAIT_MIN=20
+VLANE_PARSERS="the inkling2 tool-call parser is"; VLANE_BOOT="about 3 min (longer at its first start)"; VLANE_WAIT_MIN=20
 vlane_prove
 
 step "Done: the Inkling 2 Mini lane is installed and proved it serves on $ENGINE_BIND:$PORT"
