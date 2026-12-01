@@ -93,6 +93,12 @@ folder, not the Hugging Face cache beside it, whose root holds an account's toke
 `CLIPSTRAL_THREADS` and `CLIPSTRAL_PRODUCTS` are the pins of `install-clipstral.sh`; `CLIPSTRAL_PORT` moves its port, which the
 proxy and the cockpit read in its unit.
 
+Its memory is the box's, 4.6 to 5.0 GiB: a text lane loaded while it runs gets a smaller KV cache, and one loaded before it keeps
+its own. It starts with 12 GiB of memory available at least (its cap, rounded up, and the 3 GiB under which the cockpit and the
+proxy stop the generations that run), waits 30 s for them, then stays failed with the reason on its card and in its journal: the
+embeddings lane's page has [the measures of both](embed-lane.md#memory-capped-by-its-cgroup-pinned-to-the-a725-cores) beside three
+text lanes. Its cgroup's own peak, which counts the pages of the files it reads as well, was 7.6 GiB in that run, under its cap.
+
 ## Measured on the box
 
 On the reference box (ASUS Ascent GX10, 2026-12-01), in the lane's image with its unit's flags, the ten A725 cores at their
@@ -101,6 +107,7 @@ work and nothing else running. The last column is everything in float32, as `--p
 | | the lane, its products in bf16 | all in float32 |
 |---|---|---|
 | ready after its start | 7.3 s, 8.6 s with its weights out of the page cache | 7.4 and 8.7 s |
+| ready after its installed unit's start | 8.9 s, 12.5 and 15.9 s while the other embeddings lane starts too | |
 | a text of 12 words | 103 ms | 137 ms |
 | indexing texts of 45 tokens, 32 a request | 960 tokens/s, 21 texts/s | 313 tokens/s, 7.0 texts/s |
 | indexing texts of 173 tokens, 32 a request | 1,024 tokens/s, 5.9 texts/s | 338 tokens/s, 2.0 texts/s |

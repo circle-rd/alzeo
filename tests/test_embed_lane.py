@@ -170,7 +170,7 @@ class TheStagedUnit(unittest.TestCase):
         head = " ".join(pre.group(1).replace("\\\n", " ").split())
         files = re.search(r'for f in ([^;]+); do \[ -f', head).group(1).split()
         snap = pathlib.Path(re.search(r'snap="([^"]+)"', head).group(1))
-        head = head.replace(str(snap), str(self.t / "snap"))
+        head = head.replace(str(snap), str(self.t / "snap")).replace("/proc/meminfo", str(self.meminfo(64)))
         for have, rc, waits in (((), 78, 30), (files[:-1], 78, 30), (files, 0, 0)):
             shutil.rmtree(self.t / "snap", True)
             for f in have:
@@ -181,6 +181,52 @@ class TheStagedUnit(unittest.TestCase):
             if rc:
                 self.assertIn("preflight: qwen38-embed.service lacks its model: ", r.stderr)
                 self.assertIn("./install-embeddings.sh --fetch", r.stderr)
+
+    def meminfo(self, gib, line="MemAvailable:   {} kB"):
+        f = self.t / "meminfo"
+        f.write_text("MemTotal:       127535932 kB\nMemFree:         1048576 kB\n" + line.format(int(gib * 1048576)) + "\nBuffers:          524288 kB\n")
+        return f
+
+    def test_it_starts_with_the_memory_it_takes_or_says_so(self):
+        """Beside a lane that leaves the box 9 GiB at its lowest, nothing held its start back: its cap bounds its growth, not
+        what its start takes, and a GB10 whose memory runs out freezes whole (found by the proof of v1.60.0)."""
+        rc, out = self.stage()
+        self.assertEqual(rc, 0, out)
+        head = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", self.out.read_text(), re.S).group(1)
+        self.assertNotIn("${", head, "systemd would read it as a variable of its own")
+        self.assertNotIn("%", head, "systemd would read it as a specifier")
+        head = " ".join(head.replace("\\\n", " ").split())
+        snap = pathlib.Path(re.search(r'snap="([^"]+)"', head).group(1))
+        for f in re.search(r"for f in ([^;]+); do \[ -f", head).group(1).split():
+            (self.t / "snap" / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.t / "snap" / f).write_text("x")
+        head = head.replace(str(snap), str(self.t / "snap")).replace("/proc/meminfo", str(self.t / "meminfo"))
+        room = int(PINS["EMBED_ROOM_GIB"])
+        waits = "sleep(){ echo waited; }; "
+        for gib, rc in ((room + 0.1, 0), (room, 0), (room - 0.1, 78), (1, 78)):
+            self.meminfo(gib)
+            r = subprocess.run(["bash", "-c", waits + head + " exit 0"], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, 10 if rc else 0), (gib, r.stderr))
+            if rc:
+                self.assertIn(f"preflight: qwen38-embed.service lacks room: this box has {int(gib)} GiB of memory available and "
+                              f"this lane starts with {room} GiB at least", r.stderr)
+        # what a lane that stops hands back comes within the wait
+        self.meminfo(1)
+        back = f"sleep(){{ echo waited; printf 'MemTotal: 1 kB\\nMemAvailable: {(room + 20) * 1048576} kB\\n' > {self.t}/meminfo; }}; "
+        r = subprocess.run(["bash", "-c", back + head + " exit 0"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.count("waited")), (0, 1), r.stderr)
+        # a reading that does not come holds nothing back
+        self.meminfo(1, line="MemElsewhere:   {} kB")
+        r = subprocess.run(["bash", "-c", waits + head + " exit 0"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.count("waited")), (0, 0), r.stderr)
+
+    def test_the_room_it_asks_is_its_cap_and_the_floor(self):
+        self.assertEqual(int(PINS["EMBED_ROOM_GIB"]), -(-int(PINS["EMBED_MEMORY"].rstrip("m")) // 1024) + 3)
+        for f, var in (("dashboard/cockpit.py", "COCKPIT_MEM_FLOOR_GIB"), ("keepalive-proxy.py", "PROXY_MEM_FLOOR_GIB")):
+            self.assertRegex((REPO / f).read_text(), rf'"{var}", "3\.0"', f)
+        self.assertIn(f"[EMBED_UNIT]: {PINS['EMBED_ROOM_GIB']},", (REPO / "dashboard/static/js/base.js").read_text().split("BESIDE_ROOM_GIB = ")[1][:60])
+        doc = " ".join((REPO / "docs/embed-lane.md").read_text().split())
+        self.assertIn(f"{PINS['EMBED_ROOM_GIB']} GiB of memory available", doc)
 
     def test_the_preflight_checks_every_file_the_engine_reads(self):
         """The checkpoint is whole to lanes.sh's ckpt_cached as soon as model.safetensors is

@@ -3789,6 +3789,10 @@ def collect_lifecycle():
                                  container_running=active == "active",
                                  healthy=active == "active" and embed_healthy(unit), boot={"stage": None})
             states[unit] = st["state"]
+            # why its unit's head refused it (its model, or the memory its start takes), said on its card
+            if active == "failed":
+                st = lc.preflight_flags(st, unit_sub=d.get("SubState", "?"),
+                                        preflight=preflight_said(unit, d.get("InvocationID", "")))
             elapsed = None
             try:
                 mono_us = int(d.get("ActiveEnterTimestampMonotonic", "0"))
@@ -3801,7 +3805,8 @@ def collect_lifecycle():
                              "result": d.get("Result", ""), "restarting": bool(st.get("restarting")),
                              "zombie": False, "zombie_in": None, "crashed_serving": False,
                              "restarts": 0, "elapsed": elapsed, "state_elapsed": None,
-                             "eta": None, "overdue": False, "boots": [], "pools": {}}
+                             "eta": None, "overdue": False, "boots": [], "pools": {},
+                             **{k: st.get(k) for k in lc.GUARD_FLAGS}}
             continue
         if unit not in lc.ENGINE_UNITS:
             states[unit] = "ready" if active == "active" else "stopped"

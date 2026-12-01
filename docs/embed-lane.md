@@ -89,6 +89,31 @@ a death at 32768) bounds one batch's tokens: an input longer than it is truncate
 `--auto-truncate`), which an indexing chunk rarely is. `EMBED_MEMORY`, `EMBED_CPUS` and
 `EMBED_MAX_BATCH_TOKENS` are the pins of `install-embeddings.sh`.
 
+**What it holds, a lane loaded after it does not get.** A GB10 has one memory for its CPU and its GPU, and a text lane sizes
+its KV cache by what is free when it starts. On the reference box, 2026-12-01: the 27B loaded alone got 895,242 tokens; loaded
+while this lane and the [Clipstral lane](clipstral-lane.md) ran, 771,373, 14 % fewer. Started after it, the two leave it its
+whole pool and take their memory from what is left (below). So load the text lane first when its context matters. Enabled at
+boot, these lanes are ready in 9 to 16 s, long before a text lane sizes its pool: expect the smaller one then. The cockpit fits
+opencode's limits to the pool a boot got. vLLM's and llama.cpp's lanes take their share whatever runs beside them, so it is the
+box that keeps less.
+
+**It starts with 11 GiB of memory available at least**, and the Clipstral lane with 12: its cap, rounded up, and the 3 GiB under
+which the cockpit and the proxy stop the generations that run. Its unit waits 30 s for that much, the time for a lane that stops
+to hand its memory back, then stays failed: its card and its journal give the reason, and its Load says it before the click. The
+cap bounds what its container grows to, not what its start takes, and a GB10 whose memory runs out freezes whole.
+
+What the box had left (MemAvailable), measured on 2026-12-01, the lanes started in this order:
+
+| the lane that serves | alone | with pplx-embed | with both | at the lowest, at work |
+|---|---|---|---|---|
+| Qwen3.8 27B | 21.3 GiB | | 13.6 GiB | 13.3 GiB, the two embeddings lanes at work |
+| Qwen3.8 Flash-Next FP4-Local | 18.3 GiB | 15.4 GiB | 10.4 GiB | 8.5 GiB, all three at work: a prompt of 153,234 tokens, seven agents, the two indexing |
+| Qwen3.8 Flash-Next Unsloth GGUF | 19.4 GiB | 16.5 GiB | 11.9 GiB | 7.2 GiB, the same work |
+
+No request failed. So pplx-embed holds about 2.9 GiB and Clipstral 4.6 to 5.0. Three lanes leave the box too little for both by
+themselves: the flash lane (9.2 GiB at its lowest), Nemotron 3.5 Super VL (9.1) and Kolibri-1 in FP8 (10.9). The window of their
+Load says to stop the embeddings lanes first.
+
 ## Measured on the box: the engine that serves (2026-11-24)
 
 The pinned image, with the unit's engine flags (its port aside), the A725 cores, the 7680m cap and the
@@ -150,7 +175,8 @@ files), the way the speech lane pins its GGUF. `check-pins.sh` asks the Hub's LF
 The Lanes view carries its card, **pplx-embed v1 0.6B**, with Load like the other lanes on demand. Its
 state is systemd's word and TEI's own `/health`, asked on the lane's port: starting from the unit's start
 until TEI answers (the proxy's 503 meanwhile), ready then, failed when the unit failed (its preflight's 78:
-a file of the model missing, which its Load fetches), with no boot to parse and no belt to feed. It is never
+a file of the model missing, which its Load fetches, or too little memory available; its card gives the
+reason), with no boot to parse and no belt to feed. It is never
 the lane that serves nor the box's boot lane, which take the GPU in turn: it runs beside them. Its Load
 prepares what it lacks (every file its unit's preflight checks), puts an update that waited in place,
 enables it at boot when the boot does not start it, then starts it, or restarts it when it runs and an

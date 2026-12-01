@@ -4,7 +4,8 @@ Perplexity's `pplx-embed-v1-0.6b`, 0.6B in float32 with mean pooling (1024 dimen
 Face's text-embeddings-inference on the CPU, on a port of its own (30028) and on 127.0.0.1 alone, answering
 `/v1/embeddings` in the OpenAI shape. The proxy on :30001 relays that route with the box's key while the
 lane runs, so a client keeps one base URL for chat and embeddings alike. It is a lane beside every lane:
-its engine never touches the GPU, so it runs beside whichever lane serves, and its Load stops nothing.
+its engine never touches the GPU, so it runs beside whichever lane serves, and its Load stops nothing (its memory is the
+box's, and a text lane loaded after it gets a smaller KV cache: [embed-lane.md](../embed-lane.md)).
 Its licence is MIT.
 
 ## One command

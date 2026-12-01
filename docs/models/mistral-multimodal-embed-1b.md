@@ -4,7 +4,8 @@ Mistral's `Mistral-Multimodal-Embed-1B` (codename Clipstral, 1.24B parameters, p
 images vectors of one space of 1,024 dimensions: a sentence finds the photos it describes, a photo the photos like it. It is
 served by this repo's own server on the CPU, on a port of its own (30030) and on 127.0.0.1 alone, answering
 `/v1/embeddings` in the shape of Mistral's API. The proxy on :30001 relays the requests that name it with the box's key. It
-is a lane beside every lane: it never touches the GPU, its Load stops nothing, and nothing stops for it. Its licence is
+is a lane beside every lane: it never touches the GPU, its Load stops nothing, and nothing stops for it (its memory is the
+box's, and a text lane loaded after it gets a smaller KV cache: [embed-lane.md](../embed-lane.md)). Its licence is
 Apache-2.0.
 
 ## One command
@@ -20,7 +21,7 @@ of the run that passes it. A 64 GB DGX Spark refuses it, as every lane never run
 
 ## What the box measured
 
-On the reference box (2026-12-01, the lane's image with its unit's flags, on the ten A725 cores), ready 7.3 s after its
+On the reference box (2026-12-01, the lane's image with its unit's flags, on the ten A725 cores), ready 7 to 9 s after its
 start: a photo in 0.91 s, 1.2 photos/s when indexing, 1,024 tokens/s of texts, a query of 12 words in 0.10 s alone and 0.34 s
 in the middle of an indexing, 5.3 GiB of memory loaded and 6.4 at its highest (eight clients at once, four photos of 12
 megapixels each). Every vector it gives is the published code's: cosine 0.99999 at least for a text and 0.9999 for an image, on

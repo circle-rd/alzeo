@@ -24,13 +24,23 @@ in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
   155 s all in float32, each at cosine 0.9999 or more, the same best picture for each of 48 phrases and the same nearest for
   each picture. oneDNN's own switch puts the first convolution on them too, which moved the vectors (0.9726 at the least, 92 %
   and 83 % of the rankings); the whole model in bf16 took 365 s. On the box: 0.91 s a photo, 1.2 photos/s and 1,024 tokens/s
-  when indexing, ready in 7.3 s, 6.4 GiB at its highest (`CLIPSTRAL_MEMORY`, 8704m, is that plus 2 GiB).
+  when indexing, ready in 7 to 9 s, 6.4 GiB at its highest (`CLIPSTRAL_MEMORY`, 8704m, is that plus 2 GiB).
 - **A query does not wait for an indexing.** A short text passes between two layers of whatever is computed: 0.34 s in the
   middle of an indexing, where it waited 3.5 s for a batch of 4,096 tokens to end; the batches keep their size, and their
   throughput.
 - **It decodes its clients' images, so it is given little**: a read-only container, every capability dropped but the one to
   read the cache, its model's folder alone of it, loopback alone and no key. A file is read in its header before any of it is
   decoded, 50 million pixels at most, and its decoder gets its pixels' part alone.
+- **Their memory is the box's: it is said, and guarded** (found by the version's proof on the reference box, 2026-12-01). A GB10 has
+  one memory, and an SGLang lane sizes its KV cache by what is free when it starts: the 27B got 895,242 tokens loaded alone and
+  771,373 loaded while the two ran; started after it, they leave it its whole pool and take 7.7 GiB of the 21.3 the box kept. A
+  start therefore asks for the memory it can take and the 3 GiB under which generations are stopped (11 GiB available for pplx-embed,
+  12 for Clipstral), waits 30 s for what a lane that stops hands back, then stays failed with the reason on its card: nothing held
+  it back beside a lane that leaves the box 9 GiB, and a GB10 whose memory runs out freezes whole. The Load windows say before the
+  click that a start would be refused, and what the two keep from a lane loaded while they run. Beside FP4-Local, the two of them
+  indexing, seven agents and a prompt of 153,234 tokens left the box 8.5 GiB at its lowest, and 7.2 beside the Unsloth GGUF, with
+  no error (docs/embed-lane.md; `tests/test_embed_lane.py`, `tests/test_clipstral_lane.py` and `dashboard/tests/test_embed_cockpit.py`
+  fail on the code before).
 - **The first lane: texts.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
   normalized floats in the OpenAI shape. Served by Hugging Face's text-embeddings-inference 1.9.4
   (the arm64 CPU image, by its digest), whose ORT backend serves the model's ONNX export (its
@@ -74,7 +84,7 @@ in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
   they serve it on the GPU of their own GB10: llama.cpp's server, the F16 GGUF of bowang0911's
   conversion they pinned (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and
   `--override-kv qwen3.attention.causal=bool:false`, their finding, without which the vectors are
-  wrong (his measures: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000 tokens/s
+  wrong (their measures: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000 tokens/s
   in 2.6 GB at an 8K context). On the reference box (2026-11-24) it does not hold yet: a request
   of several texts came back with every value of every vector null (NaN), with their flags, with
   `-fa off` and with `-np 1`; and a new CUDA context beside the 27B that serves failed at its

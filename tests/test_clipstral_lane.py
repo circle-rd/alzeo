@@ -141,6 +141,7 @@ class ItsUnit(Staged):
         self.assertEqual([ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=") and "exit 78" in ln], [],
                          "the check is a start step, whose 78 systemd starts again every 10 s")
         # it waits 90 s for a disk mounted late, then 78; with every file there the server runs at once
+        head = head.replace("/proc/meminfo", str(self.meminfo(64)))
         for have, rc, waits in (((), 78, 30), (fetched[:1], 78, 30), (fetched, 0, 0)):
             shutil.rmtree(self.hf, True)
             snap = pathlib.Path(m.group(1))
@@ -152,6 +153,33 @@ class ItsUnit(Staged):
             if rc:
                 self.assertIn("preflight: qwen38-clipstral.service lacks its model: ", r.stderr)
                 self.assertIn("./install-clipstral.sh --fetch", r.stderr)
+
+    def meminfo(self, gib):
+        f = self.t / "meminfo"
+        f.write_text(f"MemTotal:       127535932 kB\nMemFree:         1048576 kB\nMemAvailable:   {int(gib * 1048576)} kB\n")
+        return f
+
+    def test_it_starts_with_the_memory_it_takes_or_says_so(self):
+        """tests/test_embed_lane.py, whose words these are: its cap bounds its growth, not what its start takes."""
+        unit, room = self.stage(), int(PINS["CLIPSTRAL_ROOM_GIB"])
+        snap = pathlib.Path(re.search(PREFLIGHT, unit).group(1))
+        snap.mkdir(parents=True)
+        for f in re.search(PREFLIGHT, unit).group(2).split():
+            (snap / f).write_text("x")
+        head = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", unit, re.S).group(1).replace("\\\n", " ")
+        self.assertNotIn("${", head, "systemd would read it as a variable of its own")
+        self.assertNotIn("%", head, "systemd would read it as a specifier")
+        head = head.replace("/proc/meminfo", str(self.t / "meminfo"))
+        for gib, rc in ((room + 0.1, 0), (room, 0), (room - 0.1, 78), (1, 78)):
+            self.meminfo(gib)
+            r = subprocess.run(["bash", "-c", "sleep(){ echo waited; }; " + head + " exit 0"], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, 10 if rc else 0), (gib, r.stderr))
+            if rc:
+                self.assertIn(f"preflight: {UNIT} lacks room: this box has {int(gib)} GiB of memory available and this lane starts "
+                              f"with {room} GiB at least", r.stderr)
+        self.assertEqual(room, -(-int(PINS["CLIPSTRAL_MEMORY"].rstrip("m")) // 1024) + 3)
+        self.assertIn(f"[CLIPSTRAL_UNIT]: {room}}}", (REPO / "dashboard/static/js/base.js").read_text().split("BESIDE_ROOM_GIB = ")[1][:60])
+        self.assertIn(f"{room} GiB of memory available", " ".join((REPO / "docs/clipstral-lane.md").read_text().split()))
 
     def test_what_it_lacks_is_named_to_an_update_and_to_the_cockpit(self):
         """lanes.sh's unit_needs: the image, the snapshot, each file its preflight checks, and the folder of its code."""

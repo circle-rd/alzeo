@@ -887,15 +887,16 @@ def wedge_plan(*, decided: bool, prev_state: str | None, wedged_since: float | N
 # without them the lane read "starting" while it was held, and "keeps crashing" when it was
 # refused, which sends the operator after the wrong thing.
 PREFLIGHT_RE = re.compile(r"preflight: (?:NOT starting (\S+): (.+?), still after \d+ s\."
-                          r"|(\S+) (waits|starts|cannot start|lacks its files): (.+))")
+                          r"|(\S+) (waits|starts|cannot start|lacks its files|lacks its model|lacks room): (.+))")
 
 
 def parse_preflight(lines: list[str]) -> dict | None:
     """The guard's last word among these journal lines: {"verdict": "waits" | "refused" |
-    "starts" | "cannot start" | "lacks its files", "reason": str}, or None when it said nothing.
+    "starts" | "cannot start" | "lacks its files" | "lacks its model" | "lacks room", "reason": str}, or None when it said nothing.
     "cannot start" is the flash launcher's: a GPU outside its ATS addressing mode, which no wait
     or reboot changes (flash-ats-check.sh, issue #54). "lacks its files" is the Flash FP4-Local
-    unit's: its checkpoint or a copy of its n-gram table is missing, which its Load brings back."""
+    unit's: its checkpoint or a copy of its n-gram table is missing, which its Load brings back; "lacks its model" and "lacks
+    room" are the lanes' beside every lane: their model is missing, or the box has too little memory left for their start."""
     last = None
     for ln in lines:
         m = PREFLIGHT_RE.search(ln)
@@ -918,7 +919,7 @@ def preflight_flags(state: dict, *, unit_sub: str, preflight: dict | None) -> di
     waits (the unit runs its start step and nothing else), refused once it would not start
     (the unit failed, or waits for its next attempt), cannot when this GPU cannot start it
     (the unit failed and systemd does not start it again), lacks when a file the engine reads is
-    missing (failed too, until a Load fetches it)."""
+    missing (failed too, until a Load fetches it) or when the box lacks the memory its start takes."""
     if not preflight:
         return state
     out = dict(state)
@@ -928,7 +929,7 @@ def preflight_flags(state: dict, *, unit_sub: str, preflight: dict | None) -> di
         out["refused"] = preflight["reason"]
     elif preflight["verdict"] == "cannot start" and state.get("state") == "failed":
         out["cannot"] = preflight["reason"]
-    elif preflight["verdict"] == "lacks its files" and state.get("state") == "failed":
+    elif preflight["verdict"] in ("lacks its files", "lacks its model", "lacks room") and state.get("state") == "failed":
         out["lacks"] = preflight["reason"]
     return out
 

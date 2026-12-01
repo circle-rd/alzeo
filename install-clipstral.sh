@@ -92,6 +92,9 @@ CLIPSTRAL_IMAGE="lmsysorg/sglang@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c994
 # CLIPSTRAL_PRODUCTS: how the matrices are multiplied, bf16 on the cores' bf16 instructions or fp32 (docs/clipstral-lane.md has
 #               both, measured).
 CLIPSTRAL_MEMORY=8704m
+# CLIPSTRAL_ROOM_GIB: what the box has to have available before the lane starts: its cap, rounded up, and the 3 GiB under
+# which the cockpit and the proxy stop the generations that run (install-embeddings.sh, EMBED_ROOM_GIB).
+CLIPSTRAL_ROOM_GIB=12
 CLIPSTRAL_CPUS=0-4,10-14
 CLIPSTRAL_THREADS=10
 CLIPSTRAL_PRODUCTS=bf16
@@ -184,7 +187,7 @@ render_unit(){
       -e "s|__IMAGE__|$CLIPSTRAL_IMAGE|g" -e "s|__HF_CACHE__|$HF_CACHE|g" \
       -e "s|__CLIPSTRAL_MODEL__|$CLIPSTRAL_MODEL|g" -e "s|__CLIPSTRAL_MODEL_DASH__|${CLIPSTRAL_MODEL//\//--}|g" \
       -e "s|__CLIPSTRAL_REV__|$CLIPSTRAL_REV|g" -e "s|__CLIPSTRAL_PORT__|$PORT|g" \
-      -e "s|__CLIPSTRAL_MEMORY__|$CLIPSTRAL_MEMORY|g" -e "s|__CLIPSTRAL_CPUS__|$CLIPSTRAL_CPUS|g" \
+      -e "s|__CLIPSTRAL_MEMORY__|$CLIPSTRAL_MEMORY|g" -e "s|__CLIPSTRAL_ROOM_GIB__|$CLIPSTRAL_ROOM_GIB|g" -e "s|__CLIPSTRAL_CPUS__|$CLIPSTRAL_CPUS|g" \
       -e "s|__CLIPSTRAL_THREADS__|$CLIPSTRAL_THREADS|g" -e "s|__CLIPSTRAL_PRODUCTS__|$CLIPSTRAL_PRODUCTS|g" \
       -e "s|__CLIPSTRAL_CODE__|$CODE_DIR|g" \
       "$HERE/$UNIT.template" > "$1"

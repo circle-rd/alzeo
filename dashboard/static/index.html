@@ -234,7 +234,7 @@
     <!-- ══ LANES ════════════════════════════════════════════════════════════ -->
     <section class="view" id="view-lanes" aria-labelledby="h-lanes">
       <div class="vhead">
-        <div class="vhead-title"><h1 id="h-lanes">Lanes</h1><p>The lanes share one pool, so one serves at a time. Loading a lane hands it the whole box: the one serving stops first, and nothing restarts by itself. The embeddings lanes and Speech, on the CPU, run beside it and take nothing from it.</p></div>
+        <div class="vhead-title"><h1 id="h-lanes">Lanes</h1><p>The lanes share one pool, so one serves at a time. Loading a lane hands it the whole box: the one serving stops first, and nothing restarts by itself. The embeddings lanes and Speech run beside it on the CPU and stop nothing, but their memory is the box’s: a lane loaded after them gets a smaller pool.</p></div>
       </div>
       <div class="lanes-bar">
         <div class="seg" role="group" aria-label="Lanes shown" id="lanes-kinds">

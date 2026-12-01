@@ -146,12 +146,12 @@ const LANE_NAME = {[U27]: 'Qwen3.8 27B', [UFLASH]: 'Qwen3.8 Flash-Next', [FLASH_
 const LANE_META = {
   [U27]: {title: 'Qwen3.8 27B', kind: 'Text, up to 1M tokens of context', desc: 'Dense 27B in NVFP4 with a DFlash2 draft. The long-context lane.', view: 'agent', lane: '27b', maker: 'qwen'},
   [UFLASH]: {title: 'Qwen3.8 Flash-Next', kind: 'Text, 262K tokens of context', desc: 'Mixture of experts, 176B in NVFP4 with its own draft head. The fast lane for agents.', view: 'agent', lane: 'flash', maker: 'qwen'},
-  [FLASH_LOCAL_UNIT]: {title: 'Qwen3.8 Flash-Next FP4-Local', kind: 'Text and images, 262K tokens of context', desc: 'The same 176B model in NVIDIA’s own FP4 build, distilled from its full precision, served by vLLM with b12x as NVIDIA’s model card says. Reasoning, tool calls and vision.', view: 'agent', lane: 'flash-local', maker: 'nvidia'},
+  [FLASH_LOCAL_UNIT]: {title: 'Qwen3.8 Flash-Next FP4-Local', kind: 'Text and images, 262K tokens of context', desc: 'Qwen3.8-Flash-Next, 176B, in NVIDIA’s own FP4 build, distilled from its full precision, served by vLLM with b12x as NVIDIA’s model card says. Reasoning, tool calls and vision.', view: 'agent', lane: 'flash-local', maker: 'nvidia'},
   [KOLIBRI_UNIT]: {title: 'Kolibri-1', kind: 'Text, 262K tokens, German and English', desc: 'Aleph Alpha’s mixture of experts, 78B with 3.5B active, served by vLLM. Reasoning and tool calls.', view: 'agent', lane: 'kolibri', maker: 'alephalpha'},
   [NEMOTRON_UNIT]: {title: 'Nemotron 3.5 Bolt', kind: 'Text, images and video, 262K tokens', desc: 'NVIDIA’s mixture of experts, 74B with 9B active in 2 bits, served by vLLM with its drafter. Reasoning, tool calls and vision.', view: 'agent', lane: 'nemotron', maker: 'nvidia'},
   [NEMOTRON_SUPER_UNIT]: {title: 'Nemotron 3.5 Super VL', kind: 'Text, images and video, 1M tokens', desc: 'NVIDIA’s mixture of experts, 120B with 12B active in NVFP4, served by vLLM with its drafter. Reasoning, tool calls and vision over a 1M window.', view: 'agent', lane: 'nemotron-super', maker: 'nvidia'},
   [ORNITH_UNIT]: {title: 'Ornith 1.5 122B', kind: 'Text, images and video, 1M tokens', desc: 'Ornith AI’s mixture of experts, 122B with 8 of its 256 experts active, in its authors’ NVFP4 build, served by vLLM with b12x and its MTP head. Reasoning, tool calls and vision.', view: 'agent', lane: 'ornith-122b', maker: 'ornith'},
-  [FLASH_UNSLOTH_UNIT]: {title: 'Qwen3.8 Flash-Next Unsloth GGUF', kind: 'Text, 262K tokens of context', desc: 'The same 176B model in Unsloth’s dynamic GGUF (UD-IQ3_XXS or UD-Q4_K_XL), served by llama.cpp with an n-gram lookup and a DFlash2 draft, its n-gram (PLE) table read from the disk. Reasoning and tool calls.', view: 'agent', lane: 'flash-unsloth', maker: 'unsloth'},
+  [FLASH_UNSLOTH_UNIT]: {title: 'Qwen3.8 Flash-Next Unsloth GGUF', kind: 'Text, 262K tokens of context', desc: 'Qwen3.8-Flash-Next, 176B, in Unsloth’s dynamic GGUF (UD-IQ3_XXS or UD-Q4_K_XL), served by llama.cpp with an n-gram lookup and a DFlash2 draft, its n-gram (PLE) table read from the disk. Reasoning and tool calls.', view: 'agent', lane: 'flash-unsloth', maker: 'unsloth'},
   [LFM25_UNIT]: {title: 'Liquid AI LFM2.5 24B-A2B', kind: 'Text, 131K tokens of context', desc: 'Liquid AI’s hybrid mixture of experts, 24B with 2B active, in its official FP8 build with its DSpark draft, served by SGLang. It reasons before every answer, and calls tools.', view: 'agent', lane: 'lfm25', maker: 'liquid'},
   [INKLING_UNIT]: {title: 'Inkling 2 Mini', kind: 'Text and images, 1M tokens of context', desc: 'Thinking Machines’ looped mixture of experts, 26.4B with 3.4B active, its middle layers run three times per token, served by SGLang with the DSpark draft head of its checkpoint, its KV cache holding the model’s whole window. Reasoning at the effort asked, tool calls and vision.', view: 'agent', lane: 'inkling', maker: 'thinkingmachines'},
   [LFM3_UNIT]: {title: 'Liquid AI LFM3', kind: 'Text, 262K tokens of context', desc: 'Liquid AI’s small hybrid model, 1.7B, in its official NVFP4 build, served by vLLM. Post-trained for agents: reasoning (on or off) and tool calls, many requests at once.', view: 'agent', lane: 'lfm3', maker: 'liquid'},
@@ -237,7 +237,7 @@ const TARGET_LINE = {
   clipstral: 'The one version: 1.24B, texts and images in 1024 dimensions'};
 const TARGET_NOTE = {
   embeddings: 'Perplexity’s pplx-embed-v1-0.6b (MIT), 0.6B in float32 with mean pooling, served by Hugging Face’s TEI on the model’s ONNX export, on the CPU, capped by its cgroup and pinned to the A725 cores. On the reference box: 381 tokens/s over 16 inputs of 512 tokens, ready in 10 s. For texts: documents, code, an index to search with words. The first Load downloads about 5 GB.',
-  clipstral: 'Mistral’s Multimodal Embed 1B (codename Clipstral, Apache-2.0): texts and images in one space, so that a sentence finds the photos it describes, served by this project’s own server on the CPU, its vectors those of the code Mistral publishes. On the reference box: 0.91 s a photo, 1,024 tokens/s of texts when indexing, ready in 7.3 s, 6.4 GiB at its highest. Documents, OCR-heavy content and code are out of its scope, by its card. The first Load downloads about 3 GB, and the Qwen3.8 27B lane’s image on a box without it.',
+  clipstral: 'Mistral’s Multimodal Embed 1B (codename Clipstral, Apache-2.0): texts and images in one space, so that a sentence finds the photos it describes, served by this project’s own server on the CPU, its vectors those of the code Mistral publishes. On the reference box: 0.91 s a photo, 1,024 tokens/s of texts when indexing, ready in 7 to 9 s, 6.4 GiB at its highest. Documents, OCR-heavy content and code are out of its scope, by its card. The first Load downloads about 3 GB, and the Qwen3.8 27B lane’s image on a box without it.',
   stock: 'The NVFP4 quantization this repo pins by default: smallest and fastest of the 27B targets. The first switch downloads about 22 GB.',
   uncensored: 'The abliterated NVFP4 checkpoint: same size and speed as RadixArk’s NVFP4, refusals removed. The first switch downloads about 22 GB.',
   fp8: 'Qwen’s own FP8 release: the most faithful weights of this lane, and the heaviest. 30.9 GB against 21.9 GB for NVFP4, taken out of the KV pool: 771,139 tokens against 863,398 on the same 1M unit, and a slower decode. The first switch downloads about 31 GB.',
@@ -1109,7 +1109,7 @@ function besideJourneySteps(unit){
       desc: `It answers again in about ${READY_DEFAULT[unit]} s; an embedding it is computing then is cut, and the lane that serves is not touched.`});
   else if (!up)
     steps.push({name: 'unit', params: {verb: 'start', unit}, title: `Start ${LANE_NAME[unit]}`,
-      desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings.`});
+      desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings. Its memory is the box's: a text lane loaded while it runs gets a smaller KV cache.`});
   return steps;
 }
 
@@ -1216,6 +1216,25 @@ function updateOwed(unit){
   if (served && e.target && served !== e.target) return null;
   return why;
 }
+// The memory a Load takes from a box whose CPU and GPU share it, said before the first click. A lane beside every lane starts
+// with this much available at least, which its unit's head asks (EMBED_ROOM_GIB and CLIPSTRAL_ROOM_GIB in its installer). A lane
+// loaded while one runs gets what it leaves, and three leave the box too little by themselves: the least MemAvailable their own
+// pages give (docs/flash-local-lane.md, docs/nemotron-super-lane.md, docs/kolibri-lane.md for the FP8 one).
+const BESIDE_ROOM_GIB = {[EMBED_UNIT]: 11, [CLIPSTRAL_UNIT]: 12};
+const LEAVES_LITTLE_GIB = (unit, target) => ({[UFLASH]: 9.2, [NEMOTRON_SUPER_UNIT]: 9.1})[unit] || (target === 'kolibri' ? 10.9 : 0);
+function roomWarns(unit, target, steps){
+  const does = verbs => steps.some(s => s.name === 'unit' && s.params.unit === unit && verbs.includes(s.params.verb));
+  if (BESIDE_UNITS.has(unit)){
+    const avail = ((F.machine || {}).mem || {}).MemAvailable, room = BESIDE_ROOM_GIB[unit];
+    return !does(['start']) || avail == null || avail >= room * GIB ? []
+      : [`The box has ${fmtGiB(avail)} of memory available and this lane starts with ${room} GiB at least: its start would be refused. Stop the lane that serves first, or load one that leaves the box more.`];
+  }
+  const up = [...BESIDE_UNITS].filter(u => { const e = engines()[u]; return e && !UNIT_DOWN.has(e.state); });
+  if (!up.length || !does(['start', 'restart'])) return [];
+  const many = up.length > 1, little = LEAVES_LITTLE_GIB(unit, target);
+  return [`${up.map(u => LANE_NAME[u]).join(' and ')} run${many ? '' : 's'} on the CPU and keep${many ? '' : 's'} ${many ? 'their' : 'its'} memory: a lane loaded now gets a smaller KV cache, or leaves the box less. `
+    + (little ? `This one leaves the box as little as ${little} GiB by itself: stop ${many ? 'them' : 'it'} first.` : `Stop ${many ? 'them' : 'it'} first to give it everything.`)];
+}
 function askJourney(target, opts = {}){
   if (offline) return toast('The cockpit is unreachable right now: nothing can be started.', 'err');
   if (loadRunning()) return toast(LOAD_RUNNING, 'warn');
@@ -1231,7 +1250,7 @@ function askJourney(target, opts = {}){
   // the Load of a lane beside every lane stops nothing and takes no turn on the GPU: none of the warnings below,
   // which are a Load's that takes that turn from the lane that serves, is true of it (code review of v1.60.0)
   const serving = BESIDE_UNITS.has(unit) ? null : servingEngine();
-  const warns = [];
+  const warns = roomWarns(unit, target, steps);
   if (serving && serving[0] === UFLASH && TRANSITIONAL.has(serving[1].state)) warns.push('Flash is booting: stopping now throws that boot away, and the next start takes a whole boot again.');
   if (serving && serving[0] !== unit && (serving[0] === U27 || serving[0] === UFLASH || serving[0] === LFM25_UNIT || serving[0] === INKLING_UNIT || serving[0] === KOLIBRI_UNIT || isVllmTable(serving[0]) || isLlamacpp(serving[0]))) warns.push(`Agent clients on ${proxyPort()} lose their engine until a text lane answers again.`);
   // stopped for another lane, or restarted on its other checkpoint: either ends a generation

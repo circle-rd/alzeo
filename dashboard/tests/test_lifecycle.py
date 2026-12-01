@@ -2680,9 +2680,13 @@ class TheGuardsFlags(unittest.TestCase):
         self.assertEqual(added, set(lc.GUARD_FLAGS))
 
     def test_lacks_only_on_a_failed_unit_and_no_other_word_is_taken_for_it(self):
-        lacks = {"verdict": "lacks its files", "reason": "its checkpoint is gone"}
-        self.assertEqual(lc.preflight_flags({"state": "failed"}, unit_sub="failed", preflight=lacks)["lacks"], lacks["reason"])
-        self.assertEqual(lc.preflight_flags({"state": "starting"}, unit_sub="start", preflight=lacks), {"state": "starting"})
+        # the Flash FP4-Local unit's word, and the two of the lanes beside every lane (their model, the memory a start takes)
+        for verdict, reason in (("lacks its files", "its checkpoint is gone"), ("lacks its model", "/hf/model.safetensors (its disk is not mounted)"),
+                                ("lacks room", "this box has 9 GiB of memory available")):
+            said = lc.parse_preflight([f"preflight: qwen38-embed.service {verdict}: {reason}"])
+            self.assertEqual(said, {"verdict": verdict, "reason": reason})
+            self.assertEqual(lc.preflight_flags({"state": "failed"}, unit_sub="failed", preflight=said)["lacks"], reason)
+            self.assertEqual(lc.preflight_flags({"state": "starting"}, unit_sub="start", preflight=said), {"state": "starting"})
         for said in (self.W, {"verdict": "starts", "reason": "x"}):
             self.assertEqual(lc.preflight_flags({"state": "failed"}, unit_sub="failed", preflight=said), {"state": "failed"})
 
