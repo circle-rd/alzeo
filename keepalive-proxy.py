@@ -69,7 +69,8 @@ model_not_found while it is not: never another model's vectors, which are of ano
 compare with nothing. Every other request goes as it did, to the embeddings lane while it serves,
 to the text engine otherwise. A client of either lane that leaves before its answer ends its request
 there: the lane, whose own client is this proxy, computed it to its end for nobody, and the one sent
-again behind it.
+again behind it. The Clipstral lane starting, stopping or between two starts is a 503 to try again;
+the bodies of the route in flight hold 128 MiB at most, so that an indexing job leaves the others' room.
 
 v6.65: with EMBED_UPSTREAM unset the embeddings relay aims at the --port of the lane's own
 unit (EMBED_UNIT_FILE, the installed unit by default), read again every few seconds, so an
@@ -624,9 +625,15 @@ EMBED_UNIT = "qwen38-embed.service"
 _EMBED_SEEN = {"ts": -1e9, "active": False}
 # and the Clipstral lane (v6.66), Mistral's embeddings of texts and images beside it, asked by its model's name
 CLIPSTRAL_UNIT = "qwen38-clipstral.service"
-_CLIPSTRAL_SEEN = {"ts": -1e9, "active": False}
+_CLIPSTRAL_SEEN = {"ts": -1e9, "state": ""}
 CLIPSTRAL_NAMES = frozenset({"mistral-multimodal-embed-1b", "mistralai/mistral-multimodal-embed-1b",
                              "mistral-multimodal-embed", "clipstral"})
+_MODEL_FIELD = re.compile(rb'"model"\s*:\s*"((?:[^"\\]|\\.){1,200})"')
+# The bodies of /v1/embeddings in flight, both lanes': one is 64 MiB at most, as the Clipstral lane takes, and an indexing job
+# may hold a third of what every body shares (BODY_BUDGET_BYTES) while a lane on the CPU computes, never all of it.
+EMBED_BODY_MAX = int(os.environ.get("EMBED_BODY_MAX", str(64 * 1024 * 1024)))
+EMBED_BODIES_MAX = int(os.environ.get("EMBED_BODIES_MAX", str(128 * 1024 * 1024)))
+_EMBED_BODIES, _EMBED_BODIES_LOCK = {"used": 0}, threading.Lock()
 
 
 def _lane_active(unit: str, seen: dict) -> bool:
@@ -660,20 +667,27 @@ def embed_lane_serving():
     return _lane_active(EMBED_UNIT, _EMBED_SEEN)
 
 
-def clipstral_lane_serving():
-    """True while the Clipstral lane's unit is active (v6.66)."""
-    return _lane_active(CLIPSTRAL_UNIT, _CLIPSTRAL_SEEN)
+def clipstral_lane() -> str:
+    """systemd's word for the Clipstral lane (v6.66): active, activating (a start, or the wait for the next one),
+    deactivating, inactive, failed, "" when it did not say. Asked at most every 5 s while it is active, every second while it
+    is not, so that a Load is seen as it ends."""
+    now = time.monotonic()
+    if now - _CLIPSTRAL_SEEN["ts"] > (5 if _CLIPSTRAL_SEEN["state"] == "active" else 1):
+        try:
+            _CLIPSTRAL_SEEN["state"] = subprocess.run(["systemctl", "is-active", CLIPSTRAL_UNIT], timeout=2, text=True,
+                                                      capture_output=True).stdout.strip()
+        except Exception:
+            _CLIPSTRAL_SEEN["state"] = ""
+        _CLIPSTRAL_SEEN["ts"] = now
+    return _CLIPSTRAL_SEEN["state"]
 
 
 def names_clipstral(body) -> bool:
-    """Whether a request of /v1/embeddings names the Clipstral lane's model. A body that cannot be read names none: the
-    engine it goes to says what is wrong with it."""
-    try:
-        req = json.loads(body or b"{}")
-    except (ValueError, RecursionError):
-        return False
-    name = req.get("model") if isinstance(req, dict) else None
-    return isinstance(name, str) and name.strip().lower() in CLIPSTRAL_NAMES
+    """Whether a request of /v1/embeddings names the Clipstral lane's model. Its JSON is not read: it is an indexing job's, tens
+    of MiB of images, and json.loads of it took up to 27 times its size. In JSON a quote inside a string is escaped, so
+    this field is never a text's; one deeper than the request's own means nothing to either lane."""
+    return any(m.group(1).replace(b"\\/", b"/").decode("utf-8", "replace").strip().lower() in CLIPSTRAL_NAMES
+               for m in _MODEL_FIELD.finditer(body or b""))
 
 
 # ── Holding a request while its engine comes back (v6.28, role 6) ──────────
@@ -8190,8 +8204,17 @@ class H(BaseHTTPRequestHandler):
         if self.command == "POST" and route == "/v1/embeddings":
             # v6.66: the model a request names says which of the two lanes it is for
             if names_clipstral(body):
-                if clipstral_lane_serving():
+                state = clipstral_lane()
+                if state == "active":
                     self._embed_relay(body, CLIPSTRAL_UNIT, clipstral_upstream())
+                elif state in ("activating", "deactivating", "reloading", ""):
+                    # a restart, or the 10 s after a death: a 404 is final to a client (no SDK asks again)
+                    log(f"{self._peer} REFUSED /v1/embeddings: the Clipstral lane is {state or 'not read'} now")
+                    self._plain(503, {"Content-Type": "application/json", "Retry-After": "10"},
+                                json.dumps({"error": {"type": "engine_unavailable", "message":
+                                                      "keepalive-proxy: the Mistral Multimodal Embed 1B lane is starting or "
+                                                      "stopping on this box: try again"}}).encode())
+                    self._done("503 clipstral lane moving")
                 else:
                     log(f"{self._peer} REFUSED /v1/embeddings: it names the Clipstral lane's model, and that lane is not running")
                     self._plain(404, {"Content-Type": "application/json"},
@@ -9532,6 +9555,33 @@ class H(BaseHTTPRequestHandler):
                                                          "sent with its Content-Length"}}).encode())
             self._done("400 embeddings without a body")
             return
+        if len(body) > EMBED_BODY_MAX:
+            log(f"{self._peer} REFUSED /v1/embeddings: a body of {len(body)} bytes")
+            self._plain(413, {"Content-Type": "application/json"},
+                        json.dumps({"error": {"type": "request_too_large", "message":
+                                              f"keepalive-proxy: this request of /v1/embeddings is {len(body)} bytes, over "
+                                              f"{EMBED_BODY_MAX // 2**20} MiB: send fewer inputs in each"}}).encode())
+            self._done("413 embeddings body")
+            return
+        with _EMBED_BODIES_LOCK:
+            room = not _EMBED_BODIES["used"] or _EMBED_BODIES["used"] + len(body) <= EMBED_BODIES_MAX
+            if room:
+                _EMBED_BODIES["used"] += len(body)
+        if not room:
+            log(f"{self._peer} REFUSED /v1/embeddings: {_EMBED_BODIES['used']} bytes of such requests in flight")
+            self._plain(503, {"Content-Type": "application/json", "Retry-After": "5"},
+                        json.dumps({"error": {"type": "engine_unavailable", "message":
+                                              "keepalive-proxy: the embeddings requests in flight on this box hold "
+                                              f"{EMBED_BODIES_MAX // 2**20} MiB already: try again once one is answered"}}).encode())
+            self._done("503 embeddings busy")
+            return
+        try:
+            self._embed_relayed(body, unit, upstream)
+        finally:
+            with _EMBED_BODIES_LOCK:
+                _EMBED_BODIES["used"] -= len(body)
+
+    def _embed_relayed(self, body, unit, upstream):
         host = urllib.parse.urlsplit(upstream)
         conn = None
         try:
@@ -9546,6 +9596,7 @@ class H(BaseHTTPRequestHandler):
             resp = conn.getresponse()
             out = resp.read()
             status, ctype = resp.status, (resp.getheader("Content-Type") or "application/json")
+            retry = {"Retry-After": resp.getheader("Retry-After")} if resp.getheader("Retry-After") else {}
         except (OSError, http.client.HTTPException) as e:
             log(f"{self._peer} REFUSED /v1/embeddings: the embeddings lane's engine did not answer ({e})")
             self._plain(503, {"Content-Type": "application/json", "Retry-After": "10"},
@@ -9560,7 +9611,7 @@ class H(BaseHTTPRequestHandler):
                     conn.close()
                 except Exception:  # noqa: BLE001
                     pass
-        self._plain(status, {"Content-Type": ctype}, out)
+        self._plain(status, {"Content-Type": ctype, **retry}, out)
         self._done("ok embeddings" if status < 400 else f"{status} embeddings")
 
     def _embed_answers(self, sock):

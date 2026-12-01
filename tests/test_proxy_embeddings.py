@@ -78,7 +78,7 @@ class Clipstral(http.server.BaseHTTPRequestHandler):
     """The Clipstral lane's server as the proxy meets it. `busy`: it computes until its client leaves, and says so."""
     protocol_version = "HTTP/1.1"
     asked, auths, bodies = [], [], []
-    busy, left = False, threading.Event()
+    busy, loading, left = False, False, threading.Event()
 
     def log_message(self, *a):
         pass
@@ -93,7 +93,9 @@ class Clipstral(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             return
         out = json.dumps({"object": "list", "model": "mistral-multimodal-embed-1b", "data": []}).encode()
-        self.send_response(200)
+        self.send_response(503 if Clipstral.loading else 200)
+        if Clipstral.loading:
+            self.send_header("Retry-After", "5")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -143,21 +145,22 @@ class TheRelay(unittest.TestCase):
         Clipstral.busy = False
         Clipstral.left.clear()
 
-    def spawn(self, embed_active, embed_upstream=True, unit_file=None, clipstral_active=False, clipstral_unit=None):
+    def spawn(self, embed_active, embed_upstream=True, unit_file=None, clipstral_active=False, clipstral_unit=None, **more):
         """embed_upstream: False leaves EMBED_UPSTREAM unset, so the proxy reads the lane's port
         where it poses it, the --port of the unit EMBED_UNIT_FILE names (the installed unit in
         production; a fake one here)."""
+        state = clipstral_active if isinstance(clipstral_active, str) else "active" if clipstral_active else "inactive"
         fake = pathlib.Path(tempfile.mkdtemp(prefix="fake-systemctl-"))
         self.addCleanup(shutil.rmtree, fake, True)
         (fake / "systemctl").write_text(
             "#!/bin/sh\n"
             f'[ "$*" = "is-active --quiet qwen38-embed.service" ] && exit {0 if embed_active else 3}\n'
-            f'[ "$*" = "is-active --quiet qwen38-clipstral.service" ] && exit {0 if clipstral_active else 3}\n'
+            f'[ "$*" = "is-active qwen38-clipstral.service" ] && {{ echo {state}; exit {0 if state == "active" else 3}; }}\n'
             "exit 3\n")
         (fake / "systemctl").chmod(0o755)
         env = dict(os.environ,
                    UPSTREAM=f"http://127.0.0.1:{self.text.server_port}",
-                   PATH=f"{fake}:{os.environ.get('PATH', '')}", HOME=str(self.homes[0]))
+                   PATH=f"{fake}:{os.environ.get('PATH', '')}", HOME=str(self.homes[0]), **more)
         if embed_upstream:
             env["EMBED_UPSTREAM"] = f"http://127.0.0.1:{self.tei.server_port}"
         if unit_file is not None:
@@ -356,6 +359,76 @@ class TheRelay(unittest.TestCase):
         self.assertEqual((status, json.loads(raw)["error"]["type"]), (503, "engine_unavailable"))
         self.assertIn("qwen38-clipstral.service", json.loads(raw)["error"]["message"])
         self.assertEqual(TEI.asked, [])
+
+    def test_a_lane_that_moves_is_a_503_to_try_again(self):
+        """Its restart, or the 10 s systemd waits after a death: a 404 is final, no SDK asks again (review of v1.60.0)."""
+        for state, want in (("activating", 503), ("deactivating", 503), ("reloading", 503), ("", 503), ("inactive", 404), ("failed", 404)):
+            with self.subTest(state):
+                port = self.spawn(embed_active=True, clipstral_active=state)
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/embeddings", data=b'{"model": "clipstral", "input": "a"}',
+                                             headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"})
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(req, timeout=10)
+                with e.exception:
+                    kind = json.loads(e.exception.read())["error"]["type"]
+                    self.assertEqual((e.exception.code, kind, e.exception.headers.get("Retry-After")),
+                                     (503, "engine_unavailable", "10") if want == 503 else (404, "model_not_found", None))
+        self.assertEqual((TEI.asked, Clipstral.asked), ([], []))
+
+    def test_what_names_it_is_read_without_the_json(self):
+        """An indexing job's body is tens of MiB of images: json.loads of it took up to 27 times its size, for the requests of
+        the other lane as well (review of v1.60.0)."""
+        port = self.spawn(embed_active=True, clipstral_active=True)
+
+        def goes(raw):
+            TEI.asked[:], Clipstral.asked[:] = [], []
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/embeddings", data=raw, method="POST",
+                                         headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=10).close()
+            return "clipstral" if Clipstral.asked else "embed"
+        for raw in (b'{"input": "a", "model"  :\n "mistralai/Mistral-Multimodal-Embed-1B"}',
+                    b'{"model":"mistralai\\/Mistral-Multimodal-Embed-1B","input":"a"}',           # as PHP's json_encode writes it
+                    b'{"model": " Clipstral ", "input": ["a"]}'):
+            self.assertEqual(goes(raw), "clipstral", raw)
+        for raw in (json.dumps({"model": "pplx-embed-v1-0.6b", "input": 'a config: {"model": "clipstral"}'}).encode(),
+                    json.dumps({"input": '"model": "clipstral"'}).encode(), b'{"model": "clipstral-2", "input": "a"}',
+                    b'{"models": "clipstral", "input": "a"}'):
+            self.assertEqual(goes(raw), "embed", raw)
+
+    def test_its_bodies_hold_their_share_and_no_more(self):
+        """Six requests of images held the room of every body until the lane, on the CPU, had answered: an agent's long
+        context was a 503 meanwhile (review of v1.60.0)."""
+        Clipstral.busy = True
+        port = self.spawn(embed_active=True, clipstral_active=True, EMBED_BODIES_MAX="3000", EMBED_BODY_MAX="2500")
+        body = json.dumps({"model": "clipstral", "input": "a" * 1900}).encode()
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(b"POST /v1/embeddings HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                      b"Authorization: Bearer " + KEY.encode() + b"\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            end = time.monotonic() + 10
+            while not Clipstral.asked and time.monotonic() < end:
+                time.sleep(0.02)
+            status, raw = self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "b" * 1900})
+            self.assertEqual((status, json.loads(raw)["error"]["type"]), (503, "engine_unavailable"))
+            self.assertEqual(self.ask(port, "/v1/embeddings", self.embeddings())[0], 200, "there is room for a small one")
+            status, raw = self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "c" * 2600})
+            self.assertEqual((status, json.loads(raw)["error"]["type"]), (413, "request_too_large"))
+        self.assertTrue(Clipstral.left.wait(8))
+        Clipstral.busy = False
+        end = time.monotonic() + 5
+        while self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "b" * 1900})[0] != 200:
+            self.assertLess(time.monotonic(), end, "its room was not given back")
+            time.sleep(0.1)
+
+    def test_when_to_ask_again_is_relayed(self):
+        Clipstral.loading = True
+        self.addCleanup(setattr, Clipstral, "loading", False)
+        port = self.spawn(embed_active=True, clipstral_active=True)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/embeddings", data=b'{"model": "clipstral", "input": "a"}',
+                                     headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        with e.exception:
+            self.assertEqual((e.exception.code, e.exception.headers.get("Retry-After")), (503, "5"))
 
     def test_its_port_is_read_in_its_unit(self):
         d = pathlib.Path(tempfile.mkdtemp(prefix="fake-clipstral-unit-"))

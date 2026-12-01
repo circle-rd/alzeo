@@ -964,6 +964,10 @@ class FeedOutcomes(unittest.TestCase):
         "503 embed engine unreachable": "fail",
         "400 embeddings without a body": "fail",   # a POST of the route with no body read (code review of v1.60.0)
         "404 clipstral lane not running": "fail",  # v6.66: the model named is that lane's, and it is stopped
+        "503 clipstral lane moving": "fail",       # or it starts, stops, or waits between two starts
+        "413 embeddings body": "fail",
+        "503 embeddings busy": "fail",             # the bodies of the route in flight hold their share already
+        "CLIENT GONE during embeddings": "gone",   # its request is ended at the lane
         "415 body not in UTF-8": "fail",     # v6.51: JSON in UTF-16 or UTF-32 hid every field from the guards
         "400 body unreadable": "fail",       # v6.51: a body of a listed key or the other box whose id cannot be dropped
         "502 engine closed a hop": "fail",   # role 10 (v6.52): the engine closed a request the other box sent on
