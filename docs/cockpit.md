@@ -111,7 +111,7 @@ pool, and a lane's versions are all in sight, one button each. The line of light
 head is the lane that holds the box, from any view: its hue while it serves, filling as it loads,
 amber as it stops, red when it is broken.
 
-Nothing on the page moves because a value, a state or a duration changed (since v1.59.1): a value
+Nothing on the page moves because a value, a state or a duration changed (since v1.60.0): a value
 has a place of its own, sized for the longest it takes, and a text too long for its place is cut and
 says the whole of itself under the mouse. What the cockpit has to say is one line under the head,
 always there: the gravest notice and how many there are, and a press (or Enter) opens the whole of
