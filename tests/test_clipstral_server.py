@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pathlib
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -512,7 +513,8 @@ class OverHttp(unittest.TestCase):
         self.assertEqual(self.ask({"input": "still here"})[0], 200)
 
     def test_a_body_with_no_length_or_too_long_is_refused_unread(self):
-        for headers in ({"Content-Length": str(S.MAX_BODY + 1)}, {"Content-Length": "-1"}, {"Content-Length": "x"}):
+        for headers, code, words in (({"Content-Length": str(S.MAX_BODY + 1)}, 413, "64 MiB"), ({"Content-Length": "-1"}, 411, "no Content-Length"),
+                                     ({"Content-Length": "x"}, 411, "no Content-Length"), ({}, 411, "no Content-Length")):
             with self.subTest(headers):
                 c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
                 c.putrequest("POST", "/v1/embeddings")
@@ -520,11 +522,40 @@ class OverHttp(unittest.TestCase):
                     c.putheader(k, v)
                 c.endheaders()
                 r = c.getresponse()
-                self.assertEqual((r.status, r.getheader("Connection")), (413, "close"))
-                self.assertIn("64 MiB", json.loads(r.read())["error"]["message"])
+                self.assertEqual((r.status, r.getheader("Connection")), (code, "close"))
+                self.assertIn(words, json.loads(r.read())["error"]["message"])
                 c.close()
         st, d, _ = self.ask(b"", headers={"Transfer-Encoding": "chunked"})
-        self.assertEqual(st, 413)
+        self.assertEqual(st, 411)
+
+    def test_a_body_refused_unread_is_read_out_for_a_client_that_closes_too(self):
+        """Closed at once, the socket answers what the client still sends with a reset, which takes the answer back."""
+        for head in ("POST /v1/embeddings HTTP/1.1\r\nHost: x\r\nConnection: close\r\n", "POST /v1/embeddings HTTP/1.0\r\n"):
+            with socket.create_connection(("127.0.0.1", self.srv.server_address[1]), timeout=10) as s:
+                s.sendall(f"{head}Content-Length: {S.MAX_BODY + 1}\r\n\r\n".encode() + b"x" * 200_000)
+                time.sleep(0.3)
+                s.sendall(b"x" * 200_000)
+                got = b""
+                while chunk := s.recv(65536):
+                    got += chunk
+            self.assertIn(b" 413 ", got.split(b"\r\n", 1)[0])
+            self.assertIn(b"64 MiB", got)
+
+    def test_a_client_gone_before_its_answer_leaves_one_line(self):
+        real = self.engine.texts
+
+        def left(ids):
+            c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            c.close()
+            time.sleep(0.2)
+            return real(ids)
+        self.engine.texts = left
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        c.request("POST", "/v1/embeddings", json.dumps({"input": ["word " * 50] * 500}).encode())
+        end = time.monotonic() + 5
+        while not any("gone" in x for x in self.lines) and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertEqual(len([x for x in self.lines if "gone" in x]), 1, self.lines)
 
     def test_while_the_model_loads(self):
         self.state.clear()

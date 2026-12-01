@@ -390,8 +390,11 @@ def make_handler(state, name=NAME):
             if unread:
                 # what is left of the body would be read as the next request of this connection
                 self.send_header("Connection", "close")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:                           # its client left meanwhile
+                self.close_connection, unread, code = True, False, f"{code} gone"
             log(f"{self.command} {self.path} {code} {note}{time.time() - self._t0:.2f}s\n")
             if unread:
                 self._linger()
@@ -414,14 +417,16 @@ def make_handler(state, name=NAME):
             self._send(code, {"error": {"message": message, "type": kind}}, extra)
 
         def _body(self):
-            """The body, or None when it is over the cap or its length is not a length. A body sent in chunks has none:
-            the proxy, and every client of /v1/embeddings read for this lane, sends a Content-Length."""
+            """The body, or None once refused: over the cap, or with no length. A body sent in chunks has none: the proxy, and
+            every client of /v1/embeddings read for this lane, sends a Content-Length."""
             try:
                 n = int(self.headers.get("Content-Length") or -1)
             except ValueError:
                 n = -1
-            if n < 0 or n > MAX_BODY or self.headers.get("Transfer-Encoding") is not None:
-                return None
+            if n < 0 or self.headers.get("Transfer-Encoding") is not None:
+                return self._err(411, "the request has no Content-Length, or not one")
+            if n > MAX_BODY:
+                return self._err(413, f"the request body is over {MAX_BODY // (1024 * 1024)} MiB")
             self._read_whole = True
             return self.rfile.read(n)
 
@@ -452,7 +457,7 @@ def make_handler(state, name=NAME):
                 return self._err(404, f"no route {path}")
             raw = self._body()
             if raw is None:
-                return self._err(413, f"the request body is over {MAX_BODY // (1024 * 1024)} MiB, or has no valid length")
+                return None
             engine = state.get("engine")
             if engine is None:
                 return self._err(503, "the model is loading: try again in a few seconds", "engine_unavailable",
