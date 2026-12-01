@@ -484,6 +484,16 @@ lane_serving(){
   return 0
 }
 
+lane_stopped(){  # $1 unit: true when it ran since the box started and was stopped: its last run ended well, and nothing starts it again
+  # Never one that failed (failed, or activating between two starts), nor one the boot has not reached: 0 is systemd's
+  # "never since the box started".
+  local at
+  [ "$(systemctl show -p ActiveState --value "$1" 2>/dev/null)" = inactive ] || return 1
+  [ "$(systemctl show -p Result --value "$1" 2>/dev/null)" = success ] || return 1
+  at="$(systemctl show -p InactiveEnterTimestampMonotonic --value "$1" 2>/dev/null | tr -dc '0-9')"
+  [ -n "$at" ] && [ "$at" -gt 0 ]
+}
+
 lane_serves_older(){  # $1 unit, $2... its files: true when it serves and one of them is newer than its start
   local unit="$1" started f; shift
   [ "$(systemctl show -p ActiveState --value "$unit" 2>/dev/null)" = active ] || return 1

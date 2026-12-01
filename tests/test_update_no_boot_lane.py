@@ -56,7 +56,9 @@ case "$verb" in
   is-enabled) if [ -e "$ST/enabled/$u" ]; then w=enabled; elif [ -e "$UNITS/$u" ]; then w=disabled; else w=not-found; fi
               [ "$quiet" -eq 1 ] || echo "$w"; [ "$w" = enabled ] ;;
   is-active)  s="$(state "$u")"; [ "$quiet" -eq 1 ] || echo "$s"; [ "$s" = active ] ;;
-  show)       case "$prop" in ActiveState) state "$u" ;; NRestarts) echo 0 ;; ExecMainStartTimestamp) echo "@$(date +%s)" ;; esac; exit 0 ;;
+  show)       case "$prop" in ActiveState) state "$u" ;; NRestarts) echo 0 ;; ExecMainStartTimestamp) echo "@$(date +%s)" ;;
+                Result) cat "$ST/result/$u" 2>/dev/null || echo success ;;
+                InactiveEnterTimestampMonotonic) if [ -e "$ST/stopped/$u" ]; then echo 127608705904; else echo 0; fi ;; esac; exit 0 ;;
   enable)     touch "$ST/enabled/$u" ;;
   disable)    rm -f "$ST/enabled/$u" ;;
   stop)       rm -f "$ST/active/$u" ;;
@@ -83,11 +85,14 @@ def snapshot(hf, repo, rev, name="model.safetensors"):
 
 class Update:
     """One run of install.sh on an installed box. `enabled` and `active` are the units at boot and the units that
-    serve ({unit: state} for another state than active); `record` the text-lane record (None: none was ever
-    written); `units` the lanes' units on the box; `prepared` the text lanes whose image and checkpoint are here."""
+    serve ({unit: state} for another state than active); `stopped` the units that ran since the box started and were
+    stopped ({unit: result} for another result than success), as systemd 255 says it of the reference box's lanes (read
+    there on 2026-12-01); `record` the text-lane record (None: none was ever written); `units` the lanes' units on the
+    box; `prepared` the text lanes whose image and checkpoint are here; `marked` whether a run was cut while it started
+    the boot lane."""
 
     def __init__(self, enabled=(), active=(), record=SGL, units=(SGL, FLASH, FP4), prepared=("27b",), args=(),
-                 env=None, installed="side-boot", opencode=None, launcher=True):
+                 env=None, installed="side-boot", opencode=None, launcher=True, stopped=(), marked=False):
         self.units = pathlib.Path(wall.units_dir())
         script = pathlib.Path(wall.walled(at=AFTER_SIDE_BOOT, after=True, units=str(self.units)))
         text = script.read_text()
@@ -147,8 +152,14 @@ class Update:
             (self.cfg / "opencode.json").write_text(json.dumps(opencode))
             (self.home / ".config/opencode").mkdir(parents=True)
             (self.home / ".config/opencode/opencode.json").write_text(json.dumps(opencode))
-        for d in ("enabled", "active"):
+        for d in ("enabled", "active", "stopped", "result"):
             (st / d).mkdir()
+        for u in stopped:
+            (st / "stopped" / u).touch()
+            if isinstance(stopped, dict):
+                (st / "result" / u).write_text(stopped[u] + "\n")
+        if marked:
+            (self.cfg / "install-starts").touch()
         for u in ("qwen38-keepalive.service", "qwen38-dashboard.service", *enabled):
             (st / "enabled" / u).touch()
         (st / "active" / "qwen38-keepalive.service").write_text("active\n")
@@ -404,6 +415,72 @@ class ALaneServesThatIsNotTheBootLane(unittest.TestCase):
         self.assertEqual(u.rc, 0, u.out[-2000:])
         self.assertEqual((u.lanes("enabled"), u.lanes("active")), ([SGL], [FP4]))
         self.assertIn("Done (service installed and enabled at boot", u.out)
+
+
+class ABootLaneStoppedByHand(unittest.TestCase):
+    """The box's own lane, stopped by a person to free the memory: an update loaded its 90 GB again (2026-12-01)."""
+
+    def test_it_stays_stopped_and_the_rest_is_brought_up_to_date(self):
+        for boot, name in ((SGL, "Qwen3.8 27B"), (FLASH, "Qwen3.8 Flash-Next")):
+            with self.subTest(boot=boot):
+                u = Update(enabled=(boot,), stopped=(boot,), record=boot, prepared=("27b", "flash"))
+                self.assertTrue(u.ended_beside, u.out[-3000:])
+                self.assertEqual(u.acted, [], "the run asked systemd to act on a lane")
+                self.assertEqual((u.lanes("enabled"), u.lanes("active")), ([boot], []))
+                self.assertIn(f"The {name} lane, this box's boot lane, is stopped: this run brings the lanes up to date and "
+                              "starts none of them.\nIt still starts with the box.", u.out)
+                self.assertIn(f"Done: the text lane is up to date; the {name} lane was stopped before this run, and stays "
+                              "stopped", u.out)
+                self.assertIn(f"  text lane : installed as {boot}, enabled at boot as before, not started", u.out)
+                self.assertIn(f"  start it  : Load on its card in the cockpit's Lanes view, or sudo systemctl start {boot}",
+                              u.out)
+                self.assertIn("systemctl restart qwen38-keepalive.service", u.calls)
+                self.assertIn("dashboard/install-dashboard.sh ", u.calls)
+                self.assertFalse((u.cfg / "install-starts").exists())
+
+    def test_its_weights_deleted_meanwhile_are_not_fetched(self):
+        u = Update(enabled=(SGL,), stopped=(SGL,), prepared=())
+        self.assertTrue(u.ended_beside, u.out[-3000:])
+        self.assertEqual((u.acted, u.downloads), ([], []))
+
+    def test_what_asks_for_it_starts_it(self):
+        for how in ({"env": {"MODEL_CHOICE": "stock"}}, {"args": ("--recommended",)}, {"env": {"RESTART_ENGINE": "1"}}):
+            with self.subTest(how):
+                u = Update(enabled=(SGL,), stopped=(SGL,), **how)
+                self.assertIn(STARTED, u.out, u.out[-3000:])
+                self.assertEqual((u.lanes("enabled"), u.lanes("active")), ([SGL], [SGL]))
+
+    def test_a_run_cut_between_its_stop_and_its_start_is_no_choice(self):
+        u = Update(enabled=(SGL,), stopped=(SGL,), marked=True)
+        self.assertIn(STARTED, u.out, u.out[-3000:])
+        self.assertEqual(u.lanes("active"), [SGL])
+        self.assertTrue((u.cfg / "install-starts").exists(), "the mark stays until a run ends whole")
+        # written before the first stop, taken away only where the run ends whole, right before its record
+        self.assertLess(TEXT.index(': > "$START_MARK"'), TEXT.index(STEP_9))
+        self.assertEqual(TEXT.count('rm -f "$START_MARK"'), 1)
+        self.assertIn('    rm -f "$START_MARK"\n    record_install full\n', TEXT)
+
+    def test_a_lane_that_failed_is_started_again(self):
+        for how in ({"active": {SGL: "failed"}, "stopped": (SGL,)}, {"stopped": {SGL: "exit-code"}}):
+            with self.subTest(how):
+                u = Update(enabled=(SGL,), **how)
+                self.assertIn(STARTED, u.out, u.out[-3000:])
+                self.assertNotIn("is stopped: this run", u.out)
+
+    def test_beside_another_lane_that_serves_the_other_rule_stands(self):
+        u = Update(enabled=(SGL,), stopped=(SGL,), active=(FP4,))
+        self.assertTrue(u.ended_beside, u.out[-3000:])
+        self.assertEqual((u.acted, u.lanes("active")), ([], [FP4]))
+        self.assertIn("The Qwen3.8 Flash-Next FP4-Local lane serves and is not this box's boot lane", u.out)
+        self.assertNotIn("is stopped: this run", u.out)
+
+    def test_no_start_and_the_plan_say_as_they_did(self):
+        u = Update(enabled=(SGL,), stopped=(SGL,), args=("--no-start",))
+        self.assertEqual(u.rc, 0, u.out[-2000:])
+        self.assertIn("Done (service installed and enabled at boot", u.out)
+        u = Update(enabled=(SGL,), stopped=(SGL,), args=("--plan",))
+        self.assertEqual((u.rc, u.acted, u.downloads), (0, [], []), u.out[-2000:])
+        self.assertIn("The Qwen3.8 27B lane, this box's boot lane, is stopped", u.out)
 
 
 class AnUninstallTakesTheRecordWithTheUnits(unittest.TestCase):

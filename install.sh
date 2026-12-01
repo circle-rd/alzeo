@@ -843,8 +843,9 @@ nothing records as chosen, moves to today's default (since v1.36.0); the list
 printed before step 1 says which, and --plan prints it alone.
 A box with no lane at boot keeps none, and a lane that serves without being the
 boot lane goes on serving (since v1.59.1): such a run starts and stops no lane,
-gives the boot to none, and says how to load one. MODEL_CHOICE= and
---recommended name the lane to serve; --with-<lane> installs its lane whole now.
+gives the boot to none, and says how to load one. A boot lane stopped by hand
+stays stopped (since v1.60.0). MODEL_CHOICE= and --recommended name the lane to
+serve; --with-<lane> installs its lane whole now.
 
 Env overrides (defaults are pinned to the versions validated on the reference
 box, the 27B image on 2026-10-23):
@@ -1240,9 +1241,15 @@ TEXT_LANE_LAST="$(text_lane_last)"
 #   beside  a lane serves that is not the boot lane (SERVES, started by hand). The run stopped it when it was the other
 #           text lane, and when it was a side lane died at step 9: systemd refuses a restart while a unit it conflicts
 #           with both ways is active ("Transaction order is cyclic"), and the text lane was enabled by then.
-# MODEL_CHOICE= and --recommended ask for a lane to serve, a box with no text lane installed gets one, and --no-service
-# and the run for the other text lane start nothing anyway; --no-start stops before step 9, and enables its lane at boot.
-STARTS_NONE=""; SERVES=""
+#   stopped the boot lane ran since the box started and was stopped, by a person (STOPPED; lanes.sh's lane_stopped): it
+#           stays so, and at boot as it was. Any run loaded it again, its 90 GB on a box somebody had just freed for
+#           something else (2026-12-01). A lane that failed, one the boot has not reached, and one a run stopped itself
+#           and left there (START_MARK, cut before its end) are started as before.
+# MODEL_CHOICE= and --recommended ask for a lane to serve, RESTART_ENGINE=1 for this one, a box with no text lane
+# installed gets one, and --no-service and the run for the other text lane start nothing anyway; --no-start stops before
+# step 9, and enables its lane at boot.
+STARTS_NONE=""; SERVES=""; STOPPED=""
+START_MARK="$CONFIG_DIR/install-starts"   # there from this run's first stop of the boot lane until the run ends whole
 if [ -z "$SECONDARY" ] && [ "$NO_SERVICE" -eq 0 ] && [ -z "$_ENV_MODEL_CHOICE" ] && [ "$RECOMMENDED" -eq 0 ] \
    && { [ -f "$SGL_UNIT_PATH" ] || [ -f "$FLASH_UNIT_PATH" ]; } && [ "$SIDE_BOOT" -eq 0 ]; then
   SERVES="$(lane_serving)"
@@ -1254,6 +1261,11 @@ if [ -z "$SECONDARY" ] && [ "$NO_SERVICE" -eq 0 ] && [ -z "$_ENV_MODEL_CHOICE" ]
     unset _u
   fi
   if [ -z "$STARTS_NONE" ] && [ -n "$SERVES" ] && [ "$NO_START" -eq 0 ]; then STARTS_NONE=beside; fi
+  if [ -z "$STARTS_NONE" ] && [ "$NO_START" -eq 0 ] && [ "${RESTART_ENGINE:-0}" != 1 ] && [ ! -e "$START_MARK" ]; then
+    if [ "$SGL_ENABLED" -eq 1 ]; then STOPPED=qwen38-sglang.service
+    elif [ "$FLASH_ENABLED" -eq 1 ]; then STOPPED=qwen38-flash.service; fi
+    if [ -n "$STOPPED" ] && lane_stopped "$STOPPED"; then STARTS_NONE=stopped; else STOPPED=""; fi
+  fi
 fi
 [ -z "$STARTS_NONE" ] || export QWEN38_KEEPS_SERVING=1      # to the image lane's installer, which restarts a lane that serves older files
 if [ "$FLASH_READABLE" -eq 1 ] && [ "$FLASH_ENABLED" -eq 1 ] && [ "$SGL_ENABLED" -eq 1 ]; then
@@ -1858,6 +1870,12 @@ case "$STARTS_NONE" in
   beside)
     echo "The $SERVES_NAME lane serves and is not this box's boot lane: this run brings the lanes up to date beside it,"
     echo "without stopping it or starting another." ;;
+  stopped)
+    STOPPED_NAME="${STOPPED#qwen38-}"; STOPPED_NAME="${STOPPED_NAME%.service}"
+    STOPPED_NAME="$(lane_title "${STOPPED_NAME/sglang/27b}")"
+    echo "The $STOPPED_NAME lane, this box's boot lane, is stopped: this run brings the lanes up to date and starts none of them."
+    echo "It still starts with the box."
+    HOW_TO_LOAD="  start it  : Load on its card in the cockpit's Lanes view, or sudo systemctl start $STOPPED" ;;
 esac
 WANT_IMAGE=0; WANT_VIDEO=0; WANT_FLASH=0; WANT_27B=0; WANT_KOLIBRI=0; WANT_NEMOTRON=0; WANT_NEMOTRON_SUPER=0; WANT_FLASH_LOCAL=0; WANT_ORNITH_122B=0; WANT_FLASH_UNSLOTH=0; WANT_IMAGE_H3=0; WANT_TRANSCRIBE=0; WANT_LFM25=0; WANT_LFM3=0; WANT_INKLING=0; WANT_EMBEDDINGS=0; WANT_SPEECH=0
 TOO_BIG=()
@@ -4618,6 +4636,7 @@ else
     boot)   STAYS="no lane starts at boot on this box, and this run started none"
             [ -z "$SERVES" ] || STAYS="no lane starts at boot on this box, and the $SERVES_NAME lane goes on serving" ;;
     beside) STAYS="the $SERVES_NAME lane goes on serving" ;;
+    stopped) STAYS="the $STOPPED_NAME lane was stopped before this run, and stays stopped" ;;
   esac
   ENDS="$STAYS"; [ -n "$ENDS" ] || ENDS="the $SERVING_LANE lane stays this box's serving lane"
   [ "${WAITS_LOAD:-0}" -eq 0 ] || ENDS="all but what its next Load downloads and puts in place ($WAITS_WHAT); $ENDS"
@@ -4675,7 +4694,7 @@ else
     esac
   else
     step "Done: the text lane is up to date; $ENDS"
-    if [ "$STARTS_NONE" = beside ] && systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
+    if [ -n "$STARTS_NONE" ] && systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
       echo "  text lane : installed as $UNIT_NAME, enabled at boot as before, not started"
     else
       echo "  text lane : installed as $UNIT_NAME, not enabled at boot"
@@ -4759,6 +4778,7 @@ SMOKE_MODEL="qwen3.8-27b"
 # ("Transaction order is cyclic": job_compare counts a restart as a stop, issue 76). A run that takes the text lane back
 # from a side lane that serves (MODEL_CHOICE=, --recommended) died on it, the text lane enabled at boot by then; a start
 # stops that lane first (Conflicts=, After=), as a Load does (2026-11-30).
+: > "$START_MARK"
 [ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }
 # A unit that dies at load never reads "failed" here: Restart=always relaunches it after
 # RestartSec=15, which never reaches systemd's default limit of 5 starts in 10 s, so
@@ -5373,6 +5393,7 @@ except Exception as e:
         fi
       fi
     fi
+    rm -f "$START_MARK"
     record_install full
     star_line
     exit 0

@@ -80,6 +80,14 @@ as every lane, decision 1564).
   its `except OSError` let through, at import: the whole tool failed, the cockpit's fit after a boot with it. An
   empty marker is now the default OpenCode, as a missing one is (`tests/test_oc_fit_limits.py`, check 9, fails on
   the code before).
+- **An update leaves stopped a boot lane stopped by hand.** On a box whose 27B or flash lane is enabled at boot and was
+  stopped (from the cockpit or a terminal, to free its 90 GB for something else), any update loaded it again. It now
+  brings the units, the proxy, the cockpit and the other lanes up to date, starts none of them, and says so, first and
+  last, with the way to start it; the lane still starts with the box. systemd says it was stopped: inactive, its last run
+  ended well, and it ran since the box started. A lane that failed or is starting again, one the boot has not reached,
+  and one an update cut short had stopped itself (a mark it leaves in `~/.config/qwen38` until it ends whole) are started
+  as before, and so is the lane `MODEL_CHOICE=`, `--recommended` or `RESTART_ENGINE=1` ask for
+  (`tests/test_update_no_boot_lane.py`: seven tests, four of which fail on the code before).
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
