@@ -17,7 +17,7 @@ The request is the one of Mistral's own embeddings API
 chunk, or a list of both. Through the proxy, with the box's key and this model's name:
 
 ```bash
-curl http://127.0.0.1:30001/v1/embeddings -H "Authorization: Bearer $(cat ~/.config/qwen38/api-key)" \
+curl http://127.0.0.1:30001/v1/embeddings -H @<(printf 'Authorization: Bearer %s\n' "$(cat ~/.config/qwen38/api-key)") \
   -H 'Content-Type: application/json' -d @- <<JSON
 {"model": "mistral-multimodal-embed-1b",
  "input": ["a red bicycle against a wall",
