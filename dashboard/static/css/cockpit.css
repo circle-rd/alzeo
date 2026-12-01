@@ -1339,6 +1339,10 @@ body.agentmax .view{animation:none}
   .lane-acts > .l-more:not([hidden]){flex:none; min-width:84px}
   .lane-panel:not(.open, .broken) .lane-acts > :is(.l-start, .l-logs):not([hidden]){display:none}   /* the way out of a failure stays in sight */
   .lane-acts > :is(.l-start, .l-boot, .l-logs):not([hidden]){order:9}
+  /* a failed lane's row: Start, or its Load where nothing is to be started, and its journal: the rest is under More */
+  .lane-panel.broken:not(.open) .lane-acts > .btn:not([hidden]){min-width:0; order:0}
+  .lane-panel.broken:not(.open) .lane-acts > :is(.l-logs, .l-more):not([hidden]){flex:none; min-width:84px}
+  .lane-panel.broken:not(.open) .lane-acts:has(> .l-start:not([hidden])) > .l-load{display:none}
   .btn-row:not(.lane-acts) .btn{white-space:normal; max-width:100%; text-align:center; padding-block:var(--s-2)}
   .sheet{padding:var(--s-5)}
   .scrim{padding-top:max(var(--s-4), var(--sa-t))}

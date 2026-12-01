@@ -124,6 +124,13 @@ class TheWayOutOfAFailureStaysInSight(unittest.TestCase):
         self.assertEqual(len(put_away), 2, put_away)
         for selector, media in put_away:
             self.assertIn(":not(.open, .broken)", selector, media)
+        # in the one row every other card has there, so that a failure moves no card under it: Start, or the Load where there is
+        # no Start, the journal, and More
+        phone = {s: d.replace(" ", "") for s, m, d in css_rules() if m}
+        row = ".lane-panel.broken:not(.open) .lane-acts"
+        self.assertIn("min-width:0", phone[f"{row} > .btn:not([hidden])"])
+        self.assertIn("flex:none", phone[f"{row} > :is(.l-logs, .l-more):not([hidden])"])
+        self.assertIn("display:none", phone[f"{row}:has(> .l-start:not([hidden])) > .l-load"])
 
 
 class AReadoutsWordsAreNoFigure(unittest.TestCase):
