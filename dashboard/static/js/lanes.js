@@ -239,7 +239,8 @@ function renderLanes(){
   });
 }
 // ── what is where: the kinds of lane, the installed ones, and the one that serves ─────
-const laneSort = unit => isImageLane(unit) ? 'image' : unit === VIDEO_UNIT ? 'video' : unit === TRANSCRIBE_UNIT ? 'voice' : 'text';
+const laneSort = unit => isImageLane(unit) ? 'image' : unit === VIDEO_UNIT ? 'video' : unit === TRANSCRIBE_UNIT ? 'voice'
+  : BESIDE_UNITS.has(unit) ? 'embed' : 'text';
 const LSHOW = {kind: 'all', here: false};
 function renderLanesBar(){
   const bar = $('lanes-kinds'); if (!bar) return;
@@ -248,7 +249,7 @@ function renderLanesBar(){
   const here = LANE_UNITS.filter(installed).length + (speech && (F.speech || {}).installed ? 1 : 0);
   [...bar.children].forEach(b => {
     const k = b.dataset.kind, n = k === 'all' ? all : LANE_UNITS.filter(u => laneSort(u) === k).length + (k === 'voice' ? speech : 0);
-    setText(b, `${({all: 'All', text: 'Text', image: 'Images', video: 'Video', voice: 'Voice'})[k]} ${n}`);
+    setText(b, `${({all: 'All', text: 'Text', image: 'Images', video: 'Video', voice: 'Voice', embed: 'Embeddings'})[k]} ${n}`);
     b.setAttribute('aria-pressed', String(k === LSHOW.kind));
   });
   setText('lanes-here-lab', `Installed only, ${here} of ${all}`);

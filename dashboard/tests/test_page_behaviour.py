@@ -4103,7 +4103,9 @@ class TheTranscriptionTab(unittest.TestCase):
         window.MediaRecorder = recorder; next.allow(); await __settle(); out.after_unstarted = [open, !!TRS.recording];
         third.refuse(); await stop();
         window.MediaRecorder = class { constructor(){ throw new Error('no codec'); } };
-        const b2 = await start(), r2 = await start(); b2.allow(); await __settle(); const b4 = said('refused: denied'); r2.refuse(); await __settle();
+        const b2 = await start(), r2 = await start(); b2.allow(); await __settle();
+        // an error stays until it is closed, four of them at most on the screen: counted from none
+        clear($('toasts')); const b4 = said('refused: denied'); r2.refuse(); await __settle();
         out.said_after = said('refused: denied') - b4;
         report(out);
         """)
