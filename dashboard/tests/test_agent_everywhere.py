@@ -420,6 +420,13 @@ class ACockpitAsItStarts(unittest.TestCase):
                 time.sleep(0.2)
         return None
 
+    def says(self, log, words, within=20.0):
+        """The words come to its log: each address is bound by a thread of its own, in no order."""
+        end = time.time() + within
+        while words not in log() and time.time() < end:
+            time.sleep(0.1)
+        self.assertIn(words, log())
+
     def test_a_cockpit_on_one_address_answers_on_the_box_too_and_nowhere_else(self):
         p, port, relay, log = self.start("127.0.0.2", "127.0.0.3")
         self.assertEqual(self.answers("127.0.0.1", port, "/api/health"), 200, log())
@@ -439,8 +446,8 @@ class ACockpitAsItStarts(unittest.TestCase):
         self.assertEqual(self.answers("127.0.0.1", port, "/api/health"), 200, log())
         self.assertEqual(self.answers("127.0.0.1", relay, "/x"), 401, log())
         self.assertIsNone(p.poll(), log())
-        self.assertIn(f"cockpit: cannot bind 192.0.2.7:{port}: ", log())
-        self.assertIn("agent relay: no address for 'tailscale' yet", log())
+        self.says(log, f"cockpit: cannot bind 192.0.2.7:{port}: ")
+        self.says(log, "agent relay: no address for 'tailscale' yet")
 
     def test_a_port_taken_everywhere_ends_it_as_before(self):
         p, port, relay, log = self.start("127.0.0.1", "127.0.0.1", held_on="127.0.0.1")

@@ -992,7 +992,7 @@ class TheCapOnTheseTwoRoutes(Base):
         just by declaring a Content-Length, which the 64 KiB cap used to bound."""
         text = (DASH / "cockpit.py").read_text()
         i = text.index("raised = path in (")
-        body = text[i:i + 1200]
+        body = text[i:text.index("raw = self.rfile.read(length)", i) + 40]
         # every route but the login authenticates before it reads (a behaviour test of it
         # is in test_cockpit_connections.py)
         self.assertIn('if path != "/api/login" and not self.authed():', body)
