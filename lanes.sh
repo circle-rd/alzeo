@@ -294,7 +294,7 @@ unit_path_needs(){  # $1 the path as the unit names it, $2 the cache the unit mo
 # ..." (this cannot conclude: docker did not answer, the cache cannot be read; unit_put keeps the unit in place on such a
 # line, never the reverse). Nothing when it has it all.
 unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
-  local hf img repo rev f seen=" " hf_known=1 want copies=0 gone=0 dir=""
+  local hf img repo rev f pre snap files seen=" " hf_known=1 want copies=0 gone=0 dir=""
   # a unit this user cannot read (root's 0600, as the image lane's were before a fix) is not taken for whole: its
   # new unit goes in place as before v1.52.0 (Vibe's blind review of v1.52.0, Mistral Large 4)
   [ -r "$1" ] || { echo "unreadable $1"; return 0; }
@@ -325,6 +325,8 @@ unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
   repo="$({ grep -m1 -oE -- '(--model-path|vllm serve) [^ ]+' "$1" || true; } | head -1 | awk '{print $NF}')"
   # Kolibri's and the Nemotron lanes' units name their model as the first word of its own line, before its revision
   [ -n "$repo" ] || repo="$({ grep -m1 -oE '^[[:space:]]*[A-Za-z0-9._-]+/[A-Za-z0-9._-]+ --revision ' "$1" || true; } | awk '{print $1}')"
+  # the embed lane's TEI names its model --model-id (install-embeddings.sh), with its revision beside it
+  [ -n "$repo" ] || repo="$({ grep -m1 -oE -- '--model-id [^ ]+' "$1" || true; } | awk '{print $2}')"
   rev="$({ grep -m1 -oE -- '--revision [^ ]+' "$1" || true; } | head -1 | cut -d' ' -f2)"
   [ -n "$rev" ] || [ -z "$repo" ] || rev="$(unit_checkpoint_rev "$1" "$repo")"
   case "$repo" in
@@ -382,6 +384,18 @@ unit_needs(){  # $1 a unit or a launcher (a file: read more than once)
   done < <({ grep -oE -- '-v [^ :]+:/root/\.cache/huggingface/hub/[^ :]+/blobs/[0-9a-f]{64}:ro' "$1" || true; } \
              | sed -e 's/^-v //' -e 's/:ro$//')
   [ "$gone" -eq 0 ] || echo "table $dir ($gone of the $copies copies of its n-gram table)"
+  # a unit that checks its snapshot's files itself before its engine starts, each by its name (the embed lane's
+  # preflight: snap="..."; for f in ...; do [ -f "$snap/$f" ]): each of them by that same rule, as its start
+  # stops at 78 without any, where ckpt_cached read the snapshot whole off its safetensors alone (code review of
+  # v1.60.0). A snapshot not there at all is said once, above.
+  pre="$({ grep -m1 -oE 'snap="[^"]+"; for f in [^;]+; do \[ -f "\$snap/\$f" \]' "$1" || true; })"
+  if [ -n "$pre" ]; then
+    snap="${pre#snap=\"}"; snap="${snap%%\"*}"
+    files="${pre#*; for f in }"; files="${files%%; do *}"
+    if [ -d "$snap" ]; then
+      for f in $files; do [ -f "$snap/$f" ] || echo "path $snap/$f"; done
+    fi
+  fi
   fi
   # a file the unit bind-mounts by its own source (--mount type=bind,source=...): the vLLM lanes' chat template
   # and api key, mounted that way on purpose so that a missing source fails the start where -v made a

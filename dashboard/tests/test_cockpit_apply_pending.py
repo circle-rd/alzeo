@@ -91,8 +91,8 @@ class ApplyPending(unittest.TestCase):
             return Ran("")
         self.cp.run = fake_run
 
-    def act(self):
-        code, body = self.cp.start_action("apply_pending", {"unit": UNIT})
+    def act(self, unit=UNIT):
+        code, body = self.cp.start_action("apply_pending", {"unit": unit})
         self.assertEqual(code, 202, body)
         job = self.cp.JOBS[body["job"]]
         for _ in range(200):
@@ -190,6 +190,30 @@ class ApplyPending(unittest.TestCase):
         self.assertIn(f"/usr/bin/install -m 644 __HOME__/.config/qwen38/{UNIT}.switch-stage /etc/systemd/system/{UNIT}",
                       sudoers)
         self.assertEqual(self.cp.pending_units(), {})
+        self.assertFalse(Path(stage).exists())
+
+    def test_the_embeddings_lanes_wait_goes_in_place_by_its_own_sudoers_line(self):
+        # the embeddings lane has no switch to put its new unit in place (a lane beside every lane): its Load's
+        # apply_pending does, as the 27B's, and the action refused it, 400 "invalid unit", the Load stopping
+        # there (code review of v1.60.0). TEI reads its snapshot as it is: no checkpoint to patch
+        import hashlib
+        embed = "qwen38-embed.service"
+        (self.pdir / embed).write_text("[Service]\nExecStart=new embed\n")
+        (self.pdir / (embed + ".needs")).write_text("image ghcr.io/huggingface/text-embeddings-inference@sha256:" + "c" * 64 + "\n")
+        in_place = self.cp.UNIT_DIR / embed
+        in_place.write_text("[Service]\nExecStart=old embed\n")
+        self.addCleanup(in_place.unlink, missing_ok=True)
+        (self.pdir / (embed + ".base")).write_text(hashlib.sha256(in_place.read_bytes()).hexdigest() + "\n")
+        self.assertIn(embed, self.cp.pending_units())
+        job = self.act(embed)
+        self.assertEqual(job.status, "done", job.lines)
+        stage = str(self.cp.CONFIG_DIR / f"{embed}.switch-stage")
+        self.assertEqual(self.calls, [["sudo", "-n", "/usr/bin/install", "-m", "644", stage, f"/etc/systemd/system/{embed}"],
+                                      ["sudo", "-n", "/usr/bin/systemctl", "daemon-reload"]])
+        sudoers = (DASH / "sudoers-cockpit.template").read_text()
+        self.assertIn(f"/usr/bin/install -m 644 __HOME__/.config/qwen38/{embed}.switch-stage /etc/systemd/system/{embed}",
+                      sudoers)
+        self.assertNotIn(embed, self.cp.pending_units())
         self.assertFalse(Path(stage).exists())
 
     def test_the_unit_in_place_is_kept_beside_the_pose(self):

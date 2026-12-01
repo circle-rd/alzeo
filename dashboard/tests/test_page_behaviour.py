@@ -40,6 +40,7 @@ const UNITS = {units: {'qwen38-sglang.service': {active: 'active', enabled: 'ena
                        'qwen38-lfm25.service': {active: 'inactive', enabled: 'disabled'},
                        'qwen38-lfm3.service': {active: 'inactive', enabled: 'disabled'},
                        'qwen38-inkling.service': {active: 'inactive', enabled: 'disabled'},
+                       'qwen38-embed.service': {active: 'inactive', enabled: 'disabled'},
                        'qwen38-keepalive.service': {active: 'active', enabled: 'enabled'}}};
 const life = (engines, extra) => Object.assign({engines, events: [], blocked: {}}, extra || {});
 const eng = (state, extra) => Object.assign({state, target: 'stock', elapsed: 600}, extra || {});
@@ -1884,12 +1885,13 @@ class AnEmptyStateIsSaidNotPending(unittest.TestCase):
                 kolibri: installed('qwen38-kolibri.service'), nemotron: installed('qwen38-nemotron.service'),
                 nsuper: installed('qwen38-nemotron-super.service'), flocal: installed('qwen38-flash-local.service'),
                 ornith: installed('qwen38-ornith-122b.service'),
-                u27: installed('qwen38-sglang.service'), flash: installed('qwen38-flash.service')});
+                u27: installed('qwen38-sglang.service'), flash: installed('qwen38-flash.service'),
+                embed: installed('qwen38-embed.service')});
         """)
         self.assertNotIn("…", r["cps"], r)
-        self.assertEqual(sorted(r["cps"]), ["not installed"] * 13 + ["unknown"] * 2, r)
+        self.assertEqual(sorted(r["cps"]), ["not installed"] * 14 + ["unknown"] * 2, r)
         self.assertEqual((r["image"], r["video"], r["kolibri"], r["nemotron"], r["nsuper"], r["flocal"], r["ornith"], r["u27"],
-                          r["flash"]), (False, False, False, False, False, False, False, True, True), r)
+                          r["flash"], r["embed"]), (False, False, False, False, False, False, False, True, True, False), r)
 
     def test_a_gpu_that_did_not_answer_reads_no_reading_and_nothing_made_up(self):
         r = run(self, r"""
@@ -1929,7 +1931,7 @@ class TheBootLaneIsSaidOnlyWhenOneIs(unittest.TestCase):
     for (const u of ['qwen38-sglang.service', 'qwen38-flash.service', 'qwen38-image.service', 'qwen38-video.service', 'qwen38-kolibri.service',
                      'qwen38-nemotron.service', 'qwen38-nemotron-super.service', 'qwen38-flash-local.service',
                      'qwen38-ornith-122b.service', 'qwen38-flash-unsloth.service', 'qwen38-image-h3.service',
-                     'qwen38-transcribe.service', 'qwen38-lfm25.service', 'qwen38-lfm3.service', 'qwen38-inkling.service'])
+                     'qwen38-transcribe.service', 'qwen38-lfm25.service', 'qwen38-lfm3.service', 'qwen38-inkling.service', 'qwen38-embed.service'])
       if (%s !== null) units.units[u].enabled = %s;
     feed({config: CONFIG, units, lifecycle: life({'qwen38-sglang.service': eng('stopped', {target: 'uncensored'}),
                                                  'qwen38-flash.service': eng('stopped', {target: 'flash'})})});
@@ -1950,7 +1952,7 @@ class TheBootLaneIsSaidOnlyWhenOneIs(unittest.TestCase):
         r = self.page("'disabled'")
         self.assertEqual(r["sub"], "no lane starts at boot; load one from Lanes", r)
         self.assertTrue(r["atBoot"] and all(a == "manual start" for a in r["atBoot"]), r["atBoot"])
-        self.assertEqual(r["notes"], ["manual start"] * 15, r["notes"])   # each of the fifteen lanes
+        self.assertEqual(r["notes"], ["manual start"] * 16, r["notes"])   # each of the sixteen lanes
         self.assertIn("Boot lanenone", r["facts"])
         self.assertEqual(len(r["steps"]), 2, r["steps"])
         self.assertIn("switch-model.sh uncensored", r["steps"][0])
@@ -2490,6 +2492,38 @@ class TheLoadWindowFollowsAStepToItsEnd(unittest.TestCase):
         self.assertIn("is no longer known to the cockpit (restarted?), so how it ended is unknown", r["after"]["status"])
         self.assertIn("The Now view and Logs say where the lane is", r["after"]["status"])
         self.assertEqual(r["after"]["actions"], ["switch"], r["after"])
+
+
+class ALoadThatEndsOnARestartEndsWithIt(unittest.TestCase):
+    """After a step of a unit whose verb was not "start", the Load waited for its lane to read down, the wait a
+    stop needs before another lane may start: a restart brings its lane back up, so the Load that applies an
+    update, one restart, stayed "running" its whole 90 s after the restart had run, every other action held
+    meanwhile (code review of v1.60.0)."""
+
+    def test_the_load_is_done_once_its_restart_ran(self):
+        r = run(self, r"""
+        let jobs = 0;
+        __fetch = async url => url === '/api/csrf' ? __response(200, {token: 't'})
+          : url === '/api/action' ? __response(202, {job: 'j' + (++jobs)})
+          : new Promise(() => {});
+        const units = JSON.parse(JSON.stringify(UNITS));
+        units.units['qwen38-sglang.service'] = {active: 'inactive', enabled: 'disabled'};
+        units.units['qwen38-nemotron.service'] = {active: 'active', enabled: 'enabled'};
+        feed({config: CONFIG, units,
+              update: {installed: 'v1.35.0', stale_engines: {'qwen38-nemotron.service': 'Its unit changed (what it runs and how)'}},
+              lifecycle: life({'qwen38-nemotron.service': eng('ready', {target: 'nemotron'}),
+                               'qwen38-sglang.service': eng('stopped', {target: 'stock'})})});
+        askJourney('nemotron');
+        const steps = [...$('sh-journey').children].map(li => li.textContent);
+        $('sh-go').click(); await __settle(); await __advance(1000);
+        feed({job: {current: null, recent: [{id: 'j1', action: 'unit', status: 'done', rc: 0, elapsed: 3}]}});
+        await __advance(2000); await __settle(); await __advance(2000);
+        report({steps, status: txt('sh-status'), running: loadRunning()});
+        """)
+        self.assertEqual(len(r["steps"]), 1, r["steps"])
+        self.assertIn("Restart", r["steps"][0])
+        self.assertFalse(r["running"], r)
+        self.assertTrue(r["status"].startswith("Done."), r)
 
 
 class TheLoadWindowCanBeHiddenWhileItsStepsRun(unittest.TestCase):
@@ -3066,7 +3100,7 @@ class TheLanesGoFromTheMostCapableDown(unittest.TestCase):
         text = [u.removeprefix("qwen38-").removesuffix(".service") for u in r["units"]]
         self.assertEqual(text[:11], ["flash-local", "flash", "flash-unsloth", "inkling", "sglang", "ornith-122b",
                                      "nemotron-super", "kolibri", "nemotron", "lfm25", "lfm3"])
-        self.assertEqual(text[11:], ["image", "image-h3", "video", "transcribe"])
+        self.assertEqual(text[11:], ["image", "image-h3", "video", "transcribe", "embed"])
 
 
 class ALaneToComeOpensTheRack(unittest.TestCase):
@@ -3093,7 +3127,7 @@ class ALaneToComeOpensTheRack(unittest.TestCase):
         self.assertEqual(r["n"], 1)
         self.assertEqual(r["at"], 0)
         self.assertTrue(r["next"].startswith("Qwen3.8 Flash-Next FP4-Local"), r["next"])
-        self.assertEqual(r["bays"], 16)   # the fifteen lanes and this card
+        self.assertEqual(r["bays"], 17)   # the sixteen lanes and this card
         self.assertEqual((r["title"], r["cap"], r["lamp"]), ("Qwen4 27B", "coming soon", 0))
         self.assertIn("not released yet", r["text"])
         self.assertIn("no date yet", r["text"])
@@ -3130,9 +3164,9 @@ class EachLaneWearsItsMakersMark(unittest.TestCase):
         """)
         lanes = ["nvidia.svg", "qwen.svg", "unsloth.svg", "thinkingmachines.svg", "qwen.svg", "ornith.svg", "nvidia.svg",
                  "alephalpha.svg", "nvidia.svg", "liquid.svg", "liquid.svg", "qwen.svg", "minimax.svg", "minimax.svg",
-                 "nvidia.svg"]   # Flash FP4-Local, flash, Unsloth GGUF, Inkling 2 Mini, the 27B, Ornith, Super VL, Kolibri,
-        # Bolt, Liquid AI's LFM2.5 and LFM3, the two image lanes (Qwen-Image 2.1, MiniMax-H3-Image), video, and NVIDIA's
-        # speech recognizer (NVIDIA Nemotron Transcribe)
+                 "nvidia.svg", "perplexity.svg"]   # Flash FP4-Local, flash, Unsloth GGUF, Inkling 2 Mini, the 27B, Ornith, Super VL, Kolibri,
+        # Bolt, Liquid AI's LFM2.5 and LFM3, the two image lanes (Qwen-Image 2.1, MiniMax-H3-Image), video, NVIDIA's
+        # speech recognizer (NVIDIA Nemotron Transcribe) and Perplexity's embeddings model (TEI on the CPU)
         self.assertEqual(r["bays"], lanes)
         self.assertEqual(r["cards"], lanes)
         # the mark is decoration beside the lane's name: no alt text to read twice
@@ -3146,7 +3180,7 @@ class EachLaneWearsItsMakersMark(unittest.TestCase):
         names = set()
         for f in (pagejs.STATIC / "js").glob("*.js"):
             names |= set(re.findall(r"maker: '([a-z]+)'", f.read_text()))
-        self.assertEqual(names, {"qwen", "minimax", "alephalpha", "nvidia", "ornith", "unsloth", "liquid", "thinkingmachines"})
+        self.assertEqual(names, {"qwen", "minimax", "alephalpha", "nvidia", "ornith", "unsloth", "liquid", "thinkingmachines", "perplexity"})
         for n in names:
             self.assertTrue((pagejs.STATIC / "img" / "logos" / f"{n}.svg").is_file(), n)
         css = (pagejs.STATIC / "css" / "cockpit.css").read_text()
@@ -3154,7 +3188,7 @@ class EachLaneWearsItsMakersMark(unittest.TestCase):
         # unchecked (found when the Ornith lane came, 2026-10-21)
         lanes = set(re.findall(r"lane: '([a-z0-9-]+)'", (pagejs.STATIC / "js" / "base.js").read_text()))
         self.assertEqual(lanes, {"27b", "flash", "kolibri", "nemotron", "nemotron-super", "flash-local", "ornith-122b",
-                                 "flash-unsloth", "image", "video", "image-h3", "transcribe", "lfm25", "lfm3", "inkling"})
+                                 "flash-unsloth", "image", "video", "image-h3", "transcribe", "lfm25", "lfm3", "inkling", "embeddings"})
         for lane in lanes:
             self.assertRegex(css, r"--lane-%s:#[0-9a-f]{6};" % lane)
 
@@ -3274,8 +3308,8 @@ class TheBoxItIs(unittest.TestCase):
                  'qwen38-nemotron-super.service', 'qwen38-flash-local.service', 'qwen38-ornith-122b.service',
                  'qwen38-flash-unsloth.service'];
     for (const u of BIG) units.units[u].enabled = '';
-    const fits = %s === '64' ? ['qwen38-nemotron.service', 'qwen38-sglang.service'] : Object.keys(units.units);
-    const targets = fits.length === 2 ? ['arete', 'daisyrose', 'nemotron', 'stock', 'uncensored'] : Object.keys(TARGET_NAME);
+    const fits = %s === '64' ? ['qwen38-nemotron.service', 'qwen38-sglang.service', 'qwen38-embed.service'] : Object.keys(units.units);
+    const targets = fits.length === 3 ? ['arete', 'daisyrose', 'nemotron', 'stock', 'uncensored'] : Object.keys(TARGET_NAME);
     feed({config: CONFIG, units, lifecycle: life({'qwen38-sglang.service': eng('ready')}),
           machine: {mem: {MemTotal: %s * GIB, MemAvailable: 20 * GIB, Cached: 2 * GIB, SwapTotal: 0, SwapFree: 0},
                     box: {cls: %s, name: 'ASUS Ascent GX10', fits, targets}, cpu_pct: {cpu: 1}, load: [0, 0, 0], disks: {}}});
@@ -3304,7 +3338,7 @@ class TheBoxItIs(unittest.TestCase):
     def test_a_64_gb_box_says_what_it_cannot_hold_and_which_box_it_is(self):
         r = self.page("64", 57.6)
         self.assertEqual(r["notes"], ["needs a 128 GB DGX Spark"] * 8, r)
-        self.assertEqual(r["install"], ["needs a 128 GB DGX Spark"] * 8, r)
+        self.assertEqual(r["install"], ["needs a 128 GB DGX Spark"] * 8, r)   # the embed lane fits a 64 GB box
         self.assertEqual(r["pool"], "Unified memory of this ASUS Ascent GX10, 64 GB, shared by CPU and GPU")
         self.assertEqual(r["box"], "ASUS Ascent GX10, 64 GB: the lanes that fit it, the others say they need 128 GB")
         self.assertIn("is not installed on this box. It needs a 128 GB DGX Spark, and this box is a 64 GB one.", r["toast"])

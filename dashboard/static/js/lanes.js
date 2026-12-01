@@ -42,6 +42,9 @@ function laneCard(unit){
   const stop = el('button', 'btn danger'); stop.type = 'button';
   const start = el('button', 'btn'); start.type = 'button';
   const logs = el('button', 'btn ghost', 'Journal'); logs.type = 'button';
+  // takes a lane out of the boot and back. A lane of the GPU's turn takes the boot by its switch (boot_off, switch); a lane
+  // beside every lane starts with the box once loaded, and has the systemd verbs the server takes for it alone (code review
+  // of v1.60.0: nothing on the page took the embeddings lane out of the boot)
   const boot_ = el('button', 'btn ghost'); boot_.type = 'button';
   actions.append(load, start, stop, boot_, logs);
   if (LANE_TARGETS[unit].length > 1) left.append(desc, pickBox, boot, actions, why);
@@ -66,7 +69,8 @@ function laneCard(unit){
   start.addEventListener('click', () => askAction('unit', {verb: 'start', unit}, []));
   // the lane the box starts, chosen without loading it, or none: it was only a step of a Load, which stops the one that
   // serves (visual audit, 2026-11-30). To another lane it is the switch, alone; away from this one, systemd's disable
-  boot_.addEventListener('click', () => (F.units[unit] || {}).enabled === 'enabled' ? askAction('boot_off', {unit}, [])
+  boot_.addEventListener('click', () => BESIDE_UNITS.has(unit) ? askAction('unit', {verb: (F.units[unit] || {}).enabled === 'enabled' ? 'disable' : 'enable', unit}, [])
+    : (F.units[unit] || {}).enabled === 'enabled' ? askAction('boot_off', {unit}, [])
     : askAction('switch', {target: c.target || LANE_TARGETS[unit][0]}, (servingEngine() || [unit])[0] !== unit ? [`Nothing stops: ${laneLabel(servingEngine()[0])} goes on serving until the next boot, or a Load.`] : []));
   logs.addEventListener('click', () => { LOGS_WANT.src = unit; showView('logs'); });
   LCARDS.set(unit, c); $('lanes-list').append(root);
@@ -150,16 +154,17 @@ function renderLanes(){
     // checkpoint, its chat template): only its Load, which prepares and switches it, can start it
     const unbuilt = has && SIDE_LANE[unit] && (F.lanesReady || {})[SIDE_LANE[unit]] === false;
     const unstartable = has && SIDE_LANE[unit] && (F.lanesStartable || {})[SIDE_LANE[unit]] === false;
-    c.start.hidden = !has || on || !!(s && s[0] !== unit) || !!unbuilt || !!unstartable;
+    // another lane serving holds a lane of the GPU's turn back, never one beside every lane (code review of v1.60.0)
+    c.start.hidden = !has || on || !!(s && s[0] !== unit && !BESIDE_UNITS.has(unit)) || !!unbuilt || !!unstartable;
     setText(c.start, `Start ${LANE_NAME[unit]} as installed`);
     c.stop.hidden = !has || !on;
     setText(c.stop, st === 'stopping' ? 'Stopping…' : `Stop ${LANE_NAME[unit]}`);
     const blocked = on ? null : blockedFor(`unit:start:${unit}`);
     [c.load, c.start, c.stop].forEach(b => { b.disabled = !!why || st === 'stopping'; b.title = why; });
-    const enabled = (F.units[unit] || {}).enabled;
+    const enabled = (F.units[unit] || {}).enabled, beside = BESIDE_UNITS.has(unit);
     // only a lane its Load has prepared and switched to once: before, pointing the boot at it is its first Load's work
     c.atBoot.hidden = !has || !enabled || enabled === '?' || (enabled !== 'enabled' && (unbuilt || unstartable));
-    setText(c.atBoot, enabled === 'enabled' ? 'Do not start at boot' : 'Start at boot');
+    setText(c.atBoot, enabled === 'enabled' ? (beside ? 'Do not start with the box' : 'Do not start at boot') : beside ? 'Start with the box' : 'Start at boot');
     c.atBoot.disabled = !!why; c.atBoot.title = why;
     c.start.disabled = c.start.disabled || !!blocked;
     c.why.hidden = !(blocked && !c.start.hidden) && !(st === 'failed' || st === 'orphan');

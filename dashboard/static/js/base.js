@@ -103,14 +103,20 @@ const U27 = 'qwen38-sglang.service', UFLASH = 'qwen38-flash.service', IMAGE_UNIT
       NEMOTRON_SUPER_UNIT = 'qwen38-nemotron-super.service', FLASH_LOCAL_UNIT = 'qwen38-flash-local.service',
       ORNITH_UNIT = 'qwen38-ornith-122b.service', FLASH_UNSLOTH_UNIT = 'qwen38-flash-unsloth.service',
       IMAGE_H3_UNIT = 'qwen38-image-h3.service', TRANSCRIBE_UNIT = 'qwen38-transcribe.service',
-      LFM25_UNIT = 'qwen38-lfm25.service', LFM3_UNIT = 'qwen38-lfm3.service', INKLING_UNIT = 'qwen38-inkling.service',
+      LFM25_UNIT = 'qwen38-lfm25.service', LFM3_UNIT = 'qwen38-lfm3.service', INKLING_UNIT = 'qwen38-inkling.service', EMBED_UNIT = 'qwen38-embed.service',
       PROXY_UNIT = 'qwen38-keepalive.service', AGENT_UNIT = 'opencode-web.service',
       // the speech lane, on the CPU beside whichever lane serves: none of LANE_UNITS, which take the GPU in turn (v1.58)
       SPEECH_UNIT = 'qwen38-speech.service';
 // the order of the Now view's rack and the Lanes view's cards: the text lanes from the most capable model to the least (Hasan,
 // 2026-11-30), roughly: Flash-Next's three builds, Inkling 2 Mini (the 27B's equal by its card), the 27B, Ornith, Super VL,
-// Kolibri, Bolt, and Liquid AI's two small ones; then the images, the video and the speech recognizer
-const LANE_UNITS = [FLASH_LOCAL_UNIT, UFLASH, FLASH_UNSLOTH_UNIT, INKLING_UNIT, U27, ORNITH_UNIT, NEMOTRON_SUPER_UNIT, KOLIBRI_UNIT, NEMOTRON_UNIT, LFM25_UNIT, LFM3_UNIT, IMAGE_UNIT, IMAGE_H3_UNIT, VIDEO_UNIT, TRANSCRIBE_UNIT];
+// Kolibri, Bolt, and Liquid AI's two small ones; then the images, the video and the speech recognizer,
+// and the embeddings lane, on the CPU beside every one of them, last (v1.60)
+const LANE_UNITS = [FLASH_LOCAL_UNIT, UFLASH, FLASH_UNSLOTH_UNIT, INKLING_UNIT, U27, ORNITH_UNIT, NEMOTRON_SUPER_UNIT, KOLIBRI_UNIT, NEMOTRON_UNIT, LFM25_UNIT, LFM3_UNIT, IMAGE_UNIT, IMAGE_H3_UNIT, VIDEO_UNIT, TRANSCRIBE_UNIT, EMBED_UNIT];
+// Among them, the lanes beside every lane, on the CPU: a card and a bay like the others, never the lane that serves nor
+// the boot lane, which are the GPU's turn. Taken for them, the embeddings lane running alone was what "served" (a Load
+// of the 27B stopped it first, the text actions read a text engine ready on a closed :30000) and, enabled at boot,
+// the lane the box boots (code review of v1.60.0)
+const BESIDE_UNITS = new Set([EMBED_UNIT]);
 // the image lanes, Qwen-Image 2.1 and MiniMax-H3-Image: one Image view addresses the one that serves (image.js, imgUnit)
 const isImageLane = u => u === IMAGE_UNIT || u === IMAGE_H3_UNIT;
 // the two Nemotron lanes, Bolt and Super VL: one vLLM image, the same routes and the same limits
@@ -132,7 +138,7 @@ const LANE_NAME = {[U27]: 'Qwen3.8 27B', [UFLASH]: 'Qwen3.8 Flash-Next', [FLASH_
                    [ORNITH_UNIT]: 'Ornith 1.5 122B', [FLASH_UNSLOTH_UNIT]: 'Qwen3.8 Flash-Next Unsloth GGUF',
                    [IMAGE_UNIT]: 'Qwen-Image 2.1', [IMAGE_H3_UNIT]: 'MiniMax-H3-Image', [VIDEO_UNIT]: 'MiniMax-H3',
                    [TRANSCRIBE_UNIT]: 'NVIDIA Nemotron Transcribe', [LFM25_UNIT]: 'Liquid AI LFM2.5 24B-A2B',
-                   [LFM3_UNIT]: 'Liquid AI LFM3', [INKLING_UNIT]: 'Inkling 2 Mini'};
+                   [LFM3_UNIT]: 'Liquid AI LFM3', [INKLING_UNIT]: 'Inkling 2 Mini', [EMBED_UNIT]: 'pplx-embed v1 0.6B'};
 // What each lane is, for people: the kind of work it does and the one line that says so.
 // `lane` names the lane's hue in the stylesheet (--lane-<lane>); `maker` its mark in img/logos.
 const LANE_META = {
@@ -151,7 +157,9 @@ const LANE_META = {
   [IMAGE_H3_UNIT]: {title: 'MiniMax-H3-Image', kind: 'Images, up to 16.9 megapixels', desc: 'MiniMax’s image model in six steps: create, or edit with up to ten references, at 2K in about 16 s and 4K in about 82 s. Its licence is not granted in the EU, the UK, South Korea or the US.', view: 'image', lane: 'image-h3', maker: 'minimax'},
   [VIDEO_UNIT]: {title: 'MiniMax-H3', kind: 'Video with sound', desc: 'Video and audio made together, from a prompt or from keyframes.', view: 'video', lane: 'video', maker: 'minimax'},
   // its own view since v1.54: the Transcription tab drives it through the cockpit's relay; programs still ask it on its port with the box's key
-  [TRANSCRIBE_UNIT]: {title: 'NVIDIA Nemotron Transcribe', kind: 'Speech to text, on its own port', desc: 'NVIDIA’s speech recognizer, 30B with 4B active, in GGUF Q8_0, served by llama.cpp on port 30036 with the box’s key: /v1/audio/transcriptions and /v1/realtime. Measured on this box: French WER 2.76 %, English 0.40 %, about ten times faster than real time.', view: 'transcribe', lane: 'transcribe', maker: 'nvidia'}};
+  [TRANSCRIBE_UNIT]: {title: 'NVIDIA Nemotron Transcribe', kind: 'Speech to text, on its own port', desc: 'NVIDIA’s speech recognizer, 30B with 4B active, in GGUF Q8_0, served by llama.cpp on port 30036 with the box’s key: /v1/audio/transcriptions and /v1/realtime. Measured on this box: French WER 2.76 %, English 0.40 %, about ten times faster than real time.', view: 'transcribe', lane: 'transcribe', maker: 'nvidia'},
+
+  [EMBED_UNIT]: {title: 'pplx-embed v1 0.6B', kind: 'Embeddings, on the CPU beside every lane', desc: 'Perplexity’s embeddings model (MIT), 0.6B in float32 with mean pooling, served by Hugging Face’s TEI on the CPU on port 30028: /v1/embeddings, 1024 dimensions, through the proxy on :30001 with the box’s key or on its own port on the box. It runs beside whichever lane serves and stops nothing.', view: 'lanes', lane: 'embeddings', maker: 'perplexity'}};
 // a lane's maker's mark, as an image the stylesheet sizes (the marks belong to their owners, img/logos/NOTICE.md)
 function makerMark(unit, cls = 'mark'){
   const box = el('span', cls); box.setAttribute('aria-hidden', 'true');
@@ -161,18 +169,18 @@ function makerMark(unit, cls = 'mark'){
 // How long each lane takes to answer after a start, before the box has seen one of its
 // boots (measured on the reference box). Once a lane booted in front of the cockpit, the
 // median of its own boots replaces these.
-const READY_DEFAULT = {[U27]: 540, [UFLASH]: 780, [FLASH_LOCAL_UNIT]: 1020, [KOLIBRI_UNIT]: 600, [NEMOTRON_UNIT]: 450, [NEMOTRON_SUPER_UNIT]: 660, [ORNITH_UNIT]: 420, [FLASH_UNSLOTH_UNIT]: 420, [IMAGE_UNIT]: 70, [IMAGE_H3_UNIT]: 451, [VIDEO_UNIT]: 720, [TRANSCRIBE_UNIT]: 15, [LFM25_UNIT]: 290, [LFM3_UNIT]: 160, [INKLING_UNIT]: 240};
+const READY_DEFAULT = {[U27]: 540, [UFLASH]: 780, [FLASH_LOCAL_UNIT]: 1020, [KOLIBRI_UNIT]: 600, [NEMOTRON_UNIT]: 450, [NEMOTRON_SUPER_UNIT]: 660, [ORNITH_UNIT]: 420, [FLASH_UNSLOTH_UNIT]: 420, [IMAGE_UNIT]: 70, [IMAGE_H3_UNIT]: 451, [VIDEO_UNIT]: 720, [TRANSCRIBE_UNIT]: 15, [LFM25_UNIT]: 290, [LFM3_UNIT]: 160, [INKLING_UNIT]: 240, [EMBED_UNIT]: 30};
 const TARGET_UNIT = t => t === 'image' || t === 'image-turbo' ? IMAGE_UNIT : t === 'image-h3' ? IMAGE_H3_UNIT : t === 'video' ? VIDEO_UNIT
   : t === 'transcribe' ? TRANSCRIBE_UNIT : t === 'lfm25' ? LFM25_UNIT : t === 'lfm3' ? LFM3_UNIT : t === 'inkling' ? INKLING_UNIT
   : String(t).startsWith('kolibri') ? KOLIBRI_UNIT : t === 'nemotron-super' ? NEMOTRON_SUPER_UNIT : String(t).startsWith('nemotron') ? NEMOTRON_UNIT
   : t === 'flash-local' ? FLASH_LOCAL_UNIT : t === 'ornith-122b' ? ORNITH_UNIT : String(t).startsWith('flash-unsloth') ? FLASH_UNSLOTH_UNIT
-  : String(t).startsWith('flash') ? UFLASH : U27;
+  : t === 'embeddings' ? EMBED_UNIT : String(t).startsWith('flash') ? UFLASH : U27;
 const LANE_TARGETS = {[U27]: ['stock', 'uncensored', 'fp8', 'uncensored-fp8', 'arete', 'daisyrose'], [UFLASH]: ['flash', 'flash-uncensored', 'flash-nvda'],
                       [FLASH_LOCAL_UNIT]: ['flash-local'],
                       [KOLIBRI_UNIT]: ['kolibri', 'kolibri-nvfp4'], [NEMOTRON_UNIT]: ['nemotron'], [NEMOTRON_SUPER_UNIT]: ['nemotron-super'],
                       [ORNITH_UNIT]: ['ornith-122b'], [FLASH_UNSLOTH_UNIT]: ['flash-unsloth-iq3', 'flash-unsloth'], [IMAGE_UNIT]: ['image', 'image-turbo'],
                       [IMAGE_H3_UNIT]: ['image-h3'], [VIDEO_UNIT]: ['video'], [TRANSCRIBE_UNIT]: ['transcribe'], [LFM25_UNIT]: ['lfm25'],
-                      [LFM3_UNIT]: ['lfm3'], [INKLING_UNIT]: ['inkling']};
+                      [LFM3_UNIT]: ['lfm3'], [INKLING_UNIT]: ['inkling'], [EMBED_UNIT]: ['embeddings']};
 // Each version's official name: the model, its precision, and who publishes it, read off the repository its
 // installer pins (decisions 1180 and 1185: "abliterated", the word of those builds' own makers, never "uncensored"
 // nor "stock"; the targets' ids, in commands, do not change). dashboard/tests/test_target_names.py reads each
@@ -191,7 +199,8 @@ const TARGET_NAME = {stock: 'Qwen3.8 27B NVFP4 · RadixArk', uncensored: 'Qwen3.
                      'image-h3': 'MiniMax-H3-Image · MiniMax',
                      transcribe: 'NVIDIA Nemotron 3.5 Transcribe 30B-A4B Q8_0 GGUF · mradermacher',
                      lfm25: 'LFM2.5 24B-A2B FP8 · Liquid AI', lfm3: 'LFM3 1.7B NVFP4 · Liquid AI',
-                     inkling: 'Inkling 2 Mini · Thinking Machines'};
+                     inkling: 'Inkling 2 Mini · Thinking Machines',
+                     embeddings: 'pplx-embed v1 0.6B · Perplexity'};
 // A version's name on its button in Lanes, and the line that tells it apart once chosen. A
 // target is declared in the tables of this block: a page test fails when one lacks a name or a line.
 const TARGET_SHORT_NAME = {stock: 'NVFP4 · RadixArk', uncensored: 'Abliterated NVFP4 · edp1096', fp8: 'FP8 · Qwen',
@@ -200,7 +209,7 @@ const TARGET_SHORT_NAME = {stock: 'NVFP4 · RadixArk', uncensored: 'Abliterated 
   'kolibri-nvfp4': 'NVFP4 · Quantinine', nemotron: 'Bolt', 'nemotron-super': 'Super VL', 'flash-local': 'FP4-Local',
   'ornith-122b': '122B', 'flash-unsloth': 'UD-Q4_K_XL · Unsloth', 'flash-unsloth-iq3': 'UD-IQ3_XXS · Unsloth',
   'image-h3': 'H3-Image', transcribe: 'Q8_0', lfm25: 'FP8 · Liquid AI', lfm3: 'NVFP4 · Liquid AI',
-  inkling: 'NVFP4 and MXFP8 · Thinking Machines'};
+  inkling: 'NVFP4 and MXFP8 · Thinking Machines', embeddings: 'pplx-embed'};
 const TARGET_LINE = {
   stock: 'The default: smallest and fastest', uncensored: 'Refusals removed, same size and speed',
   fp8: "Qwen's own weights: the most faithful, and heavier", 'uncensored-fp8': 'Refusals removed, and heavier',
@@ -219,7 +228,8 @@ const TARGET_LINE = {
   transcribe: 'The one version: Q8_0 and its F16 projector',
   lfm25: 'The one version: its official FP8 and its DSpark draft',
   lfm3: 'The one version: its official NVFP4',
-  inkling: 'The one version: its NVFP4 and MXFP8 experts and its DSpark draft head'};
+  inkling: 'The one version: its NVFP4 and MXFP8 experts and its DSpark draft head',
+  embeddings: 'The one version: 0.6B in float32, 1024 dimensions'};
 const TARGET_NOTE = {
   stock: 'The NVFP4 quantization this repo pins by default: smallest and fastest of the 27B targets. The first switch downloads about 22 GB.',
   uncensored: 'The abliterated NVFP4 checkpoint: same size and speed as RadixArk’s NVFP4, refusals removed. The first switch downloads about 22 GB.',
@@ -258,7 +268,7 @@ const LANE_INSTALL = {[U27]: './install.sh --with-27b', [UFLASH]: './install.sh 
                       [FLASH_LOCAL_UNIT]: './install.sh --with-flash-local', [ORNITH_UNIT]: './install.sh --with-ornith-122b',
                       [FLASH_UNSLOTH_UNIT]: './install.sh --with-flash-unsloth', [IMAGE_H3_UNIT]: './install.sh --with-image-h3',
                       [TRANSCRIBE_UNIT]: './install.sh --with-transcribe', [LFM25_UNIT]: './install.sh --with-lfm25',
-                      [LFM3_UNIT]: './install.sh --with-lfm3', [INKLING_UNIT]: './install.sh --with-inkling'};
+                      [LFM3_UNIT]: './install.sh --with-lfm3', [INKLING_UNIT]: './install.sh --with-inkling', [EMBED_UNIT]: './install.sh --with-embeddings'};
 // A lane a 64 GB DGX Spark cannot hold (boxmem.py, which the machine panel carries): where another
 // lane names the command that installs it, it says it needs a 128 GB box. Unknown is no refusal.
 const laneFits = unit => {
@@ -285,17 +295,17 @@ const engines = () => (F.life && F.life.engines) || {};
 // the ports the text engine and its proxy answer on here (PORT= and PROXY_PORT= of the installer), as the cockpit read them
 const enginePort = () => ':' + (((F.config || {}).ports || {}).engine || 30000);
 const proxyPort = () => ':' + (((F.config || {}).ports || {}).proxy || 30001);
-function servingEngine(){ return Object.entries(engines()).find(([, e]) => !UNIT_DOWN.has(e.state) || e.restarting) || null; }
+function servingEngine(){ return Object.entries(engines()).find(([n, e]) => !BESIDE_UNITS.has(n) && (!UNIT_DOWN.has(e.state) || e.restarting)) || null; }
 // The lane enabled at boot, or null when none is (or systemctl did not say). enabledUnit()
 // falls back on the 27B, a default to show logs of; said as a fact, it read "27B starts at
 // boot" on a box that boots nothing (found 2026-10-02).
 function bootUnit(){
-  const e = Object.entries(F.units || {}).find(([n, u]) => LANE_UNITS.includes(n) && u.enabled === 'enabled');
+  const e = Object.entries(F.units || {}).find(([n, u]) => LANE_UNITS.includes(n) && !BESIDE_UNITS.has(n) && u.enabled === 'enabled');
   return e ? e[0] : null;
 }
 function enabledUnit(){ return bootUnit() || U27; }
-// systemctl answered for every lane (a unit not installed answers too, with no file state)
-const bootKnown = () => LANE_UNITS.every(n => F.units && F.units[n] && F.units[n].enabled !== '?' && F.units[n].enabled !== undefined);
+// systemctl answered for every lane that can be the boot lane (a unit not installed answers too, with no file state)
+const bootKnown = () => LANE_UNITS.every(n => BESIDE_UNITS.has(n) || (F.units && F.units[n] && F.units[n].enabled !== '?' && F.units[n].enabled !== undefined));
 function servingReady(){ const s = servingEngine(); return !!(s && ['ready', 'degraded', 'wedged'].includes(s[1].state)); }
 // A TEXT engine is up: the pool, the context window, flush, abort and smoke all talk to
 // the text engine on :30000, and with a lane that serves none of it (the image and video
@@ -747,6 +757,9 @@ const EXPLAIN = {
       start: 'systemd starts the speech lane on the CPU, beside the lane that serves: it takes no GPU memory, holds host memory instead (2.5 GB with the 0.6B recognizer, 4.2 with the 1.7B), and answers within seconds.',
       restart: 'systemd restarts the speech lane: a transcription or a sentence being made right now is lost, and it answers again within seconds.'}[p.verb] || '';
     if (p.unit === PROXY_UNIT) return p.verb === 'stop' ? `systemd stops the keepalive proxy. The engine keeps running, but agent clients on ${proxyPort()} lose their door until it is back.` : `systemd starts the keepalive proxy on ${proxyPort()}.`;
+    // the boot of a lane beside every lane (its card's button; the server takes both for those lanes alone)
+    if (p.verb === 'enable') return `systemd enables ${lane}: from the next boot it starts with the box, beside whichever lane serves, and holds its host memory. It does not start it now.`;
+    if (p.verb === 'disable') return `systemd disables ${lane} at boot: it stays as it is now, and after the next boot it is started by hand, here or with systemctl, or by its Load, which enables it again.`;
     if (p.verb === 'stop') return `systemd stops ${lane}. Its memory comes back at once; no other lane starts by itself.`;
     if (p.verb === 'restart') return `systemd restarts ${lane}; it answers again in ${readyIn(p.unit)}.`;
     return `systemd starts ${lane}: it loads its weights and answers in ${readyIn(p.unit)}. Follow the boot in the dock and on the Now view.`;
@@ -957,7 +970,8 @@ function askAction(name, params, warns, opts = {}){
   show('sh-cmd', !own); setText('sh-cmd', own ? '' : argv.join(' '));
   setText('sh-status', ''); $('sh-status').className = 'status';
   const go = $('sh-go'); go.disabled = false; setText(go, VERB[name] ? VERB[name](p) : 'Run it');
-  go.className = 'btn ' + (opts.danger || (name === 'unit' && p.verb !== 'start') || name === 'abort_all' ? 'danger solid' : 'primary');
+  // the boot of a lane, enabled or not, stops nothing: no danger in it
+  go.className = 'btn ' + (opts.danger || (name === 'unit' && !['start', 'enable', 'disable'].includes(p.verb)) || name === 'abort_all' ? 'danger solid' : 'primary');
   SHEET = {mode: 'one', name, params: p, onClose: opts.onClose};
   openSheet();
 }
@@ -1006,11 +1020,12 @@ const LANE_RUNTIME = {flash: 'its SGLang image (about 16 GB to download), its ch
   transcribe: 'the Qwen3.8 Flash-Next Unsloth GGUF lane’s llama.cpp server image, about 2.7 GB to download (4.5 GB on disk), pulled once for the two',
   lfm25: 'the Qwen3.8 27B lane’s SGLang image (about 15 GB to download), pulled once for the two',
   lfm3: 'vLLM’s own nightly image, about 11.5 GB to download (28 GB on disk), pulled as published',
-  inkling: 'SGLang’s own image for it, about 16.4 GB to download (38.6 GB on disk), pulled as its cookbook names it'};
+  inkling: 'SGLang’s own image for it, about 16.4 GB to download (38.6 GB on disk), pulled as its cookbook names it',
+  embeddings: 'Hugging Face’s TEI image (about 120 MB to download, compressed: its registry’s manifest) and Perplexity’s model (about 4.8 GB: its safetensors and the ONNX export TEI serves, 2.4 GB each), into the Hugging Face cache'};
 const SIDE_LANE = {[IMAGE_UNIT]: 'image', [VIDEO_UNIT]: 'video', [KOLIBRI_UNIT]: 'kolibri', [NEMOTRON_UNIT]: 'nemotron',
                    [NEMOTRON_SUPER_UNIT]: 'nemotron-super', [FLASH_LOCAL_UNIT]: 'flash-local', [ORNITH_UNIT]: 'ornith-122b',
                    [FLASH_UNSLOTH_UNIT]: 'flash-unsloth', [IMAGE_H3_UNIT]: 'image-h3', [TRANSCRIBE_UNIT]: 'transcribe',
-                   [LFM25_UNIT]: 'lfm25', [LFM3_UNIT]: 'lfm3', [INKLING_UNIT]: 'inkling', [UFLASH]: 'flash', [U27]: '27b'};
+                   [LFM25_UNIT]: 'lfm25', [LFM3_UNIT]: 'lfm3', [INKLING_UNIT]: 'inkling', [EMBED_UNIT]: 'embeddings', [UFLASH]: 'flash', [U27]: '27b'};
 // The lanes whose clients follow the window their unit starts with (FLASH_LOCAL_CONTEXT=1m, FLASH_UNSLOTH_CONTEXT=1m):
 // switch-model.sh sets opencode, pi and claude-local for that window, and nothing else does. The Load of such a lane as
 // the boot lane started or restarted its unit alone, so a window chosen with --units-only reached the engine and not
@@ -1026,8 +1041,44 @@ const clientsStep = (unit, target) => ({name: 'switch', params: {target}, title:
 const clientsOnlyStep = (unit, target) => ({name: 'clients', params: {target}, title: `Set the clients for ${LANE_NAME[unit]}’s window`,
   desc: 'Sets the limits of opencode, pi and claude-local, and the lane’s name in opencode, for the window its unit starts with; the boot and '
     + 'opencode’s default model stay where they are, and the lane does not restart. ' + AGENT_RESTART});
+// The embeddings lane's Load: no switch target and no GPU to take in turn. Its preparation pulls
+// TEI's image and fetches the model (install-embeddings.sh --prepare, no sudo), an update that
+// waited goes in place, then the unit is enabled at boot and started, or restarted when it runs and
+// an update waited for it or left it owed: the lane that serves serves throughout, which is the
+// point of a lane on the CPU beside every lane. A start of an active unit applies nothing, a wait
+// marked stale is neither prepared nor posed, as for every lane, and a lane running up to date and
+// enabled has nothing to load (code review of v1.60.0).
+function embedJourneySteps(){
+  const unit = EMBED_UNIT, steps = [], e = engines()[unit];
+  const pendAll = (F.pending || {})[unit];
+  const stale = !!pendAll && pendAll.length > 0 && String(pendAll[0]).startsWith('stale:');
+  const pend = stale ? null : pendAll;
+  if ((F.lanesReady || {}).embeddings === false || pend)
+    steps.push({name: 'prepare', params: {target: 'embeddings'},
+      title: pend ? `Download what the update of ${LANE_NAME[unit]} needs` : `Download ${LANE_NAME[unit]}`,
+      desc: pend ? `What its new unit reads and this box lacks${pend.length ? ': ' + pend.join('; ') : ''}, with no sudo. It serves meanwhile.`
+        : `Its first Load: ${LANE_RUNTIME.embeddings}, with no sudo.`});
+  if (pend)
+    steps.push({name: 'apply_pending', params: {unit}, title: `Put in place the update ${LANE_NAME[unit]} waited for`,
+      desc: `Its new unit replaces the one it served with${pend.length ? ', now that the box has what it lacked: ' + pend.join('; ') : ''}. Nothing restarts yet.`});
+  if ((F.units[unit] || {}).enabled !== 'enabled')
+    steps.push({name: 'unit', params: {verb: 'enable', unit}, title: `Enable ${LANE_NAME[unit]} at boot`,
+      desc: 'It runs beside every lane, so this changes nothing else: no unit stops, no boot lane moves.'});
+  const up = !!e && !UNIT_DOWN.has(e.state);
+  if (up && (pend || updateOwed(unit)))
+    steps.push({name: 'unit', params: {verb: 'restart', unit}, title: `Restart ${LANE_NAME[unit]} on what the update installed`,
+      desc: `It answers again in about ${READY_DEFAULT[unit]} s; an embedding it is computing then is cut, and the lane that serves is not touched.`});
+  else if (!up)
+    steps.push({name: 'unit', params: {verb: 'start', unit}, title: `Start ${LANE_NAME[unit]}`,
+      desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings.`});
+  return steps;
+}
+
 function laneJourneySteps(target){
   const unit = TARGET_UNIT(target);
+  // the embeddings lane, beside every lane: its Load downloads what it lacks, enables it and
+  // starts it, and stops nothing (no switch drives it)
+  if (unit === EMBED_UNIT) return embedJourneySteps();
   const steps = [];
   // installed on demand: a lane whose runtime is not built yet builds it first, as the user
   const lane = SIDE_LANE[unit];
@@ -1138,7 +1189,9 @@ function askJourney(target, opts = {}){
   setText('sh-title', `Load ${TARGET_NAME[target]}`);
   setText('sh-lede', (TARGET_NOTE[target] || '') + `\n\nThe page runs these steps one after the other, each as its own job, and stops at the first that fails. Hide puts this window away while they run; closing the page stops the chain after the step that is running.` + (F.config.dry_run ? '\n\nDry run: nothing will really be executed, the state on the box never moves, and a gate can refuse a later step of the walk-through because it still reads the box as it was.' : ''));
   const w = $('sh-warns'); clear(w);
-  const serving = servingEngine();
+  // the Load of a lane beside every lane stops nothing and takes no turn on the GPU: none of the warnings below,
+  // which are a Load's that takes that turn from the lane that serves, is true of it (code review of v1.60.0)
+  const serving = BESIDE_UNITS.has(unit) ? null : servingEngine();
   const warns = [];
   if (serving && serving[0] === UFLASH && TRANSITIONAL.has(serving[1].state)) warns.push('Flash is booting: stopping now throws that boot away, and the next start takes a whole boot again.');
   if (serving && serving[0] !== unit && (serving[0] === U27 || serving[0] === UFLASH || serving[0] === LFM25_UNIT || serving[0] === INKLING_UNIT || serving[0] === KOLIBRI_UNIT || isVllmTable(serving[0]) || isLlamacpp(serving[0]))) warns.push(`Agent clients on ${proxyPort()} lose their engine until a text lane answers again.`);
@@ -1240,10 +1293,12 @@ async function runJourney(){
       if (st.name === 'unit' && st.params.verb !== 'start'){
         if (isImageLane(st.params.unit)) IMG_INTERRUPTED_AT.t = Date.now();
         if (st.params.unit === VIDEO_UNIT) VID_INTERRUPTED_AT.t = Date.now();
-        // the next start is refused until the stopped lane reads down: wait for it.
+        // the next start is refused until the stopped lane reads down: wait for it, after a stop alone. An enable
+        // stops nothing and a restart brings its lane back up: neither reads down, and the wait held the next
+        // step, or the end of the Load, its whole 90 s (code review of v1.60.0).
         // A dry run never moves the engine state, so the wait would burn its whole
         // budget on every stop step and read as a stuck journey.
-        if (!F.config.dry_run) await waitFor(() => { const e = engines()[st.params.unit]; return !e || UNIT_DOWN.has(e.state); }, 90000);
+        if (st.params.verb === 'stop' && !F.config.dry_run) await waitFor(() => { const e = engines()[st.params.unit]; return !e || UNIT_DOWN.has(e.state); }, 90000);
       }
     }
   } catch (e) {   // an error in the page itself: the chain stops where it was, said like a failed step
@@ -1407,7 +1462,8 @@ function renderBanners(state, errors){
   // list: lines a banner shows one under the other, between its title and its sentence (the commits of the clone)
   // acts: what can be done about it from here, a button each ([words, what it does])
   const add = (kind, strong, text, cmd, list, acts) => want.push([kind, strong, text, cmd, list, acts]);
-  const otherUp = n => Object.entries(engines()).some(([m, x]) => m !== n && (!UNIT_DOWN.has(x.state) || x.restarting));
+  // another lane of the GPU up, whose Load is the way out a banner below names: a lane beside every lane is none
+  const otherUp = n => Object.entries(engines()).some(([m, x]) => m !== n && !BESIDE_UNITS.has(m) && (!UNIT_DOWN.has(x.state) || x.restarting));
   if (offline) add('err', 'Connection lost.', `No data from the cockpit for ${fmtDur((Date.now() - lastMsgAt) / 1000)}: what is on screen is frozen and actions wait.`);
   if (F.config && F.config.dry_run) add('info', 'Dry run.', 'Every action is confirmed, logged and audited as usual, but nothing is executed. This instance exists for tests.');
   Object.entries(engines()).forEach(([n, e]) => {

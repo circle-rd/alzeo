@@ -818,13 +818,13 @@ class ReadRoutes(Base):
         self.assertEqual(set(self.cp.CONTAINERS), {"qwen38-sglang", "qwen38-flash", "qwen38-kolibri", "qwen38-nemotron",
                                                    "qwen38-nemotron-super", "qwen38-flash-local", "qwen38-ornith-122b",
                                                    "qwen38-flash-unsloth", "qwen38-transcribe", "qwen38-lfm25",
-                                                   "qwen38-lfm3", "qwen38-inkling"})
+                                                   "qwen38-lfm3", "qwen38-inkling", "qwen38-embed"})
         self.assertEqual(set(self.cp.JOURNAL_UNITS), {
             "qwen38-sglang.service", "qwen38-flash.service", "qwen38-image.service",
             "qwen38-video.service", "qwen38-kolibri.service", "qwen38-nemotron.service",
             "qwen38-nemotron-super.service", "qwen38-flash-local.service", "qwen38-ornith-122b.service",
             "qwen38-flash-unsloth.service", "qwen38-image-h3.service", "qwen38-transcribe.service", "qwen38-lfm25.service",
-            "qwen38-lfm3.service", "qwen38-inkling.service", "qwen38-keepalive.service", "opencode-web.service",
+            "qwen38-lfm3.service", "qwen38-inkling.service", "qwen38-embed.service", "qwen38-keepalive.service", "opencode-web.service",
             # the speech lane, on the CPU beside any lane (v1.58.0): its journal is read like the others
             "qwen38-speech.service",
             # and this cockpit's own, where Settings sends for why a file of its was not read (2026-11-30)
@@ -1123,7 +1123,9 @@ class ActionValidation(Base):
             {"verb": "restart", "unit": "../../etc/shadow"},
             {"verb": "restart", "unit": "qwen38-flash"},          # no .service suffix
             {"verb": "start", "unit": "docker.service"},          # not ours
-            {"verb": "enable", "unit": "qwen38-flash.service"},   # verb not offered
+            {"verb": "disable", "unit": "qwen38-flash.service"},  # disable is the lanes beside's alone too
+            {"verb": "enable", "unit": "qwen38-flash.service"},   # enable is the lanes beside's alone
+            {"verb": "enable", "unit": "qwen38-sglang.service"},  # (an engine lane takes the boot by its switch)
             {"verb": None, "unit": None},
             {},
         ]

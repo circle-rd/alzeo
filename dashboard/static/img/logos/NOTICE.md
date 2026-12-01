@@ -30,3 +30,6 @@ model's repository (`assets/ornith_logo.png` of https://github.com/ornith-ai/Orn
 it sizes the others. Lobe Icons has no Ornith icon (1.97.0, its latest on 2026-10-22). The mark
 belongs to its owner, and the cockpit shows it only to say which model the Ornith 1.5 122B lane
 runs.
+`perplexity.svg` is no mark of Perplexity's: it is this repo's own placeholder (a diamond and a
+dot, drawn here, 2026-11-19) until the official one is added the way the others were. The
+embeddings lane serves Perplexity's pplx-embed-v1-0.6b.

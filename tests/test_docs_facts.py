@@ -159,15 +159,16 @@ class TheDiskNeedsAreThePreflights(unittest.TestCase):
         said = {re.sub(r"\s+", "-", name.lower()).replace("flash-fp4-local", "flash-local")
                 .replace("qwen3.8-flash-next-unsloth-gguf", "flash-unsloth").replace("minimax-h3-image", "image-h3")
                 .replace("nvidia-nemotron-transcribe", "transcribe").replace("liquid-ai-lfm2.5-24b-a2b", "lfm25")
-                .replace("liquid-ai-lfm3", "lfm3").replace("inkling-2-mini", "inkling"):
+                .replace("liquid-ai-lfm3", "lfm3").replace("inkling-2-mini", "inkling").replace("pplx-embed-v1-0.6b", "embeddings"):
                 re.findall(r"\d+", inside.split(";")[0])[-1] for name, inside in
                 re.findall(r"the (image|video|Kolibri|Nemotron Super|Nemotron|Flash\s+FP4-Local|Ornith\s+122B"
                            r"|Qwen3\.8\s+Flash-Next\s+Unsloth\s+GGUF|MiniMax-H3-Image"
-                           r"|NVIDIA\s+Nemotron\s+Transcribe|Liquid\s+AI\s+LFM2\.5\s+24B-A2B|Liquid\s+AI\s+LFM3|Inkling\s+2\s+Mini) lane \(([^)]*)\)", overview)}
+                           r"|NVIDIA\s+Nemotron\s+Transcribe|Liquid\s+AI\s+LFM2\.5\s+24B-A2B|Liquid\s+AI\s+LFM3|Inkling\s+2\s+Mini"
+                           r"|pplx-embed\s+v1\s+0\.6B) lane \(([^)]*)\)", overview)}
         flags = dict(re.findall(r"--no-(image-h3|image|video|kolibri|nemotron-super|nemotron|flash-local|ornith-122b|flash-unsloth|transcribe"
-                                r"|lfm25|lfm3|inkling)\s+leave the .*?\((?:vLLM, |llama\.cpp, |SGLang, )?(\d+) GB\)", sh))
+                                r"|lfm25|lfm3|inkling|embeddings)\s+leave the .*?\((?:vLLM, |llama\.cpp, |SGLang, |TEI, )?(\d+) GB\)", sh))
         self.assertEqual(set(said), {"image", "video", "kolibri", "nemotron", "nemotron-super", "flash-local", "ornith-122b",
-                                     "flash-unsloth", "image-h3", "transcribe", "lfm25", "lfm3", "inkling"}, overview)
+                                     "flash-unsloth", "image-h3", "transcribe", "lfm25", "lfm3", "inkling", "embeddings"}, overview)
         self.assertEqual(said, flags)
 
 
@@ -229,6 +230,23 @@ class AWeightIsOneFigureInItsUnit(unittest.TestCase):
             self.assertEqual(m.group(2), "GiB", f"{where}: {m.group(0)}")
             self.assertIn(int(m.group(1)), (weights - 1, weights), f"{where}: to the nearest GiB, whose ceiling WEIGHTS_GB is")
 
+
+
+    def test_the_whole_box_total_counts_every_lane(self):
+        """The Quickstart's whole-box total is the one `./install.sh --help` counts (the lanes it lists after it are each on
+        their own, as measured, v1.59.1), and the list has every lane: the embeddings lane's 3 GB arrived and the total
+        stayed 1216, without it (the blind review of 2026-11-20)."""
+        readme = (REPO / "README.md").read_text()
+        seg = readme[readme.index("Free disk for the whole box"):readme.index("Each lane checks its own room")]
+        total = int(re.search(r"about \*\*(\d+) GB\*\*", seg).group(1))
+        lanes = re.findall(r"the ([\w.][\w. -]*?) lane (\d+)", seg)
+        names = " ".join(name for name, _ in lanes).lower()
+        self.assertIn("embeddings", names,
+                      "the embeddings lane is missing from the whole-box total's lanes")
+        counted = int(re.search(r"about\s+(\d+) GB of disk", (REPO / "install.sh").read_text()).group(1))
+        self.assertEqual(total, counted, f"the README's whole-box total {total} is not the installer's {counted}")
+        sizes = [int(size) for _, size in lanes]
+        self.assertLess(sum(sizes), total, f"the lanes it lists ({sizes}) take more than the total")
 
 
 class TheGsm8kCountIsTheOneRunEvalAsks(unittest.TestCase):

@@ -1,5 +1,103 @@
 # Changelog
 
+## v1.60.0 (2026-11-24): an embeddings lane, pplx-embed v1 0.6B on the CPU beside every lane, behind the proxy's /v1/embeddings
+
+Embeddings arrive as a lane of their own, for indexing beside whichever lane serves: one more
+route, `/v1/embeddings`, on the proxy's port and with the box's key. x42en asked for it in
+[discussion #69](https://github.com/hasso5703/alzeo/discussions/69), with the model they index
+with, Perplexity's `pplx-embed-v1-0.6b` (decisions 1494 and 1536 of Hasan; installed by default
+as every lane, decision 1564).
+
+- **The lane.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
+  normalized floats in the OpenAI shape. Served by Hugging Face's text-embeddings-inference 1.9.4
+  (the arm64 CPU image, by its digest), whose ORT backend serves the model's ONNX export (its
+  candle backend, which knows the pplx architecture natively, serves the safetensors should ORT
+  not start), on the CPU: on 127.0.0.1:30028 alone, with no key passed to the engine (TEI writes its
+  whole argument list to the journal, its `api_key` unredacted), so the only door to it from the
+  network is the proxy. Its container is capped by its cgroup (`--memory` and `--memory-swap`
+  equal, 7680m), so a runaway attention kills that container alone, never the box, and pinned to
+  the A725 cores (`--cpuset-cpus 0-4,10-14`), never the X925 a busy text engine runs on. One batch
+  holds 2048 tokens at most (`--max-batch-tokens`), and a longer input is truncated to it (TEI's
+  `--auto-truncate`), which an indexing chunk rarely is.
+- **Offline, from the pins.** The model is pinned at its revision, each file by its sha256 (the
+  safetensors and the three files of the ONNX export) or its git oid (the small files, which `gguf-fetch.py` now checks by their content
+  too), and fetched into the Hugging Face cache by the lane's Load. TEI reads that snapshot by its
+  path in the cache the unit mounts read-only, and asks the Hub nothing: given the repository's
+  id instead, TEI fetches the model again at every start into its own container (its Rust client,
+  hf-hub 0.4.3, has no offline mode). The unit's preflight checks every file the engine reads.
+- **Installed by default, weights at the first Load.** A plain `./install.sh` puts its unit in,
+  on every box, and downloads nothing for it; its first Load from the cockpit pulls TEI's image
+  (about 120 MB to download, compressed, from its registry's manifest) and fetches the model
+  (about 4.8 GB: the safetensors and the ONNX export, 2.4 GB each), then enables it at boot and
+  starts it, with no sudo. It stops nothing and
+  nothing stops for it: no `Conflicts=`, like the speech lane, and it is never the box's boot
+  lane, beside whichever lane boots. `--with-embeddings` installs it whole and proves it embeds;
+  `--no-embeddings` leaves it out of the run that passes it; without a cockpit the summary gives
+  the two commands its Load runs. A 64 GB DGX Spark refuses it, as every lane never run on one:
+  the run's summary names it among the lanes left out.
+- **Through the proxy (v6.64, v6.65).** The keepalive proxy relays `POST /v1/embeddings`, and that
+  route alone, to the lane while `qwen38-embed.service` is active, after the key check every
+  client route has, and sends the engine no key; it reads the lane's port from its unit, so an
+  `EMBED_PORT` the installer took is followed. With the lane
+  stopped the route goes to the text engine as before (its own 400), and the lane's engine not
+  answering yet is a 503 the client can retry. `/v1/models` does not change.
+- **The cockpit.** A card in Lanes, Perplexity's mark and the lane's own hue, its Load (download
+  what it lacks, put a waiting update in place, enable at boot, start, or restart a lane that runs
+  when an update waits for it), its boot both ways on its card, its state from TEI's own `/health`,
+  its journal in Logs and in the diagnostics bundle. It is never the lane that serves nor the boot
+  lane. The cockpit's sudoers gains the five `systemctl` lines of its unit and the one that puts
+  its waiting unit in place; the server allows `enable` and `disable` for this unit alone.
+- **The GPU path: not yet.** x42en, who asked for the lane and chose its model, also published how
+  they serve it on the GPU of their own GB10: llama.cpp's server, the F16 GGUF of bowang0911's
+  conversion they pinned (`bowang0911/pplx-embed-v1-0.6b-gguf` at `ab95a3d1`), and
+  `--override-kv qwen3.attention.causal=bool:false`, their finding, without which the vectors are
+  wrong (his measures: cosine 0.58 against TEI without it, 0.9994 with it, about 20,000 tokens/s
+  in 2.6 GB at an 8K context). On the reference box (2026-11-24) it does not hold yet: a request
+  of several texts came back with every value of every vector null (NaN), with their flags, with
+  `-fa off` and with `-np 1`; and a new CUDA context beside the 27B that serves failed at its
+  start with "CUDA error: out of memory" when the memory was fragmented (NV_ERR_NO_MEMORY from
+  `kgrctxAllocMainCtxBuffer` in the kernel's log). So the lane serves TEI on the CPU, as the
+  project's answer of 2026-11-23 provided for ("if it holds"); docs/embed-lane.md gives both
+  findings and their figures.
+- **Found by the code review of the version**, each fixed with a test that fails on the code before
+  it: the page took the lane, running alone, for the lane that serves and, enabled at boot, for the
+  boot lane (a Load of the 27B stopped it first, the text actions read a text engine on a closed
+  :30000, the cards of the GPU lanes hid their Start), and it is now neither; its Load of an update
+  stopped at apply_pending's 400 "invalid unit", then started a lane that ran where a restart was
+  owed, and prepared a wait marked stale: apply_pending takes its unit (one more exact sudoers line,
+  its staging path), and the Load restarts a lane that runs when an update waits for it or left it
+  owed and leaves a stale wait; its preparation read the model whole off the safetensors alone, where
+  its unit's preflight stops at 78 without any of its twelve files: the cockpit and lanes.sh's
+  `unit_needs` read the preflight's own list; a Load step that enabled a unit or restarted one waited
+  90 s for that lane to stop: the wait follows a stop alone; nothing on the page took the lane out of
+  the boot its Load gives: its card does, both ways; its card said ready while TEI still loaded and
+  stopped when its unit failed: TEI's `/health` and systemd say it now; a POST of `/v1/embeddings`
+  with no body cut the connection with no answer: it is a 400 in JSON (proxy v6.64); the installer's
+  proof asked the container that ran before the run: a lane serving older files than the run
+  installed restarts first; and, found while fixing the first, its Load window warned that agent
+  clients on :30001 lose their engine, which its Load, stopping nothing, never does.
+- **Also**: oc-fit-limits.py read the first line of an empty `opencode.major` as `[0]` of no lines, an IndexError
+  its `except OSError` let through, at import: the whole tool failed, the cockpit's fit after a boot with it. An
+  empty marker is now the default OpenCode, as a missing one is (`tests/test_oc_fit_limits.py`, check 9, fails on
+  the code before).
+
+Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
+unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
+the cpuset, the preflight, the room checked before a pull or a fetch, the facts the pages say);
+`tests/test_proxy_embeddings.py` the relay, its key and its 503; `dashboard/tests/test_embed_cockpit.py`
+the card, its Load and its enable; `tests/test_install_every_lane.py` that the lane is never the
+boot lane; `check-pins.sh` asks for the lane's pins every day. On the reference box (the lane's
+proof of 2026-11-20, before the review that moved TEI to the snapshot's path): the update left
+the 27B's unit untouched and serving, the Load ran while the 27B kept answering, ten texts came
+back through the proxy as 1024-dimension vectors of norm 1, and the lane stopped left the proxy
+answering as before it. That proof's TEI fetched the model's ONNX export from the Hub at each
+start and served it with its ORT backend (384 tokens/s over 64 chunks of 512 tokens, a peak of
+5304 MiB, from which `EMBED_MEMORY` is 7680m). The engine as the lane runs it, from the pinned
+snapshot and offline, was measured on 2026-11-24: ORT on the ONNX export, ready in 10 s, ran 381
+tokens/s over 16 inputs of 512 tokens with 2.87 GiB at the container's peak, cosine 1.0 with the
+ONNX reference on ten texts, none null; candle on the safetensors alone ran 113 tokens/s with
+3.2 GiB. So the lane fetches the export too, and the cap stays the proof's, well above either peak.
+
 ## v1.59.1 (2026-11-30): what the views promise, they do, a start that does not move is said, and an update leaves a box as it is
 
 **Keyframes to video works again (#76).** Since v1.35.1 every "Keyframes to video" call ended in the lane's 500, "material

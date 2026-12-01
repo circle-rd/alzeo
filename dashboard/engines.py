@@ -82,6 +82,11 @@ ENGINES = {
     "qwen38-inkling.service": {
         "engine": "SGLang", "version": "nightly 03fde9cc", "reports": "0.0.0.dev1+inkling2",
         "pin": "lmsysorg/sglang@sha256:bc811ac7ac68c6fca116a49750baca817b8613a30abface8a347682b55d132e3"},
+    # install-embeddings.sh EMBED_IMAGE: Hugging Face's text-embeddings-inference, the arm64 build of
+    # 1.9.4 (cpu-1.9.4 is amd64 only), by its digest
+    "qwen38-embed.service": {
+        "engine": "TEI", "version": "1.9.4", "reports": None,
+        "pin": "ghcr.io/huggingface/text-embeddings-inference@sha256:798cd7615e060a72ccbdf19aa0ada52289c6a0147490195bafaece6ce04d70f1"},
     # install-image.sh and install-video.sh WHEEL: SGLang's diffusion runtime in the lane's own venv
     "qwen38-image.service": {"engine": "SGLang Diffusion", "version": "0.5.21", "reports": None,
                              "pin": "sglang[diffusion]==0.5.21"},

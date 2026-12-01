@@ -250,7 +250,8 @@ UNITS = ("qwen38-sglang.service", "qwen38-flash.service", "qwen38-image.service"
          "qwen38-video.service", "qwen38-kolibri.service", "qwen38-nemotron.service",
          "qwen38-nemotron-super.service", "qwen38-flash-local.service", "qwen38-ornith-122b.service",
          "qwen38-flash-unsloth.service", "qwen38-image-h3.service", "qwen38-transcribe.service",
-         "qwen38-lfm25.service", "qwen38-lfm3.service", "qwen38-inkling.service", "qwen38-keepalive.service")
+         "qwen38-lfm25.service", "qwen38-lfm3.service", "qwen38-inkling.service", "qwen38-embed.service",
+         "qwen38-keepalive.service")
 # The speech lane (install-speech.sh): Qwen3-ASR and Kokoro on the CPU, beside whichever engine serves. It is
 # none of the engines that take the GPU in turn (lifecycle.ENGINE_UNITS, UNITS above): no Load, no boot to
 # follow, no restart owed by an engine's inputs. The page shows it since v1.58.0 and starts or stops its unit.
@@ -263,7 +264,8 @@ JOURNAL_UNITS = UNITS + (AGENT_UNIT, SPEECH_UNIT, COCKPIT_UNIT)   # what the Log
 # Logs tab, the diagnostics bundle and the container stats read.
 SGL_CONTAINERS = ("qwen38-sglang", "qwen38-flash", "qwen38-lfm25", "qwen38-inkling")
 CONTAINERS = SGL_CONTAINERS + ("qwen38-kolibri", "qwen38-nemotron", "qwen38-nemotron-super", "qwen38-flash-local",
-                               "qwen38-ornith-122b", "qwen38-flash-unsloth", "qwen38-transcribe", "qwen38-lfm3")
+                               "qwen38-ornith-122b", "qwen38-flash-unsloth", "qwen38-transcribe", "qwen38-lfm3",
+                               "qwen38-embed")
 
 UNIT2CONT = {"qwen38-sglang.service": "qwen38-sglang",
              "qwen38-flash.service": "qwen38-flash",
@@ -276,7 +278,8 @@ UNIT2CONT = {"qwen38-sglang.service": "qwen38-sglang",
              "qwen38-transcribe.service": "qwen38-transcribe",
              "qwen38-lfm25.service": "qwen38-lfm25",
              "qwen38-lfm3.service": "qwen38-lfm3",
-             "qwen38-inkling.service": "qwen38-inkling"}
+             "qwen38-inkling.service": "qwen38-inkling",
+             "qwen38-embed.service": "qwen38-embed"}
 HISTORY_FILE_NAME = "cockpit-history.json"
 
 EVENTS: deque = deque(maxlen=200)
@@ -1501,6 +1504,50 @@ def llamacpp_engine_state(unit: str, *, active: str, sub: str, prev_state: str |
 TRANSCRIBE_UNIT = "qwen38-transcribe.service"
 TRANSCRIBE_UNIT_PATH = SYSTEMD_DIR / TRANSCRIBE_UNIT
 TRANSCRIBE_CONTAINER = "qwen38-transcribe"
+
+# ── The embeddings lane: TEI on the CPU, beside every lane ─────────────────────────────────────────────────────
+# Perplexity's pplx-embed-v1-0.6b (v1.60), served by Hugging Face's text-embeddings-inference on the CPU, on its
+# own port (30028, its unit's --port) and on 127.0.0.1 alone, with no key (TEI writes its argument list to the
+# journal): the keepalive proxy relays /v1/embeddings to it while it serves, with the box's key as on every client
+# route. It holds no GPU and runs beside whichever lane serves, like the speech lane: nothing stops for it, and
+# its Load (prepare, then enable and start) stops nothing either.
+EMBED_UNIT = "qwen38-embed.service"
+EMBED_UNIT_PATH = SYSTEMD_DIR / EMBED_UNIT
+
+
+def embed_unit_model(text: str):
+    """The repository the embeddings lane serves, read from its unit: --model-id names its snapshot by its path
+    in the cache the unit mounts (/root/.cache/huggingface/hub/models--<owner>--<name>/snapshots/<rev>), which TEI
+    reads as a local model (a repository id, it fetched from the Hub at every start: the review of v1.60.0)."""
+    m = re.search(r"--model-id\s+/root/\.cache/huggingface/hub/models--([^/\s]+)/snapshots/[0-9a-f]{40}\b", text)
+    return m.group(1).replace("--", "/", 1) if m else None
+
+
+def embed_unit_files(text: str) -> list:
+    """The files the embeddings lane's unit checks before its engine starts, where it checks them: its
+    ExecStartPre names the snapshot on the host and each file of it TEI reads (snap="..."; for f in ...; do
+    [ -f "$snap/$f" ]), and its start stops at 78 without any of them. [] for a unit that checks none."""
+    m = re.search(r'snap="([^"]+)"; for f in ([^;]+); do \[ -f "\$snap/\$f" \]', text)
+    return [Path(m.group(1)) / f for f in m.group(2).split()] if m else []
+
+
+def embed_port() -> int:
+    """The embeddings lane's port, as its unit says it (its engine's --port: install-embeddings.sh, EMBED_PORT)."""
+    try:
+        m = re.search(r"--port\s+(\d+)", EMBED_UNIT_PATH.read_text(errors="replace"))
+        return int(m.group(1)) if m else 30028
+    except (OSError, ValueError):
+        return 30028
+
+
+def embed_healthy() -> bool:
+    """TEI's own /health on the lane's port, on 127.0.0.1 where its unit binds it: it answers once the model is
+    loaded, and asks no key."""
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{embed_port()}/health", timeout=3).read()
+        return True
+    except Exception:  # noqa: BLE001 (no answer is the answer)
+        return False
 
 
 def transcribe_serving() -> bool:
@@ -3311,6 +3358,15 @@ def unit_target(unit: str) -> dict:
         m = re.search(r"\s-m\s+/root/\.cache/huggingface/hub/models--([^/\s]+)/snapshots/[0-9a-f]{40}/\S*", text)
         model = m.group(1).replace("--", "/") if m else None
         return {"model": model, "target": "transcribe" if model else None}
+    if unit == EMBED_UNIT:
+        # one checkpoint, one target: the repository whose snapshot its engine's --model-id names
+        # (the unit is this lane's only record, like the speech lane's)
+        try:
+            text = EMBED_UNIT_PATH.read_text(errors="replace")
+        except OSError:
+            return {"model": None, "target": None}
+        model = embed_unit_model(text)
+        return {"model": model, "target": "embeddings" if model else None}
     if unit == "qwen38-video.service":
         # one checkpoint, one target, same rule as the image lane
         model = _video_unit_flag("--model-path", "MiniMaxAI/MiniMax-H3") \
@@ -3682,7 +3738,7 @@ def collect_lifecycle():
     engines = {}
     prev = dict(LIFE.get("states", {}))
     states = {}
-    for unit in lc.ENGINE_UNITS + ("qwen38-keepalive.service",):
+    for unit in lc.ENGINE_UNITS + ("qwen38-keepalive.service", EMBED_UNIT):
         raw = run(["systemctl", "show", unit, "-p",
                    "ActiveState,SubState,ActiveEnterTimestampMonotonic,StateChangeTimestampMonotonic,"
                    "InvocationID,Result,NRestarts"])
@@ -3692,6 +3748,32 @@ def collect_lifecycle():
             # pressure, a wedged engine's very case, leaving it as it was
             LAST_RUN[unit] = d["InvocationID"]
         active = d.get("ActiveState", "?")
+        if unit == EMBED_UNIT:
+            # the embed lane, beside every lane: no card until its unit is installed, then systemd's word
+            # and TEI's own /health, with no boot to parse and no belt to feed. Its unit is active from the
+            # docker run on, while TEI loads the model and the proxy answers 503: ready once /health
+            # answers, starting until then; and failed when systemd says so (its preflight's 78), which read
+            # "stopped" (code review of v1.60.0)
+            if not EMBED_UNIT_PATH.exists():
+                continue
+            st = lc.derive_state(unit_active=active, unit_sub=d.get("SubState", "?"),
+                                 container_running=active == "active",
+                                 healthy=active == "active" and embed_healthy(), boot={"stage": None})
+            states[unit] = st["state"]
+            elapsed = None
+            try:
+                mono_us = int(d.get("ActiveEnterTimestampMonotonic", "0"))
+                if mono_us > 0 and active == "active":
+                    elapsed = round(max(0.0, monotonic_now() - mono_us / 1e6), 1)
+            except ValueError:
+                pass
+            engines[unit] = {"state": states[unit], **unit_target(unit), "served_target": None,
+                             "stage_done": [], "stages": ["init"], "detail": "", "kind": "embed",
+                             "result": d.get("Result", ""), "restarting": bool(st.get("restarting")),
+                             "zombie": False, "zombie_in": None, "crashed_serving": False,
+                             "restarts": 0, "elapsed": elapsed, "state_elapsed": None,
+                             "eta": None, "overdue": False, "boots": [], "pools": {}}
+            continue
         if unit not in lc.ENGINE_UNITS:
             states[unit] = "ready" if active == "active" else "stopped"
             continue
@@ -4199,6 +4281,7 @@ def lane_prepared(lane: str):
             "flash-unsloth": FLASH_UNSLOTH_UNIT_PATH, "image-h3": IMAGE_H3_UNIT_PATH,
             "transcribe": TRANSCRIBE_UNIT_PATH, "lfm25": LFM25_UNIT_PATH, "lfm3": LFM3_UNIT_PATH,
             "inkling": INKLING_UNIT_PATH,
+            "embeddings": EMBED_UNIT_PATH,
             "flash": UNIT_PATHS["qwen38-flash.service"], "27b": UNIT_PATHS["qwen38-sglang.service"]}[lane]
     try:
         text = unit.read_text(errors="replace")
@@ -4218,6 +4301,21 @@ def lane_prepared(lane: str):
             return Path(waits.group(1)).stat().st_size > 0     # [ -s ]: an empty one is skipped
         except OSError:
             return False
+    if lane == "embeddings":
+        # TEI's image by its digest, and the model whole in the cache its unit mounts: its Load fetches
+        # both (install-embeddings.sh --prepare), no switch ever does
+        m = re.search(r"\S+@sha256:[0-9a-f]{64}", text)
+        if not (m and run(["docker", "image", "inspect", "--format", "{{.Id}}", m.group(0)],
+                          timeout=10).strip().startswith("sha256:")):
+            return False
+        model = embed_unit_model(text)
+        if not (model and served_snapshot(text, model)[0] == "complete"):
+            return False
+        # and every file its unit's preflight checks (the ONNX export TEI's ORT serves, the tokenizer, the
+        # configs): snapshot_complete reads the safetensors alone, and a snapshot without the rest passed for
+        # prepared, so the Load its 78 asks for skipped the fetch and started it into the same 78 (code
+        # review of v1.60.0)
+        return all(f.is_file() for f in embed_unit_files(text))
     if lane in ("flash-local", "ornith-122b", "flash-unsloth", "transcribe", "lfm25", "lfm3", "inkling"):
         # its image is pulled as published, by digest: the one digest its unit names (FP4-Local's and Ornith's one,
         # llama.cpp's for the Unsloth GGUF and NVIDIA Nemotron Transcribe lanes, the 27B's for the LFM2.5 lane, whose
@@ -4471,8 +4569,8 @@ def collect_lanes_ready():
     """30 s tier: which side lanes are prepared, for the Load journey (it builds a lane's
     runtime first when it is not)."""
     return {lane: lane_prepared(lane) for lane in ("image", "video", "kolibri", "nemotron", "nemotron-super", "flash-local", "ornith-122b",
-                                                   "flash-unsloth", "image-h3", "transcribe", "lfm25", "lfm3", "inkling", "flash",
-                                                   "27b")}
+                                                   "flash-unsloth", "image-h3", "transcribe", "lfm25", "lfm3", "inkling",
+                                                   "embeddings", "flash", "27b")}
 
 
 UNIT_OF_LANE = {"image": "qwen38-image.service", "video": "qwen38-video.service", "kolibri": KOLIBRI_UNIT,
@@ -4834,8 +4932,15 @@ SERVING_UNITS = {"qwen38-sglang.service", "qwen38-flash.service",
                  "qwen38-video.service", "qwen38-kolibri.service", "qwen38-nemotron.service",
                  "qwen38-nemotron-super.service", "qwen38-flash-local.service", "qwen38-ornith-122b.service",
                  "qwen38-flash-unsloth.service", "qwen38-image-h3.service", "qwen38-transcribe.service",
-                 "qwen38-lfm25.service", "qwen38-lfm3.service", "qwen38-inkling.service", AGENT_UNIT}
-UNIT_VERBS = {"start", "stop", "restart"}
+                 "qwen38-lfm25.service", "qwen38-lfm3.service", "qwen38-inkling.service", EMBED_UNIT, AGENT_UNIT}
+# enable: the embed lane's Load makes it the boot lane of its own (beside every lane), the one verb
+# the cockpit's Load of a lane with no switch target needs (the switch enables the others); disable
+# takes that back, from its card, as the speech lane's card does (code review of v1.60.0: once loaded,
+# nothing on the page took it out of the boot, and Stop holds until the next boot only). Both are
+# offered for the lanes beside alone (ENABLE_UNITS): an engine lane takes the boot by its switch, and
+# an enable of one beside the boot lane would start two engines at boot (review, 2026-11-19).
+UNIT_VERBS = {"start", "stop", "restart", "enable", "disable"}
+ENABLE_UNITS = {EMBED_UNIT}
 
 def _lane_unit_texts() -> list[str]:
     """What every lane's installed unit or launcher says (the caches it reads, the revisions it
@@ -4844,7 +4949,7 @@ def _lane_unit_texts() -> list[str]:
     for path in (UNIT_PATHS["qwen38-sglang.service"], UNIT_PATHS["qwen38-flash.service"],
                  KOLIBRI_UNIT_PATH, NEMOTRON_UNIT_PATH, NEMOTRON_SUPER_UNIT_PATH, FLASH_LOCAL_UNIT_PATH,
                  ORNITH_122B_UNIT_PATH, FLASH_UNSLOTH_UNIT_PATH, IMAGE_UNIT_PATH, VIDEO_UNIT_PATH, IMAGE_H3_UNIT_PATH,
-                 TRANSCRIBE_UNIT_PATH, LFM25_UNIT_PATH, LFM3_UNIT_PATH, INKLING_UNIT_PATH):
+                 TRANSCRIBE_UNIT_PATH, LFM25_UNIT_PATH, LFM3_UNIT_PATH, INKLING_UNIT_PATH, EMBED_UNIT_PATH):
         try:
             texts.append(path.read_text(errors="replace"))
         except OSError:
@@ -4998,6 +5103,8 @@ def target_lane(target: str) -> str:
         return "lfm3"
     if target == "inkling":
         return "inkling"
+    if target == "embeddings":
+        return "embeddings"
     if target == "video":
         return "video"
     if target.startswith("kolibri"):
@@ -5020,7 +5127,8 @@ def target_lane(target: str) -> str:
 
 ACTIONS["prepare"] = {
     "danger": "low",
-    "params": {"target": ACTIONS["switch"]["params"]["target"]},
+    # the embed lane's Load prepares it too, with no switch target of its own (beside every lane)
+    "params": {"target": ACTIONS["switch"]["params"]["target"] + ["embeddings"]},
     "argv": lambda p: ["bash", str(REPO_DIR / "prepare-lane.sh"), target_lane(p["target"])]
                       + ([p["target"]] if target_lane(p["target"]) in ("flash", "27b") else []),
     # The flash lane's image (15 GB) and its checkpoint (up to 136 GB) in one job. Past its
@@ -7294,6 +7402,7 @@ def job_diag_bundle(job: Job):
         (tdp / "journal-ornith-122b.txt").write_text(run(["journalctl", "-u", ORNITH_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
         (tdp / "journal-flash-unsloth.txt").write_text(run(["journalctl", "-u", FLASH_UNSLOTH_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
         (tdp / "journal-transcribe.txt").write_text(run(["journalctl", "-u", TRANSCRIBE_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
+        (tdp / "journal-embed.txt").write_text(run(["journalctl", "-u", EMBED_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
         (tdp / "journal-lfm25.txt").write_text(run(["journalctl", "-u", LFM25_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
         (tdp / "journal-lfm3.txt").write_text(run(["journalctl", "-u", LFM3_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
         (tdp / "journal-inkling.txt").write_text(run(["journalctl", "-u", INKLING_UNIT, "-n", "300", "--no-pager", "-o", "short-iso"], timeout=15))
@@ -8203,9 +8312,13 @@ def job_delete_runtime(job: Job):
 # and the flash lane's launcher (the user's file). Their switch rewrites only the target; a lane beside them takes its
 # new unit from its switch, which renders it and fetches its checkpoint (code review of v1.52.0)
 PENDING_UNITS = ("qwen38-sglang.service", "qwen38-flash.service")
+# and the embeddings lane's, which no switch drives (a lane beside every lane): its Load prepares what its new unit
+# reads, then this puts that unit in place the same way, from its own fixed staging path by its exact sudoers line.
+# TEI reads its snapshot as it is, so it is none of PENDING_UNITS, whose checkpoint the pose patches (code review of
+# v1.60.0: the action refused it, 400 "invalid unit", and its Load stopped there)
 ACTIONS["apply_pending"] = {
     "danger": "medium",
-    "params": {"unit": list(PENDING_UNITS)},
+    "params": {"unit": list(PENDING_UNITS) + [EMBED_UNIT]},
     "argv": None,
     "timeout": 180,
 }
@@ -8337,6 +8450,8 @@ def start_action(name: str, params: dict, origin: str = "ui") -> tuple[int, dict
         if val not in allowed:
             return 400, {"error": f"invalid {key}"}
         clean[key] = val
+    if name == "unit" and clean["verb"] in ("enable", "disable") and clean["unit"] not in ENABLE_UNITS:
+        return 400, {"error": "invalid verb"}
     # lifecycle gates: the server refuses what the UI also disables
     if name in KOLIBRI_CANNOT and kolibri_serving():
         audit({"kind": "action_blocked", "action": name, "params": clean, "reasons": [KOLIBRI_CANNOT[name]]})

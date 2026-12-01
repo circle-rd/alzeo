@@ -195,6 +195,25 @@ class TheSummarySaysWhatBecameOfEachOtherLane(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+    def test_a_lane_no_switch_drives_is_told_its_own_commands_without_a_cockpit(self):
+        # the embeddings lane ("-", no switch target): with the cockpit off, its line sent the
+        # person to "the cockpit's Lanes view" and nowhere else (the review of v1.60.0)
+        d = pathlib.Path(tempfile.mkdtemp(prefix="lane-line-"))
+        unit = d / "qwen38-embed.service"
+        unit.write_text("[Unit]\n")
+        for state in ("units", "installed", "proved"):
+            with self.subTest(state):
+                script = ("set -euo pipefail\nCOCKPIT=0\n" + self.FUNC +
+                          f'\nlane_line "Embeddings " {state} embeddings - "3 GB" "{unit}"\n')
+                r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                                   env={"PATH": "/usr/bin:/bin"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("sudo systemctl enable --now qwen38-embed.service", r.stdout)
+                self.assertNotIn("switch-model.sh", r.stdout)
+                if state == "units":
+                    self.assertIn("./prepare-lane.sh embeddings", r.stdout)
+                    self.assertNotIn("cockpit", r.stdout)
+
     def test_left_out_but_still_on_the_box(self):
         out = self.line("off", True)
         self.assertIn("left out by --no-image on this run, so not updated", out)

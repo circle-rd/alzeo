@@ -23,7 +23,7 @@ SIDE = {"install-image.sh": "image", "install-video.sh": "video", "install-kolib
         "install-nemotron-super.sh": "nemotron-super", "install-flash-local.sh": "flash-local",
         "install-ornith-122b.sh": "ornith-122b", "install-flash-unsloth.sh": "flash-unsloth",
         "install-image-h3.sh": "image-h3", "install-transcribe.sh": "transcribe", "install-lfm25.sh": "lfm25",
-        "install-lfm3.sh": "lfm3", "install-inkling.sh": "inkling"}
+        "install-lfm3.sh": "lfm3", "install-inkling.sh": "inkling", "install-embeddings.sh": "embeddings"}
 SOURCE = '. "$HERE/lanes.sh"\n'
 
 
@@ -466,7 +466,7 @@ class TheRunSaysIt(unittest.TestCase):
         units = wall.units_dir({"qwen38-nemotron.service": "[Service]\n"})
         script = wall.walled("prepare-lane.sh", at=PREPARE_SIDE, units=units)
         for lane in ("image", "video", "kolibri", "nemotron-super", "flash-local", "ornith-122b", "flash-unsloth", "image-h3",
-                     "transcribe", "lfm25", "lfm3", "inkling"):
+                     "transcribe", "lfm25", "lfm3", "inkling", "embeddings"):
             with self.subTest(lane):
                 env, record = wall.fenced_env(QWEN38_MEMORY_CLASS="64")
                 r = subprocess.run(["bash", script, lane], capture_output=True, text=True, timeout=60, env=env)
@@ -496,6 +496,7 @@ class TheRunSaysIt(unittest.TestCase):
     def test_the_lanes_that_fit_come_from_boxmem(self):
         r = subprocess.run([sys.executable, "-I", str(REPO / "boxmem.py"), "fitting", "--class", "64"],
                            capture_output=True, text=True)
+        # the embed lane is not among them: never measured on a 64 GB box, as the other lanes refused there
         self.assertEqual(r.stdout.split(), ["27b", "nemotron", "speech"])
         self.assertNotIn("the 27B and Nemotron 3.5 Bolt here", INSTALL, "a second list of them in install.sh")
 

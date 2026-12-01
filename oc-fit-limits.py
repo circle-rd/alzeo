@@ -41,7 +41,9 @@ def _oc_major() -> str:
     compaction merge writes the v2 block on such a box, as install.sh exports OC_MAJOR
     for its own calls."""
     try:
-        return (CONFIG_DIR / "opencode.major").read_text().splitlines()[0].strip() or "1"
+        # an empty marker is the default too: [0] of its no lines raised IndexError, which OSError does not catch, and
+        # the tool failed at import (2026-11-24)
+        return ((CONFIG_DIR / "opencode.major").read_text().splitlines() or [""])[0].strip() or "1"
     except OSError:
         return "1"
 
