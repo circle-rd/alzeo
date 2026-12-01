@@ -394,6 +394,8 @@ class TheOpencode2DefaultInOpencodeMdIsComplete(unittest.TestCase):
     swapped on a crossing, and a run whose download fails keeps serving the OpenCode already
     installed and writes nothing for the other major (blind review of 2026-11-20, D2/D3)."""
 
+    PINNED = re.search(r'^OPENCODE2_VERSION="\$\{OPENCODE2_VERSION:-([0-9.]+)\}"', (REPO / "install.sh").read_text(), re.M).group(1)
+
     def section(self):
         text = (REPO / "docs/opencode.md").read_text()
         i = text.index("## OpenCode 2, the default since v1.56.0")
@@ -402,12 +404,14 @@ class TheOpencode2DefaultInOpencodeMdIsComplete(unittest.TestCase):
     def test_the_section_says_2_is_the_default_and_what_a_plain_run_installs(self):
         s = self.section()
         self.assertIn("a plain `./install.sh`", s)
-        self.assertIn("2.3.2", s)
+        self.assertIn(f"installs the pinned {self.PINNED} (", s)
         self.assertIn("opencode.major", s)
+        readme = (REPO / "README.md").read_text()
+        self.assertEqual(set(re.findall(r"(\d+\.\d+\.\d+) since v1\.\d+\.0", readme)), {self.PINNED}, "the README's OpenCode 2")
 
     def test_the_first_update_of_a_1_x_box_is_said_with_the_end_message(self):
         s = self.section()
-        self.assertIn("moved to 2.3.2; to go back: ./install.sh --opencode 1", s)
+        self.assertIn(f"moved to {self.PINNED}; to go back: ./install.sh --opencode 1", s)
 
     def test_going_back_to_1x_is_remembered_and_swaps_the_plugin(self):
         s = self.section()

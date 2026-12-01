@@ -34,11 +34,12 @@ const CHROME = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromi
   '/snap/bin/chromium'].find(existsSync);
 // install.sh pins the linux-arm64 asset, the one a DGX Spark runs; the CI runner is x86_64, so the bench
 // carries that asset's digest for the same release (GitHub's digest, checked against the download on
-// 2026-10-23, 1.19.5's on 2026-10-30 and 1.19.6's on 2026-11-18, 2.3.2's on 2026-11-22). A new pin in install.sh fails here until its x64 digest is added:
+// 2026-10-23, 1.19.5's on 2026-10-30 and 1.19.6's on 2026-11-18, 2.3.2's on 2026-11-22, 2.4.3's on 2026-12-01). A new pin in install.sh fails here until its x64 digest is added:
 // two pins, one release.
 const X64_SHA256 = { '1.19.5': '588310a336fa3b9df36b3f0225b26f679d453efaad0cf3d66c3651ef3ec1647a',
   '1.19.6': '47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057',
-  '2.3.2': '563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0' };   // read on the API 2026-11-22
+  '2.3.2': '563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0',
+  '2.4.3': '1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7' };   // read on the API 2026-12-01
 const checks = [];
 const ok = (name, cond, detail = '') => { checks.push({ name, ok: !!cond, detail: String(detail).slice(0, 220) }); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
