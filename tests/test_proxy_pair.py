@@ -2658,7 +2658,9 @@ class ThePairsPieces(unittest.TestCase):
         self.assertTrue(gone["cockpit"], gone)
         self.assertEqual(len(FakeCockpit.logins), 2)
 
-    def test_the_cockpit_is_found_where_its_unit_binds_it(self):
+    def test_the_cockpit_is_found_on_the_boxs_own_loopback_at_its_units_port(self):
+        # whatever address it was given besides: since v1.59.1 it answers there too. Asked at the tailnet address its unit
+        # names, it was not found while Tailscale was down, and the pair's tile said nothing (2026-12-01)
         unit = self.tmp / "dashboard.service"
         saved, url = self.mod.COCKPIT_UNIT_FILE, os.environ.pop("QWEN38_COCKPIT_URL", None)
         def back():
@@ -2669,8 +2671,8 @@ class ThePairsPieces(unittest.TestCase):
         self.mod.COCKPIT_UNIT_FILE = str(unit)
         for text, base in (("", "http://127.0.0.1:30090"),
                            ("Environment=COCKPIT_BIND=0.0.0.0\nEnvironment=COCKPIT_PORT=30091\n", "http://127.0.0.1:30091"),
-                           ("Environment=COCKPIT_BIND=192.0.2.10\n", "http://192.0.2.10:30090"),   # RFC 5737
-                           ('Environment="COCKPIT_BIND=fd7a::1"\n', "http://[fd7a::1]:30090")):
+                           ("Environment=COCKPIT_BIND=192.0.2.10\n", "http://127.0.0.1:30090"),   # RFC 5737
+                           ('Environment="COCKPIT_BIND=fd7a::1"\nEnvironment="COCKPIT_PORT=30190"\n', "http://127.0.0.1:30190")):
             with self.subTest(unit=text):
                 unit.write_text(text)
                 self.assertEqual(self.mod._cockpit_base(), base)

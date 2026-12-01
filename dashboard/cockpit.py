@@ -4785,17 +4785,12 @@ def engine_table() -> dict:
     return table
 
 
-def collect_api() -> dict:
-    """Where a client sends its requests: the keepalive proxy's port, the interface it listens on, whether it speaks
-    TLS and whether it takes keys of its own, read from its unit as systemd runs it (Hasan, 2026-10-18: the address
-    to give a client, plain and in sight, for whoever reads nothing else). Only these four are taken from the unit,
-    whose environment holds keys: nothing else of it leaves this function. The host is the page's to add, the address
-    the browser reached the cockpit by, the one that works from there. The transcribe lane's own unit is read the
-    same way, for its bind and port alone: it serves no text, so while it serves the proxy's address says nothing
-    of it, and no key leaves its unit either."""
+def proxy_unit_env() -> tuple[str, dict, bool]:
+    """The proxy's unit as systemd runs it: what it shows, the three names the cockpit reads of its environment (the
+    interface, the certificate, the file of client keys: nothing else of it leaves this function, which holds keys), and
+    whether a file it takes its environment from could not be read."""
     show = run(["systemctl", "show", "qwen38-keepalive.service", "-p", "ExecStart", "-p", "Environment",
                 "-p", "EnvironmentFiles"], timeout=5) or ""
-    port = re.search(r"keepalive-proxy\.py (\d+)", show)
     names = r"(?<![A-Za-z0-9_])(PROXY_BIND|QWEN38_TLS_CERT|QWEN38_CLIENT_KEYS_FILE)="
     env = dict(re.findall(names + r"(\S*)", show))
     # and the files the unit reads its environment from, which systemctl show does not unfold: the docs put the
@@ -4810,6 +4805,43 @@ def collect_api() -> dict:
             continue
         for k, v in re.findall(r"^\s*(?:export\s+)?" + names + r"[\"']?([^\"'\s#]*)", text, re.M):
             env[k] = v
+    return show, env, unread
+
+
+class NoClientKey(Exception):
+    """The proxy knows its clients by their keys, and the cockpit has none of its own: in words that say what to add."""
+
+
+def proxy_bearer() -> str:
+    """The key the cockpit's own calls to the proxy carry (Smoke, Decide): the box's, or, where the proxy knows its
+    clients by their keys (docs/clients.md), the one its file labels "cockpit". With the box's, which that proxy refuses as
+    any key it does not list, Smoke and Decide failed on such a box with a 401 that said nothing of it (2026-12-01)."""
+    path = proxy_unit_env()[1].get("QWEN38_CLIENT_KEYS_FILE")
+    if not path:
+        return api_key()
+    knows = f"this box's proxy knows its clients by their keys ({path})"
+    try:
+        keys = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as e:
+        raise NoClientKey(f"{knows}, and the cockpit cannot read them ({type(e).__name__})") from None
+    mine = next((k for k, label in (keys.items() if isinstance(keys, dict) else ())
+                 if isinstance(label, str) and label.strip().lower() == "cockpit" and k.strip()), None)
+    if mine is None:
+        raise NoClientKey(f'{knows}, and none of them is the cockpit\'s: add one to it, labelled "cockpit" '
+                          '({"<a long random key>": "cockpit"}), then sudo systemctl restart qwen38-keepalive')
+    return mine
+
+
+def collect_api() -> dict:
+    """Where a client sends its requests: the keepalive proxy's port, the interface it listens on, whether it speaks
+    TLS and whether it takes keys of its own, read from its unit as systemd runs it (Hasan, 2026-10-18: the address
+    to give a client, plain and in sight, for whoever reads nothing else). Only these four are taken from the unit,
+    whose environment holds keys: nothing else of it leaves this function. The host is the page's to add, the address
+    the browser reached the cockpit by, the one that works from there. The transcribe lane's own unit is read the
+    same way, for its bind and port alone: it serves no text, so while it serves the proxy's address says nothing
+    of it, and no key leaves its unit either."""
+    show, env, unread = proxy_unit_env()
+    port = re.search(r"keepalive-proxy\.py (\d+)", show)
     # the box's addresses another machine can reach it by, the tailnet's first: the page opened on the box itself
     # (127.0.0.1) has no other to offer (captures of 2026-11-09). Container bridges are no one's way in
     addrs = []
@@ -5691,12 +5723,14 @@ def systemone_available(max_age: float = 60.0) -> dict:
             SYSTEMONE_CACHE.update(data=out, ts=time.time(), key=key)
             return out
         out = {"available": False, "lane": key[1], "reason": "", "status": None}
-        req = urllib.request.Request(PROXY_BASE + "/v1/systemone", SYSTEMONE_PROBE_BODY,
-                                     {"Content-Type": "application/json",
-                                      "Authorization": f"Bearer {api_key()}"})
         try:
+            req = urllib.request.Request(PROXY_BASE + "/v1/systemone", SYSTEMONE_PROBE_BODY,
+                                         {"Content-Type": "application/json",
+                                          "Authorization": f"Bearer {proxy_bearer()}"})
             urllib.request.urlopen(req, timeout=20, **PROXY_TLS).read()
             out.update(available=True, status=200)      # answered a stateless call: it serves
+        except NoClientKey as e:
+            out["reason"] = str(e)
         except urllib.error.HTTPError as e:
             out["status"] = e.code
             if e.code in (400, 422):
@@ -5727,9 +5761,13 @@ def systemone_call(payload: dict) -> tuple[int, dict]:
         return 400, {"error": "at least one question is required"}
     body = json.dumps({"state": state, "questions": questions,
                        "model": str(payload.get("model") or "jev-latest")}).encode()
+    try:
+        key = proxy_bearer()
+    except NoClientKey as e:
+        return 502, {"error": str(e)}
     req = urllib.request.Request(PROXY_BASE + "/v1/systemone", body,
                                  {"Content-Type": "application/json",
-                                  "Authorization": f"Bearer {api_key()}"})
+                                  "Authorization": f"Bearer {key}"})
     t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=600, **PROXY_TLS) as r:
@@ -7376,10 +7414,14 @@ def job_smoke(job: Job):
                        "chat_template_kwargs": {"enable_thinking": False},
                        "messages": [{"role": "user",
                                      "content": "Reply with exactly: COCKPIT-SMOKE-OK"}]}).encode()
+    try:
+        key = proxy_bearer()
+    except NoClientKey as e:
+        return False, [f"smoke not run: {e}"], {"ok": False, "reason": "no client key"}
     # X-Alzeo-Here: this box's engine answers it, never the other box of a pair that serves the same model (v6.52)
     req = urllib.request.Request(PROXY_BASE + "/v1/chat/completions", body,
                                  {"Content-Type": "application/json", "X-Alzeo-Here": "1",
-                                  "Authorization": f"Bearer {api_key()}"})
+                                  "Authorization": f"Bearer {key}"})
     t0 = time.time()
     out = json.loads(urllib.request.urlopen(req, timeout=280, **PROXY_TLS).read())
     txt = (out["choices"][0]["message"].get("content") or "").strip()
@@ -9248,6 +9290,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             self.send_json({"error": "auth"}, 401)
             return self._linger()
+        if path == "/api/login" and self.headers.get("Sec-Fetch-Site") == "cross-site":
+            # a page of another site open in the same browser: its five tries locked the cockpit's own login out for a
+            # minute, again and again (2026-12-01). The browser says it itself, and a page cannot: no client but a browser
+            # sends it.
+            self.close_connection = True
+            self.send_json({"error": "a login from another site's page is refused"}, 403)
+            return self._linger()
         raw = self.rfile.read(length) if length else b""
         if path == "/api/login":
             # Rate limit: after 5 failures from one address, lock 60 s. The attempt is counted
@@ -9406,12 +9455,16 @@ class Server(ar.BoundedThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+class Server6(ar.OnIPv6, Server):
+    pass
+
+
 COCKPIT_LISTENERS: list = []      # the cockpit's own, one per address (main)
 
 
 def cockpit_listeners() -> list:
     # port 0 is the kernel's own pick, and another one at each bind
-    return [ar.Listener(lambda addr, port: Server((addr, port), Handler), PORT, lambda addr=addr: addr)
+    return [ar.Listener(lambda addr, port: (Server6 if ":" in addr else Server)((addr, port), Handler), PORT, lambda addr=addr: addr)
             for addr in ([BIND] if PORT == 0 else ar.listen_on(BIND))]
 
 
@@ -9478,10 +9531,11 @@ def main():
     ar.sync_all(COCKPIT_LISTENERS, said, say=lambda line: None)
     states = [ln.state for ln in COCKPIT_LISTENERS]
     on, off = [s for s in states if s["listening"]], [s for s in states if not s["listening"]]
-    if not on:
-        # no address at all (the port is taken): ended, as it always was, and the unit starts it again
+    if all(s["addr"] == ar.LOOPBACK6 for s in on):
+        # no address at all (the port is taken), or the loopback's IPv6 one alone, which is nobody's way in: ended, as it
+        # always was, and the unit starts it again
         raise SystemExit("cockpit: " + "; ".join(s["error"] for s in off))
-    say(f"Alzeo cockpit {VERSION} on " + ", ".join(f"http://{s['addr']}:{PORT}" for s in on) + f" (repo: {REPO_DIR})"
+    say(f"Alzeo cockpit {VERSION} on " + ", ".join(f"http://{ar.literal(s['addr'])}:{PORT}" for s in on) + f" (repo: {REPO_DIR})"
         + ("  [DRY RUN: nothing is executed]" if DRY_RUN else ""))
     for s in off:
         # an address that is not there yet (Tailscale slower than the cockpit at boot) ended the process, which the

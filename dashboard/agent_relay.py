@@ -909,34 +909,56 @@ class RelayServer(BoundedThreadingMixIn, http.server.HTTPServer):
     request_queue_size = 128
 
 
+class OnIPv6:
+    """A server of one IPv6 address, and of that address alone: a socket of theirs takes IPv4's too where the system does
+    not say otherwise (bindv6only)."""
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        super().server_bind()
+
+
+class RelayServer6(OnIPv6, RelayServer):
+    pass
+
+
 def serve(cfg: RelayConfig, bind: str, port: int) -> RelayServer:
     """Bind now (raises OSError if the address is not ours yet); the caller runs
     serve_forever in its own thread."""
-    return RelayServer((bind, port), make_handler(cfg))
+    return (RelayServer6 if ":" in bind else RelayServer)((bind, port), make_handler(cfg))
 
 
 # ── one listener per address ─────────────────────────────────────────────────
-LOOPBACK = "127.0.0.1"
+LOOPBACK, LOOPBACK6 = "127.0.0.1", "::1"
 EVERY_INTERFACE = ("0.0.0.0", "")
 
 
+def literal(addr: str) -> str:
+    """An address as a URL writes it: an IPv6 one in its brackets."""
+    return f"[{addr}]" if ":" in (addr or "") else addr
+
+
 def listen_on(configured: str) -> list[str]:
-    """Where a server given one address listens: on the box's own loopback, first, and on that address. Never another
-    address of the network than the one given, and nothing beside every interface, which has the loopback. With the
+    """Where a server given an address listens: on the box's own loopback, first, and on that address; or on each of
+    several, a comma between them (the relay on the tailnet and on a LAN: "tailscale,192.168.1.10"). Never another
+    address of the network than those given, and nothing beside every interface, which has the loopback. With the
     cockpit and its relay on the tailnet address alone, the box's own screen and an SSH tunnel found nothing at all,
-    and neither did anyone while Tailscale was down (2026-11-30)."""
-    configured = LOOPBACK if configured == "localhost" else configured
-    return [configured] if configured in EVERY_INTERFACE + (LOOPBACK,) else [LOOPBACK, configured]
+    and neither did anyone while Tailscale was down (2026-11-30). And on the loopback's IPv6 address where the box has
+    one, for http://[::1]: before the others, as the last one is the address it was given."""
+    given = [LOOPBACK if a == "localhost" else a for a in (x.strip() for x in configured.split(",")) if a] or [""]
+    every = [a for a in given if a in EVERY_INTERFACE]
+    return ([LOOPBACK6] if address_here(LOOPBACK6) else []) + (every[:1] or list(dict.fromkeys([LOOPBACK, *given])))
 
 
 def address_here(addr: str) -> bool:
     """Whether addr is still an address of this box. A listening socket outlives the address it was bound to and
     hears nothing more, so a socket of its own asks."""
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        with socket.socket(socket.AF_INET6 if ":" in addr else socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.bind((addr, 0))
     except OSError as e:
-        return e.errno != errno.EADDRNOTAVAIL
+        return e.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT)     # no such address, no IPv6 at all
     return True
 
 
@@ -973,7 +995,7 @@ class Listener:
             server = self.make(now, self.port)
         except OSError as e:
             self.state = {"addr": now, "listening": False, "since": None,
-                          "error": f"cannot bind {now}:{self.port}: {e.strerror or e}"}
+                          "error": f"cannot bind {literal(now)}:{self.port}: {e.strerror or e}"}
             return False
         self.server = server
         self.state = {"addr": now, "listening": True, "error": None, "since": time.time()}
@@ -1005,7 +1027,7 @@ def sync_all(listeners, said: dict, say=print) -> bool:
     up = True
     for ln in listeners:
         up = ln.sync() and up
-        now = ln.state["error"] or f"listening on {ln.state['addr']}:{ln.port}"
+        now = ln.state["error"] or f"listening on {literal(ln.state['addr'])}:{ln.port}"
         if said.get(ln) != now:
             said[ln] = now
             say(now + ("; retrying" if ln.state["error"] else ""))

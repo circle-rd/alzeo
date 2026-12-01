@@ -423,7 +423,8 @@ as your user) cannot read: it refused to start and every client of :30001 lost i
 also put the engine key on an `Environment=` line, which `systemctl show` prints to any
 local user; an `EnvironmentFile=` is read by systemd as root and is not printed.
 
-`keys.json` is `{"<bearer-token>": "<label>", ...}`; each client sends its
+`keys.json` is `{"<bearer-token>": "<label>", ...}`. Label one of them `cockpit`: the cockpit's own calls
+to the proxy, Smoke and Decide, go with it, and without one they say so instead of failing on a 401. Each client sends its
 own token as the Bearer value, the scheme in any case, as the engine reads it
 (proxy v6.42). Identity is two keys, not one, and the two halves live in
 different places on purpose: the client's bearer names them

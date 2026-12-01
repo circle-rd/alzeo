@@ -55,7 +55,7 @@ class Quiet(http.server.BaseHTTPRequestHandler):
 
 
 def make(addr, port):
-    return ar.RelayServer((addr, port), Quiet)
+    return (ar.RelayServer6 if ":" in addr else ar.RelayServer)((addr, port), Quiet)
 
 
 def get(port, path="/", headers=None, host="127.0.0.1", method="GET"):
@@ -75,11 +75,33 @@ class OneListenerPerAddress(unittest.TestCase):
         return ln
 
     def test_where_a_server_given_one_address_listens(self):
-        for given, want in (("tailscale", ["127.0.0.1", "tailscale"]), ("100.64.0.7", ["127.0.0.1", "100.64.0.7"]),
-                            ("192.168.1.10", ["127.0.0.1", "192.168.1.10"]), ("127.0.0.1", ["127.0.0.1"]),
-                            ("localhost", ["127.0.0.1"]), ("0.0.0.0", ["0.0.0.0"]), ("", [""])):
-            with self.subTest(given=given):
-                self.assertEqual(ar.listen_on(given), want)
+        was = ar.address_here
+        self.addCleanup(setattr, ar, "address_here", was)
+        for six in (True, False):                   # the box's loopback has its IPv6 address, or the box has no IPv6
+            ar.address_here = lambda a: six if a == "::1" else was(a)
+            for given, want in (("tailscale", ["127.0.0.1", "tailscale"]), ("100.64.0.7", ["127.0.0.1", "100.64.0.7"]),
+                                ("192.168.1.10", ["127.0.0.1", "192.168.1.10"]), ("127.0.0.1", ["127.0.0.1"]),
+                                ("localhost", ["127.0.0.1"]), ("0.0.0.0", ["0.0.0.0"]), ("", [""]),
+                                # the tailnet and a LAN, the relay's two (decision 1623)
+                                ("tailscale,192.168.1.10", ["127.0.0.1", "tailscale", "192.168.1.10"]),
+                                ("tailscale, 192.168.1.10,tailscale", ["127.0.0.1", "tailscale", "192.168.1.10"]),
+                                ("127.0.0.1,192.168.1.10", ["127.0.0.1", "192.168.1.10"]), ("localhost,tailscale", ["127.0.0.1", "tailscale"]),
+                                ("192.168.1.10,0.0.0.0", ["0.0.0.0"]),
+                                # nothing between two commas is nothing: read as every interface, it opened the relay on them all
+                                ("tailscale,", ["127.0.0.1", "tailscale"]), (",,192.168.1.10, ", ["127.0.0.1", "192.168.1.10"])):
+                with self.subTest(given=given, six=six):
+                    self.assertEqual(ar.listen_on(given), (["::1"] if six else []) + want)
+
+    def test_the_loopbacks_ipv6_address_is_served_apart(self):
+        if not ar.address_here("::1"):
+            self.skipTest("this box has no IPv6 loopback")
+        ln = self.listener(lambda: "::1")
+        self.assertTrue(ln.sync())
+        self.assertEqual(get(ln.server.server_port, host="::1")[0], 200)
+        with self.assertRaises(OSError):            # and nothing of IPv4's with it
+            get(ln.server.server_port, host="127.0.0.1")
+        self.assertFalse(ar.address_here("2001:db8::7"))
+        self.assertEqual((ar.literal("::1"), ar.literal("127.0.0.1")), ("[::1]", "127.0.0.1"))
 
     def test_the_loopback_answers_while_the_other_address_is_not_there(self):
         now = {"addr": None}
@@ -405,8 +427,12 @@ class ACockpitAsItStarts(unittest.TestCase):
         self.assertEqual(self.answers("127.0.0.1", relay, "/x"), 401, log())
         self.assertEqual(self.answers("127.0.0.3", relay, "/x"), 401, log())
         listens = sorted(a for a in localports._listening().values() if a[1] in (port, relay))
-        self.assertEqual(listens, sorted([("0100007F", port), ("0200007F", port), ("0100007F", relay), ("0300007F", relay)]),
-                         "the address each is given, and the loopback: no other")
+        want = [("0100007F", port), ("0200007F", port), ("0100007F", relay), ("0300007F", relay)]
+        if ar.address_here("::1"):
+            want += [("0" * 24 + "01000000", port), ("0" * 24 + "01000000", relay)]
+            self.assertEqual(self.answers("::1", port, "/api/health"), 200, log())
+            self.assertEqual(self.answers("::1", relay, "/x"), 401, log())
+        self.assertEqual(listens, sorted(want), "the address each is given, and the box's own loopback: no other")
 
     def test_an_address_the_box_has_not_yet_does_not_end_it(self):
         p, port, relay, log = self.start("192.0.2.7", "tailscale")

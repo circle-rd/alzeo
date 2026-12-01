@@ -19,6 +19,7 @@ points at a temp directory, and no collector is allowed to reach the network.
 """
 import http.server
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -2064,6 +2065,67 @@ class WhereAClientSendsItsRequests(Base):
                          {"known": True, "port": 30001, "bind": "0.0.0.0", "tls": True, "client_keys": True})
         self.assertTrue(d["key_file"].endswith("api-key"))
         self.assertNotIn("sekret", json.dumps(d))            # the unit's keys never reach the page
+
+    def keys_file(self, text=None, name="client-keys.json"):
+        f = self.tmp / name
+        if text is not None:
+            f.write_text(text)
+        self.box({"show qwen38-keepalive.service": "ExecStart={ argv[]=/usr/bin/python3 /x/keepalive-proxy.py 30001 ; }\n"
+                                                   f"Environment=QWEN38_CLIENT_KEYS_FILE={f}\n"})
+        return f
+
+    def test_the_cockpits_own_key_to_the_proxy(self):
+        # on a box whose proxy knows its clients by their keys, Smoke and Decide went with the box's, which it lists no more
+        # than another's: a 401 that said nothing of it (decision 1623)
+        self.box({"show qwen38-keepalive.service": "ExecStart={ argv[]=/usr/bin/python3 /x/keepalive-proxy.py 30001 ; }\nEnvironment=\n"})
+        self.assertEqual(self.cp.proxy_bearer(), "k", "the box's key, where the proxy knows no client by its own")
+        for label in ("cockpit", "Cockpit", " cockpit "):
+            self.keys_file(json.dumps({"key-of-a": "alice", "key-of-c": label, "key-of-b": "bob"}))
+            self.assertEqual(self.cp.proxy_bearer(), "key-of-c", label)
+        for text, word in (('{"key-of-a": "alice"}', 'labelled "cockpit"'), ('{"": "cockpit"}', 'labelled "cockpit"'),
+                           ('{"key-of-n": 3}', 'labelled "cockpit"'), ("[]", 'labelled "cockpit"'), ("{", "cannot read them (JSONDecodeError)")):
+            f = self.keys_file(text)
+            with self.assertRaises(self.cp.NoClientKey) as e:
+                self.cp.proxy_bearer()
+            self.assertIn(str(f), str(e.exception))
+            self.assertIn(word, str(e.exception))
+            self.assertNotIn("key-of", str(e.exception), "no client's key is said")
+        self.keys_file(name="not-there.json")
+        with self.assertRaises(self.cp.NoClientKey) as e:
+            self.cp.proxy_bearer()
+        self.assertIn("cannot read them (FileNotFoundError)", str(e.exception))
+
+    def test_smoke_and_decide_carry_it_and_say_what_is_missing(self):
+        sent = []
+
+        class Answer(io.BytesIO):
+            headers = {}
+
+        def urlopen(req, timeout=None):
+            sent.append(dict(req.header_items())["Authorization"])
+            return Answer(json.dumps({"choices": [{"message": {"content": "COCKPIT-SMOKE-OK"}}], "answer": {}}).encode())
+        real = self.cp.urllib.request.urlopen
+        self.addCleanup(setattr, self.cp.urllib.request, "urlopen", real)
+        self.addCleanup(self.cp.LIFE.update, states=dict(self.cp.LIFE.get("states", {})))
+        self.cp.LIFE["states"] = {"qwen38-sglang.service": "ready"}
+        self.cp.urllib.request.urlopen = urlopen
+        ask = {"state": "s", "questions": {"q": {"type": "noyes"}}}
+        self.keys_file(json.dumps({"key-of-c": "cockpit"}))
+        ok, _, _ = self.cp.job_smoke(self.cp.Job("smoke", None, 60))
+        code, _ = self.cp.systemone_call(ask)
+        self.cp.SYSTEMONE_CACHE.update(data=None, ts=0, key=None)
+        available = self.cp.systemone_available()
+        self.assertEqual((ok, code, available["available"]), (True, 200, True))
+        self.assertEqual(sent, ["Bearer key-of-c"] * 3)
+        self.keys_file(json.dumps({"key-of-a": "alice"}))
+        ok, lines, _ = self.cp.job_smoke(self.cp.Job("smoke", None, 60))
+        code, out = self.cp.systemone_call(ask)
+        self.cp.SYSTEMONE_CACHE.update(data=None, ts=0, key=None)
+        available = self.cp.systemone_available()
+        self.assertEqual((ok, code, available["available"]), (False, 502, False))
+        for said in (lines[0], out["error"], available["reason"]):
+            self.assertIn('labelled "cockpit"', said)
+        self.assertEqual(len(sent), 3, "the proxy is not asked with a key it refuses")
 
     def test_the_environment_files_for_three_names_and_one_not_readable(self):
         # the docs put the proxy's secrets in an EnvironmentFile, which systemctl show does not unfold (review of v1.45.1)

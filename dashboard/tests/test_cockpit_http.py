@@ -333,6 +333,19 @@ class Login(Base):
         self.assertEqual(st, 429, "the rate limit let a correct key through while locked")
         self.assertNotIn("Set-Cookie", hdrs)
 
+    def test_another_sites_page_spends_no_try_of_the_address(self):
+        # a page open in the same browser could post five wrong keys at 127.0.0.1 a minute, and lock the cockpit's own login
+        # out with them (2026-12-01): the browser says where a request comes from, and that one is refused before it counts
+        for key in ("wrong", API_KEY):
+            for _ in range(7):
+                st, hdrs, data = self.req("POST", "/api/login", {"key": key}, headers={"Sec-Fetch-Site": "cross-site"})
+                self.assertEqual((st, json.loads(data)["error"]), (403, "a login from another site's page is refused"))
+                self.assertNotIn("Set-Cookie", hdrs)
+        for site in ("same-origin", "same-site", "none", None):
+            st, hdrs, _ = self.req("POST", "/api/login", {"key": API_KEY}, headers={"Sec-Fetch-Site": site} if site else {})
+            self.assertEqual(st, 200, site)
+            self.assertIn("Set-Cookie", hdrs)
+
     def test_a_failure_is_audited(self):
         self.req("POST", "/api/login", {"key": "wrong"})
         log = self.tmp / "cockpit-audit.log"

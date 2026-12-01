@@ -51,8 +51,11 @@ case "$BIND$AGENT_BIND$AGENT_UPSTREAM" in *'|'*|*' '*) die "bind and upstream va
 ipv4(){ [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
         local o; for o in "${BASH_REMATCH[@]:1}"; do [ "$o" -le 255 ] || return 1; done; }
 ipv4 "$BIND" || die "DASH_BIND takes an IPv4 address, 0.0.0.0 for every interface (got '$BIND'): the cockpit does not serve IPv6"
-[ "$AGENT_BIND" = "tailscale" ] || ipv4 "$AGENT_BIND" \
-  || die "DASH_AGENT_BIND takes an IPv4 address or 'tailscale' (got '$AGENT_BIND'): the relay does not serve IPv6"
+# the relay's address, or several with a comma between (the tailnet's and a LAN's)
+bad_agent_bind(){ die "DASH_AGENT_BIND takes an IPv4 address or 'tailscale', or several with a comma between (got '$AGENT_BIND'): the relay serves no IPv6 address but the box's own ::1"; }
+case ",$AGENT_BIND," in *,,*) bad_agent_bind ;; esac
+IFS=, read -r -a AGENT_BINDS <<< "$AGENT_BIND"
+for a in "${AGENT_BINDS[@]}"; do [ "$a" = "tailscale" ] || ipv4 "$a" || bad_agent_bind; done
 
 # The health probe below dials the box's own loopback, where the cockpit always answers: its
 # configured address may not be there yet (Tailscale down), and the cockpit takes it when it is.

@@ -42,7 +42,8 @@ DASH_BIND=$(tailscale ip -4) dashboard/install-dashboard.sh   # that interface o
 
 Then browse `http://<the box's tailnet or LAN address>:30090`. The login is the
 same API key, over plain HTTP: the session cookie is `HttpOnly` and
-`SameSite=Strict` and every mutating POST carries a CSRF token, but there is no
+`SameSite=Strict`, every mutating POST carries a CSRF token and a login posted by a page of
+another site is refused before it counts as one of the five tries a minute, but there is no
 TLS, so this belongs on a tailnet or a LAN you trust and never on the open
 internet. On an already installed cockpit, change it in place:
 
@@ -142,7 +143,9 @@ themes.
   ready to copy. Opened on the box, it lists the addresses another machine reaches it
   by, the tailnet's first; on a proxy that listens on the box alone (`PROXY_BIND=127.0.0.1`)
   it says so and how to open it, with a certificate it says https, and with client keys
-  on it asks for one, as the proxy then refuses any other. Its test request reads the key
+  on it asks for one, as the proxy then refuses any other (the cockpit's own calls, Smoke and
+  Decide, go with the key labelled `cockpit`, [clients](clients.md#optional-per-client-identity-v616)).
+  Its test request reads the key
   from its file through a descriptor, never from curl's arguments, and `claude-local`
   sets Claude Code up for the lane that serves ([clients](clients.md)).
 - **Belts.** A host `MemAvailable` floor that aborts generations before the box
@@ -638,8 +641,8 @@ Two pieces land, and the shape is the security model:
   `~/.config/qwen38/opencode-web.env` (mode 0600). Nothing else ever reaches it,
   and the password never leaves the box. The unit carries your PATH and the same
   output-token cap as the `oc` launcher, so long thinking is not cut at 32,000.
-- **The relay** inside the cockpit process listens on the box's own `127.0.0.1` and on ONE
-  address (port `AGENT_PORT=30091`). Installed without `AGENT_BIND=`, that address is the tailnet's
+- **The relay** inside the cockpit process listens on the box's own `127.0.0.1` (and `::1`) and on the
+  address it is given, or on several, a comma between them (port `AGENT_PORT=30091`). Installed without `AGENT_BIND=`, that address is the tailnet's
   when the cockpit binds every interface or the tailnet, none beside the loopback when the cockpit
   is on loopback, and the cockpit's own address otherwise, so a cockpit bound to a
   LAN address puts the relay on the LAN too; `AGENT_BIND=` sets any other. Each address has a
@@ -665,7 +668,8 @@ host the cockpit was opened by leads to the relay too:
 | an SSH tunnel or NVIDIA Sync | opens when the tunnel carries port 30091 too, on 30091 or on the port after the cockpit's |
 | a proxy that speaks TLS (`tailscale serve`, Caddy, nginx) | opens when it carries the relay too, over https, on port 30091 or on the port after the page's (444 after 443) |
 | the LAN address or the `.local` name, with the relay on the tailnet | says so, with what opens it: the tailnet address, the SSH command, the box's own screen |
-| an IPv6 literal | nothing: the cockpit and the relay serve IPv4 only (`localhost` falls back to it) |
+| `[::1]` on the box's own screen | opens (the cockpit and the relay serve the loopback's IPv6 address, where the box has one) |
+| another IPv6 literal | nothing: but for `::1`, the cockpit and the relay serve IPv4 only |
 
 Since v1.59.1 the view frames nothing it has not reached: it asks the relay who it is
 (`GET /__cockpit/relay`, an answer the cockpit's own pages alone can read), first without the session, and
@@ -674,8 +678,8 @@ through a tunnel whatever program held that port on the computer, with the sessi
 what opens it, and opens by itself within 5 s once that is done.
 
 The relay is not opened on a LAN by default, the agent behind it running commands as you over plain HTTP:
-`AGENT_BIND=<the box's LAN address> dashboard/install-agent.sh` puts it there in place of the tailnet,
-on a LAN you trust.
+`AGENT_BIND=tailscale,<the box's LAN address> dashboard/install-agent.sh` puts it there beside the tailnet, and
+`AGENT_BIND=<the box's LAN address>` in place of it, on a LAN you trust.
 
 A proxy in front has to pass WebSocket and the `Host` header as it came (nginx: `proxy_set_header Host $http_host;`):
 the relay refuses an `Origin` that is not its own host, and lets a page frame it on the host the cockpit was opened by.
@@ -712,7 +716,7 @@ AGENT_AUTO=1 dashboard/install-agent.sh
 ```
 
 Variables: `OPENCODE_PORT` (4096), `AGENT_PORT` (30091), `AGENT_BIND` (an address,
-or `tailscale`), `AGENT_AUTO` (0 or 1), `AGENT_OUTPUT_TOKEN_MAX` (the output
+or `tailscale`, or several with a comma between), `AGENT_AUTO` (0 or 1), `AGENT_OUTPUT_TOKEN_MAX` (the output
 ceiling; by default `./oc-limits.sh --max-out`, the largest limit any target asks for), `AGENT_PATH` (the PATH the service gets; yours by
 default, plus the directories of the installed one, less what an editor's session puts on
 its terminal's PATH, such as VS Code's remote CLI, since v1.22.7; an `AGENT_PATH` you set

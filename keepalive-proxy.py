@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.66). No content logging, and the only
+"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.67). No content logging, and the only
 rewriting is of what an engine would refuse (role 4, and the translations below); two routes, POST /v1/systemone (role 5) and the
 operator's POST /proxy/stop (role 7), are answered here instead of relayed.
 
@@ -61,6 +61,10 @@ Ten roles, nothing else:
    lists every box's models (see "Two boxes behind one endpoint" below). A model both boxes serve is
    shared: a conversation stays on the box that holds its prefix, a new one goes to the box with the
    fewest requests in flight (v6.52, docs/pair.md).
+
+v6.67: what a pair's tile says of this box is asked of its cockpit on the box's own loopback, where it answers
+whatever address it was given besides: asked at the tailnet address of its unit, the tile was mute while
+Tailscale was down.
 
 v6.66: POST /v1/embeddings has two lanes behind it, told apart by the model a request names. A
 request that names Mistral's Multimodal Embed (CLIPSTRAL_NAMES) goes to the Clipstral lane's
@@ -4587,25 +4591,22 @@ def _pair_read_whole(r, cap):
 
 
 def _cockpit_base():
-    """Where this box's cockpit answers: its unit's COCKPIT_BIND and COCKPIT_PORT, 127.0.0.1 for a bind on every
-    interface (QWEN38_COCKPIT_URL names it outright, the tests)."""
+    """Where this box's cockpit answers: on the box's own loopback, whatever address it was given besides (since v1.59.1),
+    at its unit's COCKPIT_PORT (QWEN38_COCKPIT_URL names it outright, the tests). Asked at the tailnet address it was given,
+    a pair's tile was mute while Tailscale was down (2026-12-01)."""
     url = os.environ.get("QWEN38_COCKPIT_URL")
     if url:
         return url.rstrip("/")
-    bind, port = "127.0.0.1", "30090"
+    port = "30090"
     try:
         with open(COCKPIT_UNIT_FILE, encoding="utf-8") as f:
             for line in f:
-                m = re.match(r'\s*Environment="?COCKPIT_(BIND|PORT)=([^"\s]+)', line)
-                if m and m.group(1) == "BIND":
-                    bind = m.group(2)
-                elif m:
-                    port = m.group(2)
+                m = re.match(r'\s*Environment="?COCKPIT_PORT=([^"\s]+)', line)
+                if m:
+                    port = m.group(1)
     except OSError:
         pass
-    if bind in ("0.0.0.0", "::", "*", ""):
-        bind = "127.0.0.1"
-    return f"http://{'[' + bind + ']' if ':' in bind else bind}:{port}"
+    return f"http://127.0.0.1:{port}"
 
 
 _COCKPIT = {"cookie": None}
@@ -10322,7 +10323,7 @@ if __name__ == "__main__":
     holds = (f"holds requests up to {HOLD_MAX_S:.0f}s while {' or '.join(HOLD_UNITS)} comes back"
              if HOLD_UNITS and HOLD_MAX_S > 0 else "holds nothing")
     # one f-string: the cockpit's tests render this line from the source
-    log(f"v6.66 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
+    log(f"v6.67 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
     # v6.47: what the memory floor's refusal reads, read once here, so the journal shows it works where
     # the unit runs this proxy (its sandbox leaves /proc/meminfo readable)
     avail = mem_available_gib()

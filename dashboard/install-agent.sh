@@ -26,7 +26,8 @@
 # upgrade` is not needed: the unit points at the opencode command as found on
 # your PATH (a symlink stays a symlink), the cockpit's Restart button serves the
 # new version. Variables: OPENCODE_PORT, AGENT_PORT, AGENT_BIND (an address, or
-# "tailscale"), AGENT_AUTO=1 (approve every tool call, like the oc launcher's
+# "tailscale", or several with a comma between: "tailscale,192.168.1.10" for the tailnet and a
+# LAN you trust), AGENT_AUTO=1 (approve every tool call, like the oc launcher's
 # --yolo; opencode serve has no such flag, so the unit sets OPENCODE_PERMISSION),
 # AGENT_OUTPUT_TOKEN_MAX, AGENT_PATH (the PATH the service gets, as given, on the run
 # that sets it). A re-run keeps what is installed unless you set it again: both ports,
@@ -128,10 +129,10 @@ if [ -z "${AGENT_BIND:-}" ]; then
       note "the relay binds the cockpit's address $COCKPIT_BIND." ;;
   esac
 fi
-if [ "$AGENT_BIND" = "tailscale" ] && [ -z "$TS_IP" ]; then
-  note "no tailnet address right now: the relay answers on this box's 127.0.0.1, and on the tailnet as soon as tailscale is up."
-fi
-case "$AGENT_BIND" in *'|'*|*' '*) die "AGENT_BIND must be an address or 'tailscale'" ;; esac
+case ",$AGENT_BIND," in *,tailscale,*)
+  [ -n "$TS_IP" ] || note "no tailnet address right now: the relay answers on this box's 127.0.0.1, and on the tailnet as soon as tailscale is up." ;;
+esac
+case "$AGENT_BIND" in *'|'*|*' '*) die "AGENT_BIND must be an address or 'tailscale', or several with a comma between" ;; esac
 
 # ── credentials: generated once, never printed ─────────────────────────────
 mkdir -p "$(dirname "$ENV_FILE")"
@@ -380,19 +381,24 @@ relay_up(){
 RELAY_GOT=""; RELAY_ANSWERS=0
 relay_up 127.0.0.1 && RELAY_ANSWERS=1 \
   || note "the relay does not answer on this box's 127.0.0.1:$AGENT_PORT (got '$RELAY_GOT'): sudo ss -ltnp 'sport = :$AGENT_PORT' names another program on that port"
-RELAY_HOST="$AGENT_BIND"; [ "$RELAY_HOST" = "tailscale" ] && RELAY_HOST="$TS_IP"
-case "$RELAY_HOST" in
-  ""|0.0.0.0|127.0.0.1|localhost) ;;
-  *) relay_up "$RELAY_HOST" && RELAY_ANSWERS=1 \
-       || note "the relay does not answer on $RELAY_HOST:$AGENT_PORT yet (got '$RELAY_GOT'), and tries again by itself: journalctl -u qwen38-dashboard -n 30" ;;
-esac
+IFS=, read -r -a RELAY_HOSTS <<< "$AGENT_BIND"      # each address it was given
+for i in "${!RELAY_HOSTS[@]}"; do
+  [ "${RELAY_HOSTS[$i]}" = tailscale ] && RELAY_HOSTS[$i]="$TS_IP"
+  case "${RELAY_HOSTS[$i]}" in
+    ""|0.0.0.0|127.0.0.1|localhost) ;;
+    *) relay_up "${RELAY_HOSTS[$i]}" && RELAY_ANSWERS=1 \
+         || note "the relay does not answer on ${RELAY_HOSTS[$i]}:$AGENT_PORT yet (got '$RELAY_GOT'), and tries again by itself: journalctl -u qwen38-dashboard -n 30" ;;
+  esac
+done
 [ "$RELAY_ANSWERS" = 1 ] || die "the relay did not come up on any address (journalctl -u qwen38-dashboard -n 30)"
 echo
 echo "Agent view: http://localhost:$COCKPIT_PORT/#agent on the box's own screen   (log in with the API key; the view needs no second login)"
-case "$RELAY_HOST" in
-  "") echo "            http://<tailnet address>:$COCKPIT_PORT/#agent elsewhere, once tailscale is up" ;;
-  0.0.0.0|127.0.0.1|localhost) ;;
-  *) [ "$COCKPIT_BIND" != "0.0.0.0" ] && [ "$COCKPIT_BIND" != "$RELAY_HOST" ] || echo "            http://$RELAY_HOST:$COCKPIT_PORT/#agent elsewhere" ;;
-esac
+for h in "${RELAY_HOSTS[@]}"; do
+  case "$h" in
+    "") echo "            http://<tailnet address>:$COCKPIT_PORT/#agent elsewhere, once tailscale is up" ;;
+    0.0.0.0|127.0.0.1|localhost) ;;
+    *) [ "$COCKPIT_BIND" != "0.0.0.0" ] && [ "$COCKPIT_BIND" != "$h" ] || echo "            http://$h:$COCKPIT_PORT/#agent elsewhere" ;;
+  esac
+done
 echo "            another computer, through SSH: ssh -N -L $COCKPIT_PORT:127.0.0.1:$COCKPIT_PORT -L $AGENT_PORT:127.0.0.1:$AGENT_PORT $(id -un)@<this box>"
 echo "Remove with: sudo systemctl disable --now $UNIT; sudo rm -f /etc/systemd/system/$UNIT; DASH_AGENT_PORT=0 dashboard/install-dashboard.sh"

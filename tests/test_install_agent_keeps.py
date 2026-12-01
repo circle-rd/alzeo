@@ -126,6 +126,24 @@ class TheRelayIsProvedWhereItAnswers(unittest.TestCase):
         self.assertIn("http://localhost:30090/#agent on the box's own screen", out)
         self.assertIn("once tailscale is up", out)
 
+    def test_the_tailnet_and_a_lan(self):
+        # each address it was given is asked, and named where the cockpit answers on it too (decision 1623)
+        rc, out = self.proof(["127.0.0.1", "100.64.0.7", "192.168.1.10"], bind="tailscale,192.168.1.10")
+        self.assertEqual(rc, 0, out)
+        for a in ("127.0.0.1", "100.64.0.7", "192.168.1.10"):
+            self.assertIn(f"http://{a}:30091 refuses without a cockpit session (401)", out)
+        for a in ("100.64.0.7", "192.168.1.10"):
+            self.assertIn(f"http://{a}:30090/#agent elsewhere", out)
+        self.assertNotIn("NOTE", out)
+        rc, out = self.proof(["127.0.0.1", "192.168.1.10"], bind="tailscale,192.168.1.10", ts="")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("once tailscale is up", out)
+        self.assertIn("http://192.168.1.10:30090/#agent elsewhere", out)
+        rc, out = self.proof(["127.0.0.1", "100.64.0.7"], bind="tailscale,192.168.1.10", cockpit="100.64.0.7")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("NOTE: the relay does not answer on 192.168.1.10:30091 yet", out)
+        self.assertNotIn("http://192.168.1.10:30090/#agent", out, "the cockpit does not answer there")
+
     def test_one_address_that_does_not_answer_is_a_note(self):
         rc, out = self.proof(["127.0.0.1"])
         self.assertEqual(rc, 0, out)
