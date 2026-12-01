@@ -679,7 +679,8 @@ what opens it, and opens by itself within 5 s once that is done.
 
 The relay is not opened on a LAN by default, the agent behind it running commands as you over plain HTTP:
 `AGENT_BIND=tailscale,<the box's LAN address> dashboard/install-agent.sh` puts it there beside the tailnet, and
-`AGENT_BIND=<the box's LAN address>` in place of it, on a LAN you trust.
+`AGENT_BIND=<the box's LAN address>` in place of it, on a LAN you trust. A release before v1.60.0 reads one
+address there and opens nothing on two: give it back one before going back to such a release.
 
 A proxy in front has to pass WebSocket and the `Host` header as it came (nginx: `proxy_set_header Host $http_host;`):
 the relay refuses an `Origin` that is not its own host, and lets a page frame it on the host the cockpit was opened by.
