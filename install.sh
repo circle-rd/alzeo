@@ -610,6 +610,8 @@ WITH_INKLING=0
 NO_INKLING=0
 WITH_EMBEDDINGS=0
 NO_EMBEDDINGS=0
+WITH_CLIPSTRAL=0
+NO_CLIPSTRAL=0
 ALL_WEIGHTS=0
 PLAN_ONLY=0
 # --recommended (v1.36.0): every setting the list before step 1 compares, but the site's (the
@@ -670,6 +672,8 @@ while [ $# -gt 0 ]; do
     --no-inkling) NO_INKLING=1 ;;
     --with-embeddings) WITH_EMBEDDINGS=1 ;;
     --no-embeddings) NO_EMBEDDINGS=1 ;;
+    --with-clipstral) WITH_CLIPSTRAL=1 ;;
+    --no-clipstral) NO_CLIPSTRAL=1 ;;
     --all-weights) ALL_WEIGHTS=1 ;;
     --with-claude-warmup)
       echo "NOTE: --with-claude-warmup was removed in v1.3 (the repo's client story moved to opencode)."
@@ -691,6 +695,7 @@ Usage: ./install.sh [--no-start] [--no-service] [--no-opencode | --with-opencode
                    [--no-lfm3 | --with-lfm3]
                    [--no-inkling | --with-inkling]
                    [--no-embeddings | --with-embeddings]
+                   [--no-clipstral | --with-clipstral]
                    [--no-speech | --with-speech]
                    [--all-weights] [--plan] [--recommended]
 
@@ -722,8 +727,10 @@ else 45), the Liquid AI LFM2.5 24B-A2B lane (Liquid AI's mixture of
 experts and its draft, on SGLang, in the 27B lane's image: 26 beside it,
 else 74), the Liquid AI LFM3 lane (Liquid AI's LFM3 1.7B, on vLLM's
 own nightly image: 41) and the Inkling 2 Mini lane (Thinking Machines' looped
-mixture of experts, on SGLang's own image for it: 75) and the pplx-embed v1 0.6B lane (Perplexity's
-embeddings model, on TEI, on the CPU beside every lane: 5). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
+mixture of experts, on SGLang's own image for it: 75), the pplx-embed v1 0.6B lane (Perplexity's
+embeddings model, on TEI, on the CPU beside every lane: 5) and the Mistral Multimodal Embed 1B lane
+(Mistral's embeddings of texts and images, on the CPU beside every lane, in the 27B lane's image: 3 beside it,
+else 51). The lane that serves proves it serves before the run ends; on a new box the 27B takes 58 GB
 of disk, about 39 GB of
 downloads (about 6 to 7 minutes at 100 MB/s). A lane installed whole (--all-weights, --with-<lane>)
 that does not fit on the disk is left out and named at the end, with the
@@ -805,6 +812,9 @@ without a terminal.
   --no-embeddings       leave the pplx-embed v1 0.6B lane (TEI, 5 GB) out of
                         this run, the same way (./install-embeddings.sh --uninstall)
   --with-embeddings     install it whole now and prove it
+  --no-clipstral        leave the Mistral Multimodal Embed 1B lane (PyTorch, 51 GB)
+                        out of this run, the same way (./install-clipstral.sh --uninstall)
+  --with-clipstral      install it whole now and prove it
   --no-speech           leave the speech lane out of this run (speech recognition
                         and synthesis on the CPU, beside any lane, 2 GB; a box
                         that has it keeps it: ./install-speech.sh --uninstall)
@@ -814,9 +824,10 @@ without a terminal.
                         FP4-Local, the Ornith, the Unsloth GGUF, the
                         MiniMax-H3-Image, the NVIDIA Nemotron Transcribe, the
                         Liquid AI LFM2.5 24B-A2B, the Liquid AI LFM3, the
-                        Inkling 2 Mini and the pplx-embed v1 0.6B lanes),
-                        runtime and weights, about 1315 GB of disk (1348 with
-                        the cache on another disk), and prove each new one
+                        Inkling 2 Mini, the pplx-embed v1 0.6B and the Mistral
+                        Multimodal Embed 1B lanes), runtime and weights, about
+                        1318 GB of disk (1351 with the cache on another
+                        disk), and prove each new one
                         (without it, each is prepared at its first Load from
                         the cockpit; --with-<lane> does the same for that one
                         lane)
@@ -974,6 +985,7 @@ LFM25_UNIT_PATH="/etc/systemd/system/qwen38-lfm25.service"
 LFM3_UNIT_PATH="/etc/systemd/system/qwen38-lfm3.service"
 INKLING_UNIT_PATH="/etc/systemd/system/qwen38-inkling.service"
 EMBEDDINGS_UNIT_PATH="/etc/systemd/system/qwen38-embed.service"
+CLIPSTRAL_UNIT_PATH="/etc/systemd/system/qwen38-clipstral.service"
 for _p in "$SGL_UNIT_PATH" "$FLASH_UNIT_PATH"; do
   if [ -f "$_p" ] && [ ! -r "$_p" ]; then
     echo "NOTE: an installed unit ($_p) exists but is not readable (pre-v1.2.3 installs used mode 600),"
@@ -1244,12 +1256,12 @@ TEXT_LANE_LAST="$(text_lane_last)"
 #   stopped the boot lane ran since the box started and was stopped, by a person (STOPPED; lanes.sh's lane_stopped): it
 #           stays so, and at boot as it was. Any run loaded it again, its 90 GB on a box somebody had just freed for
 #           something else (2026-12-01). A lane that failed, one the boot has not reached, and one a run stopped itself
-#           and left there (START_MARK, cut before its end) are started as before.
+#           and left there are started as before: ~/.config/qwen38/install-starts is there from a run's first stop of
+#           the boot lane until that run ends whole.
 # MODEL_CHOICE= and --recommended ask for a lane to serve, RESTART_ENGINE=1 for this one, a box with no text lane
 # installed gets one, and --no-service and the run for the other text lane start nothing anyway; --no-start stops before
 # step 9, and enables its lane at boot.
 STARTS_NONE=""; SERVES=""; STOPPED=""
-START_MARK="$CONFIG_DIR/install-starts"   # there from this run's first stop of the boot lane until the run ends whole
 if [ -z "$SECONDARY" ] && [ "$NO_SERVICE" -eq 0 ] && [ -z "$_ENV_MODEL_CHOICE" ] && [ "$RECOMMENDED" -eq 0 ] \
    && { [ -f "$SGL_UNIT_PATH" ] || [ -f "$FLASH_UNIT_PATH" ]; } && [ "$SIDE_BOOT" -eq 0 ]; then
   SERVES="$(lane_serving)"
@@ -1261,7 +1273,7 @@ if [ -z "$SECONDARY" ] && [ "$NO_SERVICE" -eq 0 ] && [ -z "$_ENV_MODEL_CHOICE" ]
     unset _u
   fi
   if [ -z "$STARTS_NONE" ] && [ -n "$SERVES" ] && [ "$NO_START" -eq 0 ]; then STARTS_NONE=beside; fi
-  if [ -z "$STARTS_NONE" ] && [ "$NO_START" -eq 0 ] && [ "${RESTART_ENGINE:-0}" != 1 ] && [ ! -e "$START_MARK" ]; then
+  if [ -z "$STARTS_NONE" ] && [ "$NO_START" -eq 0 ] && [ "${RESTART_ENGINE:-0}" != 1 ] && [ ! -e "$CONFIG_DIR/install-starts" ]; then
     if [ "$SGL_ENABLED" -eq 1 ]; then STOPPED=qwen38-sglang.service
     elif [ "$FLASH_ENABLED" -eq 1 ]; then STOPPED=qwen38-flash.service; fi
     if [ -n "$STOPPED" ] && lane_stopped "$STOPPED"; then STARTS_NONE=stopped; else STOPPED=""; fi
@@ -1699,6 +1711,9 @@ fi
 if [ "$NO_EMBEDDINGS" -eq 1 ] && [ "$WITH_EMBEDDINGS" -eq 1 ]; then
   printf -- '--no-embeddings and --with-embeddings contradict each other (drop one flag)\n' >&2; exit 1
 fi
+if [ "$NO_CLIPSTRAL" -eq 1 ] && [ "$WITH_CLIPSTRAL" -eq 1 ]; then
+  printf -- '--no-clipstral and --with-clipstral contradict each other (drop one flag)\n' >&2; exit 1
+fi
 
 # --no-start and --no-service both return before the image step, so the flag would be
 # accepted and silently do nothing. Say so here rather than at the end of a long install.
@@ -1777,6 +1792,11 @@ if [ "$WITH_EMBEDDINGS" -eq 1 ] && { [ "$NO_START" -eq 1 ] || [ "$NO_SERVICE" -e
   printf -- 'Run ./install.sh without --no-start/--no-service, or ./install-embeddings.sh on its own.\n' >&2
   exit 1
 fi
+if [ "$WITH_CLIPSTRAL" -eq 1 ] && { [ "$NO_START" -eq 1 ] || [ "$NO_SERVICE" -eq 1 ]; }; then
+  printf -- '--with-clipstral needs the full install: it installs a systemd unit and proves it serves.\n' >&2
+  printf -- 'Run ./install.sh without --no-start/--no-service, or ./install-clipstral.sh on its own.\n' >&2
+  exit 1
+fi
 # the same for the whole box: --no-service did none of it, --no-start the other text lane alone
 # (found in review, 2026-10-15)
 if [ "$ALL_WEIGHTS" -eq 1 ] && { [ "$NO_START" -eq 1 ] || [ "$NO_SERVICE" -eq 1 ]; }; then
@@ -1824,7 +1844,7 @@ lane_title(){  # $1 a lane, by its flag's name: the name a run says
     ornith-122b) echo "Ornith 1.5 122B" ;; flash-unsloth) echo "Qwen3.8 Flash-Next Unsloth GGUF" ;;
     image-h3) echo "MiniMax-H3-Image" ;; transcribe) echo "NVIDIA Nemotron Transcribe" ;;
     lfm25) echo "Liquid AI LFM2.5 24B-A2B" ;; lfm3) echo "Liquid AI LFM3" ;; inkling) echo "Inkling 2 Mini" ;;
-    embeddings) echo "pplx-embed v1 0.6B" ;;
+    embeddings) echo "pplx-embed v1 0.6B" ;; clipstral) echo "Mistral Multimodal Embed 1B" ;;
     *) echo "$1" ;;
   esac
 }
@@ -1877,7 +1897,7 @@ case "$STARTS_NONE" in
     echo "It still starts with the box."
     HOW_TO_LOAD="  start it  : Load on its card in the cockpit's Lanes view, or sudo systemctl start $STOPPED" ;;
 esac
-WANT_IMAGE=0; WANT_VIDEO=0; WANT_FLASH=0; WANT_27B=0; WANT_KOLIBRI=0; WANT_NEMOTRON=0; WANT_NEMOTRON_SUPER=0; WANT_FLASH_LOCAL=0; WANT_ORNITH_122B=0; WANT_FLASH_UNSLOTH=0; WANT_IMAGE_H3=0; WANT_TRANSCRIBE=0; WANT_LFM25=0; WANT_LFM3=0; WANT_INKLING=0; WANT_EMBEDDINGS=0; WANT_SPEECH=0
+WANT_IMAGE=0; WANT_VIDEO=0; WANT_FLASH=0; WANT_27B=0; WANT_KOLIBRI=0; WANT_NEMOTRON=0; WANT_NEMOTRON_SUPER=0; WANT_FLASH_LOCAL=0; WANT_ORNITH_122B=0; WANT_FLASH_UNSLOTH=0; WANT_IMAGE_H3=0; WANT_TRANSCRIBE=0; WANT_LFM25=0; WANT_LFM3=0; WANT_INKLING=0; WANT_EMBEDDINGS=0; WANT_CLIPSTRAL=0; WANT_SPEECH=0
 TOO_BIG=()
 if [ -z "$SECONDARY" ]; then
   lane_wanted image "$NO_IMAGE" "$WITH_IMAGE"; WANT_IMAGE="$WANT"
@@ -1896,6 +1916,7 @@ if [ -z "$SECONDARY" ]; then
   lane_wanted lfm3 "$NO_LFM3" "$WITH_LFM3"; WANT_LFM3="$WANT"
   lane_wanted inkling "$NO_INKLING" "$WITH_INKLING"; WANT_INKLING="$WANT"
   lane_wanted embeddings "$NO_EMBEDDINGS" "$WITH_EMBEDDINGS"; WANT_EMBEDDINGS="$WANT"
+  lane_wanted clipstral "$NO_CLIPSTRAL" "$WITH_CLIPSTRAL"; WANT_CLIPSTRAL="$WANT"
   lane_wanted speech "$NO_SPEECH" "$WITH_SPEECH"; WANT_SPEECH="$WANT"
 fi
 # The Unsloth GGUF lane's target: its installer keeps the one its unit serves, and UD-Q4_K_XL (flash-unsloth) is what
@@ -2004,7 +2025,7 @@ side_gguf_begun(){  # $1 the lane's unit
   [ -n "$dir" ] && [ -n "$hf" ] && [ -d "$hf/hub/$dir" ]
 }
 side_begun(){  # $1 lane (image, video, kolibri, nemotron, nemotron-super, flash-local, ornith-122b, flash-unsloth, image-h3,
-               # transcribe, lfm25, lfm3, inkling, embeddings)
+               # transcribe, lfm25, lfm3, inkling, embeddings, clipstral)
   case "$1" in
     image|video|image-h3) [ -x "$(side_lane_dir "$1")/venv/bin/python" ] ;;
     kolibri) side_kolibri_image ;;
@@ -2018,6 +2039,7 @@ side_begun(){  # $1 lane (image, video, kolibri, nemotron, nemotron-super, flash
     lfm3) side_pulled_begun "$LFM3_UNIT_PATH" ;;
     inkling) side_pulled_begun "$INKLING_UNIT_PATH" ;;
     embeddings) side_gguf_begun "$EMBEDDINGS_UNIT_PATH" ;;
+    clipstral) side_gguf_begun "$CLIPSTRAL_UNIT_PATH" ;;
     *) return 1 ;;
   esac
 }
@@ -4615,6 +4637,10 @@ else
     side_install embeddings "$(side_mode embeddings "$WITH_EMBEDDINGS")" "$WITH_EMBEDDINGS" \
       || echo "NOTE: the pplx-embed v1 0.6B lane did not install or update; retry with ./install-embeddings.sh --no-smoke"
   fi
+  if [ "$WANT_CLIPSTRAL" -eq 1 ]; then
+    side_install clipstral "$(side_mode clipstral "$WITH_CLIPSTRAL")" "$WITH_CLIPSTRAL" \
+      || echo "NOTE: the Mistral Multimodal Embed 1B lane did not install or update; retry with ./install-clipstral.sh --no-smoke"
+  fi
   speech_step beside
   SERVING_LANE=""
   [ "$IMAGE_BOOT" -eq 1 ] && SERVING_LANE="image"
@@ -4778,7 +4804,7 @@ SMOKE_MODEL="qwen3.8-27b"
 # ("Transaction order is cyclic": job_compare counts a restart as a stop, issue 76). A run that takes the text lane back
 # from a side lane that serves (MODEL_CHOICE=, --recommended) died on it, the text lane enabled at boot by then; a start
 # stops that lane first (Conflicts=, After=), as a Load does (2026-11-30).
-: > "$START_MARK"
+: > "$CONFIG_DIR/install-starts"
 [ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }
 # A unit that dies at load never reads "failed" here: Restart=always relaunches it after
 # RestartSec=15, which never reaches systemd's default limit of 5 starts in 10 s, so
@@ -4999,7 +5025,7 @@ except Exception as e:
     # New here, and proved when this run builds it whole: a lane with no unit yet, or one whose
     # runtime is not on the box (installed on demand, its units only: --all-weights on such a
     # box built every lane and proved none, found in review, 2026-10-15).
-    IMAGE_FRESH=0; VIDEO_FRESH=0; KOLIBRI_FRESH=0; NEMOTRON_FRESH=0; NEMOTRON_SUPER_FRESH=0; FLASH_LOCAL_FRESH=0; ORNITH_122B_FRESH=0; FLASH_UNSLOTH_FRESH=0; IMAGE_H3_FRESH=0; TRANSCRIBE_FRESH=0; LFM25_FRESH=0; LFM3_FRESH=0; INKLING_FRESH=0; EMBEDDINGS_FRESH=0
+    IMAGE_FRESH=0; VIDEO_FRESH=0; KOLIBRI_FRESH=0; NEMOTRON_FRESH=0; NEMOTRON_SUPER_FRESH=0; FLASH_LOCAL_FRESH=0; ORNITH_122B_FRESH=0; FLASH_UNSLOTH_FRESH=0; IMAGE_H3_FRESH=0; TRANSCRIBE_FRESH=0; LFM25_FRESH=0; LFM3_FRESH=0; INKLING_FRESH=0; EMBEDDINGS_FRESH=0; CLIPSTRAL_FRESH=0
     { [ -f /etc/systemd/system/qwen38-image.service ] && side_begun image; } || IMAGE_FRESH=1
     { [ -f /etc/systemd/system/qwen38-video.service ] && side_begun video; } || VIDEO_FRESH=1
     { [ -f "$KOLIBRI_UNIT_PATH" ] && side_begun kolibri; } || KOLIBRI_FRESH=1
@@ -5014,7 +5040,8 @@ except Exception as e:
     { [ -f "$LFM3_UNIT_PATH" ] && side_begun lfm3; } || LFM3_FRESH=1
     { [ -f "$INKLING_UNIT_PATH" ] && side_begun inkling; } || INKLING_FRESH=1
     { [ -f "$EMBEDDINGS_UNIT_PATH" ] && side_begun embeddings; } || EMBEDDINGS_FRESH=1
-    IMAGE_STATE=off; VIDEO_STATE=off; KOLIBRI_STATE=off; NEMOTRON_STATE=off; NEMOTRON_SUPER_STATE=off; FLASH_LOCAL_STATE=off; ORNITH_122B_STATE=off; FLASH_UNSLOTH_STATE=off; IMAGE_H3_STATE=off; TRANSCRIBE_STATE=off; LFM25_STATE=off; LFM3_STATE=off; INKLING_STATE=off; EMBEDDINGS_STATE=off
+    { [ -f "$CLIPSTRAL_UNIT_PATH" ] && side_begun clipstral; } || CLIPSTRAL_FRESH=1
+    IMAGE_STATE=off; VIDEO_STATE=off; KOLIBRI_STATE=off; NEMOTRON_STATE=off; NEMOTRON_SUPER_STATE=off; FLASH_LOCAL_STATE=off; ORNITH_122B_STATE=off; FLASH_UNSLOTH_STATE=off; IMAGE_H3_STATE=off; TRANSCRIBE_STATE=off; LFM25_STATE=off; LFM3_STATE=off; INKLING_STATE=off; EMBEDDINGS_STATE=off; CLIPSTRAL_STATE=off
     if [ "$WANT_IMAGE" -eq 1 ]; then
       step "Qwen-Image 2.1 lane (text-to-image, editing, native RGBA)"
       IMAGE_MODE="$(side_mode image "$WITH_IMAGE")"
@@ -5127,13 +5154,21 @@ except Exception as e:
         echo "NOTE: the pplx-embed v1 0.6B lane did not install (the lines above say why); the rest goes on."
       fi
     fi
+    if [ "$WANT_CLIPSTRAL" -eq 1 ]; then
+      step "Mistral Multimodal Embed 1B lane (embeddings of texts and images, on the CPU, beside every lane)"
+      CLIPSTRAL_MODE="$(side_mode clipstral "$WITH_CLIPSTRAL")"
+      if side_install clipstral "$CLIPSTRAL_MODE" "$WITH_CLIPSTRAL"; then CLIPSTRAL_STATE=installed; { [ "$CLIPSTRAL_MODE" = --units-only ] || side_waited clipstral; } && CLIPSTRAL_STATE=units; else
+        CLIPSTRAL_STATE=failed
+        echo "NOTE: the Mistral Multimodal Embed 1B lane did not install (the lines above say why); the rest goes on."
+      fi
+    fi
     speech_step
     # What to prove: what this run installed for the first time, or what was asked for
     # by name (--with-<lane>, which also proves a lane already there).
     SECOND_WITH=0
     { [ "$SECOND_LANE" = flash ] && [ "$WITH_FLASH" -eq 1 ]; } && SECOND_WITH=1
     { [ "$SECOND_LANE" = 27b ] && [ "$WITH_27B" -eq 1 ]; } && SECOND_WITH=1
-    PROVE_SECOND=0; PROVE_IMAGE=0; PROVE_VIDEO=0; PROVE_KOLIBRI=0; PROVE_NEMOTRON=0; PROVE_NEMOTRON_SUPER=0; PROVE_FLASH_LOCAL=0; PROVE_ORNITH_122B=0; PROVE_FLASH_UNSLOTH=0; PROVE_IMAGE_H3=0; PROVE_TRANSCRIBE=0; PROVE_LFM25=0; PROVE_LFM3=0; PROVE_INKLING=0; PROVE_EMBEDDINGS=0
+    PROVE_SECOND=0; PROVE_IMAGE=0; PROVE_VIDEO=0; PROVE_KOLIBRI=0; PROVE_NEMOTRON=0; PROVE_NEMOTRON_SUPER=0; PROVE_FLASH_LOCAL=0; PROVE_ORNITH_122B=0; PROVE_FLASH_UNSLOTH=0; PROVE_IMAGE_H3=0; PROVE_TRANSCRIBE=0; PROVE_LFM25=0; PROVE_LFM3=0; PROVE_INKLING=0; PROVE_EMBEDDINGS=0; PROVE_CLIPSTRAL=0
     { [ "$SECOND_STATE" = installed ] && { [ "$SECOND_NEW" -eq 1 ] || [ "$SECOND_WITH" -eq 1 ]; }; } && PROVE_SECOND=1
     { [ "$IMAGE_STATE" = installed ] && { [ "$IMAGE_FRESH" -eq 1 ] || [ "$WITH_IMAGE" -eq 1 ]; }; } && PROVE_IMAGE=1
     { [ "$VIDEO_STATE" = installed ] && { [ "$VIDEO_FRESH" -eq 1 ] || [ "$WITH_VIDEO" -eq 1 ]; }; } && PROVE_VIDEO=1
@@ -5149,10 +5184,14 @@ except Exception as e:
     { [ "$LFM3_STATE" = installed ] && { [ "$LFM3_FRESH" -eq 1 ] || [ "$WITH_LFM3" -eq 1 ]; }; } && PROVE_LFM3=1
     { [ "$INKLING_STATE" = installed ] && { [ "$INKLING_FRESH" -eq 1 ] || [ "$WITH_INKLING" -eq 1 ]; }; } && PROVE_INKLING=1
     { [ "$EMBEDDINGS_STATE" = installed ] && { [ "$EMBEDDINGS_FRESH" -eq 1 ] || [ "$WITH_EMBEDDINGS" -eq 1 ]; }; } && PROVE_EMBEDDINGS=1
-    # The embed lane runs beside the lane that serves, on the CPU: its proof stops nothing and
-    # waits for none, so it runs on its own, before the proofs that take the GPU in turn.
+    { [ "$CLIPSTRAL_STATE" = installed ] && { [ "$CLIPSTRAL_FRESH" -eq 1 ] || [ "$WITH_CLIPSTRAL" -eq 1 ]; }; } && PROVE_CLIPSTRAL=1
+    # The embed lanes run beside the lane that serves, on the CPU: their proofs stop nothing and
+    # wait for none, so they run on their own, before the proofs that take the GPU in turn.
     if [ "$PROVE_EMBEDDINGS" -eq 1 ]; then
       if "$REPO_DIR/install-embeddings.sh"; then EMBEDDINGS_STATE=proved; else EMBEDDINGS_STATE=unproved; fi
+    fi
+    if [ "$PROVE_CLIPSTRAL" -eq 1 ]; then
+      if "$REPO_DIR/install-clipstral.sh"; then CLIPSTRAL_STATE=proved; else CLIPSTRAL_STATE=unproved; fi
     fi
     if [ $((PROVE_SECOND + PROVE_IMAGE + PROVE_VIDEO + PROVE_KOLIBRI + PROVE_NEMOTRON + PROVE_NEMOTRON_SUPER + PROVE_FLASH_LOCAL + PROVE_ORNITH_122B + PROVE_FLASH_UNSLOTH + PROVE_IMAGE_H3 + PROVE_TRANSCRIBE + PROVE_LFM25 + PROVE_LFM3 + PROVE_INKLING)) -gt 0 ]; then
       step "Proving the new lanes serve: the ${LANE/27b/27B} lane stops meanwhile, then comes back"
@@ -5291,7 +5330,7 @@ except Exception as e:
     # One line per lane this run did not serve, with what happened to it and what to do.
     lane_line(){  # $1 label, $2 state, $3 its flag, $4 its switch target ("-" when the switch does not drive it), $5 its size, $6 its unit file
       local sw=" (or ./switch-model.sh $4)"
-      # a lane no switch drives (the embeddings lane, beside every lane): its Load enables and starts its unit
+      # a lane no switch drives (an embeddings lane, beside every lane): its Load enables and starts its unit
       [ "$4" = "-" ] && sw=" (or sudo systemctl enable --now ${6##*/})"
       case "$2" in
         proved)    echo "  $1: installed and proved it serves; Load it from the cockpit's Lanes view$sw" ;;
@@ -5345,6 +5384,7 @@ except Exception as e:
     lane_line "LFM3       " "$LFM3_STATE" lfm3 lfm3 "41 GB" "$LFM3_UNIT_PATH"
     lane_line "Inkling    " "$INKLING_STATE" inkling inkling "75 GB" "$INKLING_UNIT_PATH"
     lane_line "Embeddings " "$EMBEDDINGS_STATE" embeddings - "5 GB" "$EMBEDDINGS_UNIT_PATH"
+    lane_line "Clipstral  " "$CLIPSTRAL_STATE" clipstral - "51 GB" "$CLIPSTRAL_UNIT_PATH"
     speech_line
     [ "$LANE" = "27b" ] && echo "  Benchmark  : ./bench.sh"
     # A 64 GB DGX Spark serves Nemotron 3.5 Bolt (Hasan, 2026-10-24): there the 27B gets two requests
@@ -5393,7 +5433,7 @@ except Exception as e:
         fi
       fi
     fi
-    rm -f "$START_MARK"
+    rm -f "$CONFIG_DIR/install-starts"
     record_install full
     star_line
     exit 0

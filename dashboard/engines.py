@@ -87,6 +87,10 @@ ENGINES = {
     "qwen38-embed.service": {
         "engine": "TEI", "version": "1.9.4", "reports": None,
         "pin": "ghcr.io/huggingface/text-embeddings-inference@sha256:798cd7615e060a72ccbdf19aa0ada52289c6a0147490195bafaece6ce04d70f1"},
+    # install-clipstral.sh CLIPSTRAL_IMAGE: this repo's own server, on the torch of the 27B lane's image
+    "qwen38-clipstral.service": {
+        "engine": "PyTorch", "version": "2.14.1 (CPU)", "reports": None,
+        "pin": "lmsysorg/sglang@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae"},
     # install-image.sh and install-video.sh WHEEL: SGLang's diffusion runtime in the lane's own venv
     "qwen38-image.service": {"engine": "SGLang Diffusion", "version": "0.5.21", "reports": None,
                              "pin": "sglang[diffusion]==0.5.21"},

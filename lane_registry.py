@@ -22,18 +22,19 @@ TEXT_PORT = 30000
 #              UNIT_NAME for the two lanes it installs itself)
 #   installer  the script that installs it
 #   flags      whether install.sh installs it as a lane prepared at its first Load, --with-<lane> and
-#              --no-<lane> (the lanes of the GPU, and the embed lane on the CPU; the speech lane has the two
+#              --no-<lane> (the lanes of the GPU, and the two embed lanes on the CPU; the speech lane has the two
 #              flags since v1.58.0 and none of that machinery: install.sh's speech_step hands it whole to
 #              install-speech.sh, so it stays False here)
 #   kind       what it serves: text, image, video, speech, transcribe (speech heard on the GPU, on a port of
 #              its own, by no chat client: install-transcribe.sh) or embed (an embedding service on the CPU,
-#              beside any lane, like the speech lane: install-embeddings.sh)
+#              beside any lane, like the speech lane: install-embeddings.sh, install-clipstral.sh)
 #   engine     sglang (lmsysorg/sglang images: install.sh's two lanes, install-lfm25.sh's on the 27B's image,
 #              and install-inkling.sh's on its own), vllm (the installers that source vllm-lane.sh),
 #              llamacpp (llama.cpp's own llama-server image, the installers that source
 #              llamacpp-lane.sh), diffusion (SGLang Diffusion's wheel in the lane's own venv), own
 #              (this repo's speech-server.py, in front of llama.cpp's llama-server and Kokoro),
-#              tei (Hugging Face's text-embeddings-inference image, the embed lane's)
+#              tei (Hugging Face's text-embeddings-inference image, the embeddings lane's),
+#              torch (this repo's clipstral-server.py, on the PyTorch of the 27B lane's image)
 #   b12x       whether its vLLM engine runs NVIDIA's b12x kernels, as its installer says
 #   targets    the switch targets of the lane (switch-model.sh, boxmem.TARGETS), in boxmem.TARGETS' order
 #   heavy_64   those of its targets a 64 GB DGX Spark does not take although the lane fits it
@@ -150,6 +151,14 @@ LANES = {
               "targets": (), "heavy_64": (),
               "served": None, "provider": None, "ports": (30028,), "fits_64": False,
               "title": "pplx-embed v1 0.6B"},
+    # install-clipstral.sh: this repo's clipstral-server.py on the CPU, in the 27B lane's SGLang image, PORT 30030
+    # (CLIPSTRAL_PORT); Mistral's Multimodal Embed 1B, texts and images, on /v1/embeddings under its own name, which the
+    # proxy relays to this lane for the requests that name it (no chat, no switch target, no opencode provider)
+    "clipstral": {"unit": "qwen38-clipstral.service", "installer": "install-clipstral.sh", "flags": True, "kind": "embed",
+                  "engine": "torch", "b12x": False,
+                  "targets": (), "heavy_64": (),
+                  "served": None, "provider": None, "ports": (30030,), "fits_64": False,
+                  "title": "Mistral Multimodal Embed 1B"},
     # install-speech.sh: on the CPU beside any lane, PORT 30024 (SPEECH_PORT) and its recognizer on the
     # next one (ASR_PORT); no switch target, no official name of its own (it is "the speech lane")
     "speech": {"unit": "qwen38-speech.service", "installer": "install-speech.sh", "flags": False, "kind": "speech",

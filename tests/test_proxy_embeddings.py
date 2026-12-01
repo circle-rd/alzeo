@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The proxy and the embeddings lane (keepalive-proxy v6.65): POST /v1/embeddings goes to the
-lane's engine (TEI, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text
-engine as before otherwise.
+"""The proxy and the embeddings lanes (keepalive-proxy v6.66): POST /v1/embeddings goes to the
+embeddings lane's engine (TEI, EMBED_UPSTREAM) while qwen38-embed.service is active, and to the text
+engine as before otherwise; a request that names the Clipstral lane's model goes to that lane alone.
 
 The route keeps the door's key check (TEI has none of its own, and no key may be passed to it:
 TEI 1.9.4 logs its argument list unredacted), no Authorization is sent to it, and no other route
@@ -71,6 +71,26 @@ class TEI(http.server.BaseHTTPRequestHandler):
         self.wfile.write(out)
 
 
+class Clipstral(http.server.BaseHTTPRequestHandler):
+    """The Clipstral lane's server as the proxy meets it."""
+    protocol_version = "HTTP/1.1"
+    asked, auths, bodies = [], [], []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        Clipstral.asked.append(self.path)
+        Clipstral.auths.append(self.headers.get("Authorization"))
+        Clipstral.bodies.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        out = json.dumps({"object": "list", "model": "mistral-multimodal-embed-1b", "data": []}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
 class TextEngine(http.server.BaseHTTPRequestHandler):
     """The text engine on a route it does not serve: SGLang's own 400, the answer the lane's
     proof measured through the proxy without the lane (and with it stopped), as a box without
@@ -104,13 +124,15 @@ class TheRelay(unittest.TestCase):
         self.addCleanup(lambda: [shutil.rmtree(h, True) for h in self.homes])
         self.tei = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TEI)
         self.text = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TextEngine)
-        for s in (self.tei, self.text):
+        self.clip = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Clipstral)
+        for s in (self.tei, self.text, self.clip):
             threading.Thread(target=s.serve_forever, daemon=True).start()
             self.addCleanup(s.shutdown)
             self.addCleanup(s.server_close)
         TEI.asked[:], TEI.auths[:], TEI.bodies[:], TextEngine.asked[:] = [], [], [], []
+        Clipstral.asked[:], Clipstral.auths[:], Clipstral.bodies[:] = [], [], []
 
-    def spawn(self, embed_active, embed_upstream=True, unit_file=None):
+    def spawn(self, embed_active, embed_upstream=True, unit_file=None, clipstral_active=False, clipstral_unit=None):
         """embed_upstream: False leaves EMBED_UPSTREAM unset, so the proxy reads the lane's port
         where it poses it, the --port of the unit EMBED_UNIT_FILE names (the installed unit in
         production; a fake one here)."""
@@ -119,6 +141,7 @@ class TheRelay(unittest.TestCase):
         (fake / "systemctl").write_text(
             "#!/bin/sh\n"
             f'[ "$*" = "is-active --quiet qwen38-embed.service" ] && exit {0 if embed_active else 3}\n'
+            f'[ "$*" = "is-active --quiet qwen38-clipstral.service" ] && exit {0 if clipstral_active else 3}\n'
             "exit 3\n")
         (fake / "systemctl").chmod(0o755)
         env = dict(os.environ,
@@ -128,6 +151,10 @@ class TheRelay(unittest.TestCase):
             env["EMBED_UPSTREAM"] = f"http://127.0.0.1:{self.tei.server_port}"
         if unit_file is not None:
             env["EMBED_UNIT_FILE"] = str(unit_file)
+        if clipstral_unit is None:
+            env["CLIPSTRAL_UPSTREAM"] = f"http://127.0.0.1:{self.clip.server_port}"
+        else:
+            env["CLIPSTRAL_UNIT_FILE"] = str(clipstral_unit)
         proc, port = localports.spawn(lambda port: subprocess.Popen(
             [sys.executable, str(REPO / "keepalive-proxy.py"), str(port)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -243,6 +270,74 @@ class TheRelay(unittest.TestCase):
                 self.assertEqual(status, "HTTP/1.1 400 Bad Request", (status, body))
                 self.assertEqual(json.loads(body)["error"]["type"], "invalid_request", body)
         self.assertEqual(TEI.asked, [], "the engine is asked nothing")
+
+    NAMES = ("mistral-multimodal-embed-1b", "mistralai/Mistral-Multimodal-Embed-1B", " Clipstral ", "mistral-multimodal-embed")
+
+    def test_a_request_that_names_the_clipstral_lanes_model_goes_to_it_alone(self):
+        for embed in (True, False):
+            port = self.spawn(embed_active=embed, clipstral_active=True)
+            for name in self.NAMES:
+                with self.subTest(name=name, embed=embed):
+                    body = {"model": name, "input": ["a", {"type": "image_url", "image_url": "data:image/png;base64,AAAA"}]}
+                    status, raw = self.ask(port, "/v1/embeddings", body)
+                    self.assertEqual((status, json.loads(raw)["model"]), (200, "mistral-multimodal-embed-1b"))
+                    self.assertEqual(json.loads(Clipstral.bodies[-1]), body)
+        self.assertEqual(Clipstral.auths, [None] * len(Clipstral.auths), "no key is sent to it")
+        self.assertEqual((TEI.asked, TextEngine.asked), ([], []))
+
+    def test_not_running_it_is_a_404_never_another_models_vectors(self):
+        """Two models' vectors are of two spaces: answered by the embeddings lane, a query would compare with nothing
+        its index holds, and say nothing of it."""
+        port = self.spawn(embed_active=True, clipstral_active=False)
+        for name in self.NAMES:
+            status, raw = self.ask(port, "/v1/embeddings", {"model": name, "input": "a"})
+            err = json.loads(raw)["error"]
+            self.assertEqual((status, err["type"], err["code"]), (404, "model_not_found", "model_not_found"), name)
+            self.assertIn("qwen38-clipstral.service", err["message"])
+        self.assertEqual((TEI.asked, TextEngine.asked, Clipstral.asked), ([], [], []))
+
+    def test_every_other_request_goes_where_it_went(self):
+        port = self.spawn(embed_active=True, clipstral_active=True)
+        for body in (self.embeddings(), {"input": "a"}, {"model": None, "input": "a"}, {"model": "text-embedding-3-small", "input": "a"},
+                     {"model": ["clipstral"], "input": "a"}, {"input": "clipstral"}):
+            self.assertEqual(self.ask(port, "/v1/embeddings", body)[0], 200)
+        self.assertEqual((len(TEI.asked), Clipstral.asked), (6, []))
+        port = self.spawn(embed_active=False, clipstral_active=True)
+        self.assertEqual(self.ask(port, "/v1/embeddings", self.embeddings())[0], 400, "the text engine's own answer")
+        self.assertEqual(Clipstral.asked, [], "it answers to its name alone")
+
+    def test_a_body_that_cannot_be_read_goes_to_the_engine_that_says_so(self):
+        port = self.spawn(embed_active=True, clipstral_active=True)
+        for raw in (b"{", b"[1]", b"[" * 200_000, b'"clipstral"'):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/embeddings", data=raw, method="POST",
+                                         headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                self.assertEqual(r.status, 200)
+        self.assertEqual((len(TEI.asked), Clipstral.asked), (4, []))
+
+    def test_its_key_is_asked_at_the_door_too(self):
+        port = self.spawn(embed_active=True, clipstral_active=True)
+        self.assertEqual(self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "a"}, key=None)[0], 401)
+        self.assertEqual(self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "a"}, key="wrong")[0], 401)
+        self.assertEqual(Clipstral.asked, [])
+
+    def test_its_server_silent_is_a_503_that_names_it(self):
+        self.clip.shutdown()
+        self.clip.server_close()
+        port = self.spawn(embed_active=True, clipstral_active=True)
+        status, raw = self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "a"})
+        self.assertEqual((status, json.loads(raw)["error"]["type"]), (503, "engine_unavailable"))
+        self.assertIn("qwen38-clipstral.service", json.loads(raw)["error"]["message"])
+        self.assertEqual(TEI.asked, [])
+
+    def test_its_port_is_read_in_its_unit(self):
+        d = pathlib.Path(tempfile.mkdtemp(prefix="fake-clipstral-unit-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        unit = d / "qwen38-clipstral.service"
+        unit.write_text(f"[Service]\nExecStart=/usr/bin/docker run x --host 127.0.0.1 --port {self.clip.server_port}\n")
+        port = self.spawn(embed_active=False, clipstral_active=True, clipstral_unit=unit)
+        self.assertEqual(self.ask(port, "/v1/embeddings", {"model": "clipstral", "input": "a"})[0], 200)
+        self.assertEqual(Clipstral.asked, ["/v1/embeddings"])
 
 
 if __name__ == "__main__":

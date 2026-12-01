@@ -70,9 +70,10 @@ SGLANG_TEXT = TEXT - NOT_SGLANG
 # the vLLM lanes whose engine runs b12x, as their installers say: the cockpit's table of that family
 B12X = {u for u in VLLM if "b12x" in (REPO / f"install-{u[len('qwen38-'):-len('.service')]}.sh").read_text()}
 # the lanes whose unit mounts the Hugging Face cache (the flash lane's launcher mounts it for its unit).
-# The embed lane mounts it too, a CPU lane beside the engines: not one of ENGINE (no Conflicts=), as
-# the speech lane is not, and its model is fetched into the cache it mounts (install-embeddings.sh).
-EMBED = {"qwen38-embed.service"}
+# The embed lanes mount it too, CPU lanes beside the engines: not ones of ENGINE (no Conflicts=), as
+# the speech lane is not, and their models are fetched into the cache they mount (install-embeddings.sh,
+# install-clipstral.sh).
+EMBED = {"qwen38-embed.service", "qwen38-clipstral.service"}
 HF_UNITS = {("qwen38-flash.service" if t.name == "qwen38-flash-launch.sh.template"
              else t.name[:-len(".template")].replace("qwen38-sglang-1m.", "qwen38-sglang.").replace("qwen38-sglang-64.", "qwen38-sglang."))
             for t in REPO.glob("qwen38-*.template")
@@ -392,7 +393,7 @@ class EveryListNamesThemAll(unittest.TestCase):
                             self.assertEqual(consts.setdefault(t.id, node.value.value), node.value.value, t.id)
         self.assertLessEqual({"IMAGE_UNIT", "VIDEO_UNIT", "KOLIBRI_UNIT", "NEMOTRON_UNIT", "NEMOTRON_SUPER_UNIT",
                               "FLASH_LOCAL_UNIT", "ORNITH_UNIT", "FLASH_UNSLOTH_UNIT", "IMAGE_H3_UNIT", "TRANSCRIBE_UNIT",
-                              "LFM25_UNIT", "LFM3_UNIT", "INKLING_UNIT", "EMBED_UNIT"},
+                              "LFM25_UNIT", "LFM3_UNIT", "INKLING_UNIT", "EMBED_UNIT", "CLIPSTRAL_UNIT"},
                              set(consts), consts)
 
         def unit_of(e):

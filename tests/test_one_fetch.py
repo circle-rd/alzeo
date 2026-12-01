@@ -128,7 +128,7 @@ class EveryLaneFetchesThroughIt(unittest.TestCase):
         # own call of its own pins: the small files by their git oid, the safetensors by its sha256
         others = [s for s in (*SCRIPTS, *(p.name for p in REPO.glob("*.sh")))
                   if s != script and "gguf-fetch.py\" \"$" in text(s)]
-        self.assertEqual(others, ["install-embeddings.sh"], "gguf-fetch.py has a caller beyond its two lanes")
+        self.assertEqual(sorted(others), ["install-clipstral.sh", "install-embeddings.sh"], "gguf-fetch.py has a caller beyond its lanes")
         embed = text("install-embeddings.sh")
         self.assertEqual(embed.count('python3 -I "$HERE/gguf-fetch.py" "$HF_CACHE" "$EMBED_MODEL" "$EMBED_REV"'), 1)
         self.assertNotIn("HF_TOKEN=\"", embed)   # the token by name only, never in an argv

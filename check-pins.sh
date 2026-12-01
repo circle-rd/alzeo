@@ -100,6 +100,10 @@ eval "$iline"
 # review, 2026-11-19).
 eline="$(grep -E '^EMBED_(MODEL|REV|IMAGE|FILE|ONNX)=' "$REPO_DIR/install-embeddings.sh")"
 eval "$eline"
+# The Clipstral lane's: Mistral's model at its revision, its weights and its tokenizer by the LFS pointer's sha256. Its
+# image is the 27B lane's, checked with it above.
+cline="$(grep -E '^CLIPSTRAL_(MODEL|REV|FILE|TOKENIZER)=' "$REPO_DIR/install-clipstral.sh")"
+eval "$cline"
 # The speech lane's: llama.cpp's commit, each recognizer's two GGUF at its revision with the
 # sha256 the install checks, and Kokoro's two files, which nothing checked either (found in the
 # audit of 2026-10-16). Each recognizer size is a branch of install-speech.sh's case on
@@ -511,6 +515,12 @@ for epin in $EMBED_ONNX; do  # onnx/model.onnx -> embed-onnx, onnx/model.onnx_da
   check_model "embed-${elabel//_/-}" "$EMBED_MODEL" "$EMBED_REV" "$epath" "$esha"
 done
 check_image  embed-tei      "$EMBED_IMAGE"
+echo "Clipstral lane"
+for cpin in "$CLIPSTRAL_FILE" "$CLIPSTRAL_TOKENIZER"; do  # model.safetensors -> clipstral, tokenizer.json -> clipstral-tokenizer
+  cpath="${cpin%%=*}"; csha="${cpin##*=}"; csha="${csha%%:*}"; clabel=clipstral
+  [ "$cpath" = model.safetensors ] || clabel="clipstral-${cpath%%.*}"
+  check_model "$clabel" "$CLIPSTRAL_MODEL" "$CLIPSTRAL_REV" "$cpath" "$csha"
+done
 echo "Speech lane"
 check_commit speech-llama-cpp ggml-org/llama.cpp "$LLAMA_CPP_PIN"
 for size in $ASR_SIZES; do

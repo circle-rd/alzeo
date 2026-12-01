@@ -30,6 +30,10 @@ model's repository (`assets/ornith_logo.png` of https://github.com/ornith-ai/Orn
 it sizes the others. Lobe Icons has no Ornith icon (1.97.0, its latest on 2026-10-22). The mark
 belongs to its owner, and the cockpit shows it only to say which model the Ornith 1.5 122B lane
 runs.
-`perplexity.svg` is no mark of Perplexity's: it is this repo's own placeholder (a diamond and a
-dot, drawn here, 2026-11-19) until the official one is added the way the others were. The
-embeddings lane serves Perplexity's pplx-embed-v1-0.6b.
+
+`perplexity.svg` and `mistral.svg` are the same set's colour Perplexity and Mistral icons (`icons/perplexity-color.svg`
+and `icons/mistral-color.svg` of 1.106.0, sha256
+8353f3ab20822f1a933224b0ea32cc39f0c32d5740f4af8c254b0f418e0a3a70 and
+722f74b289d95486b43662fe24fa883b333701296f618406cd0ed502299170b6 as published), the same three attributes removed: the
+embeddings lane serves Perplexity's pplx-embed-v1-0.6b, and the Clipstral lane Mistral AI's Multimodal Embed 1B. The marks
+belong to their owners, and the cockpit shows them only to say which model a lane runs.

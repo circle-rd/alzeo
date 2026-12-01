@@ -501,7 +501,7 @@ jobs:
           # but the Switch never poses, because the lane runs beside every lane rather than
           # taking the GPU in turn. `embeddings` sits in LANE_TARGETS (the Load button needs
           # it) and in the prepare action's enum, in neither switch list.
-          PREPARE_ONLY = ["embeddings"]
+          PREPARE_ONLY = ["embeddings", "clipstral"]
           FLAG_LANES = ["image", "image-turbo", "video", "kolibri", "kolibri-nvfp4", "nemotron", "nemotron-super", "flash-local",
                         "ornith-122b", "flash-unsloth", "flash-unsloth-iq3", "image-h3", "transcribe", "lfm25", "lfm3",
                         "inkling"]
@@ -544,7 +544,7 @@ jobs:
                                      or f"{word} switchable targets" in body):
                       fail(f"{path} still says {word} targets, there are {n}")
           print(f"{len(ref)} text targets, {len(FLAG_LANES)} flag lanes and {len(PREPARE_ONLY)} "
-                f"prepare-only target, six lists agree: {', '.join(prepare_ref)}")
+                f"prepare-only targets, six lists agree: {', '.join(prepare_ref)}")
           PYEOF
 
       - name: opencode limits, the one table and both callers
@@ -1451,7 +1451,7 @@ jobs:
           probe="$(mktemp -d)"
           # tests/run_suite.py loads the same hook into every python it starts (its sitecustomize.py),
           # beside the one that compares each file's environment at its start and at its exit.
-          export QWEN38_CONTACT_LOG="$probe/contacts" QWEN38_SERVING_PORTS=30000,30001,30002,30020,30022,30024,30025,30026,30028,30036,30090,30091,4096
+          export QWEN38_CONTACT_LOG="$probe/contacts" QWEN38_SERVING_PORTS=30000,30001,30002,30020,30022,30024,30025,30026,30028,30030,30036,30090,30091,4096
           before="$(find "$witness" -type f -exec sha256sum {} + | sort)"
           ports_before="$(ss -Htln 2>/dev/null | awk '{print $4}' | sort || true)"
           # The suite runs under tests/suite_reaper.py, a child subreaper: every process it

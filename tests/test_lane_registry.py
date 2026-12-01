@@ -883,7 +883,7 @@ class TheRegistryIsWellFormed(unittest.TestCase):
             with self.subTest(lane):
                 self.assertEqual(set(f), fields)
                 self.assertIn(f["kind"], ("text", "image", "video", "speech", "transcribe", "embed"))
-                self.assertIn(f["engine"], ("sglang", "vllm", "llamacpp", "diffusion", "own", "tei"))
+                self.assertIn(f["engine"], ("sglang", "vllm", "llamacpp", "diffusion", "own", "tei", "torch"))
                 self.assertTrue(set(f["heavy_64"]) <= set(f["targets"]))
                 self.assertTrue(f["fits_64"] or not f["heavy_64"], "a lane that does not fit has no heavy target")
                 self.assertTrue(f["engine"] == "vllm" or not f["b12x"], "b12x is vLLM's")
@@ -962,7 +962,8 @@ class ThePartialSourcesSayTheSame(unittest.TestCase):
         where = f"{py_line(rel, 'ENGINES')} ENGINES"
         # every engine the cockpit names, the speech lane's (its own server) not among them
         p.same(where, engines.ENGINES, [UNIT[x] for x in LANES if LANES[x]["engine"] != "own"])
-        label = {"sglang": "SGLang", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusion": "SGLang Diffusion", "tei": "TEI"}
+        label = {"sglang": "SGLang", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusion": "SGLang Diffusion", "tei": "TEI",
+                 "torch": "PyTorch"}
         for unit, e in engines.ENGINES.items():
             f = LANES.get(LANE_OF_UNIT.get(unit))
             if f and e["engine"] != label.get(f["engine"]):
@@ -1230,9 +1231,10 @@ class TheOtherScriptsSayTheSame(unittest.TestCase):
             ports, at_port = finds(t.name, body, r"--port ([^\s'\"]+)")
             if f["kind"] == "embed":
                 # TEI names its one model itself (--served-model-name, the name clients ask for on /v1/embeddings),
-                # on the port of its own the unit gives it
-                if served != ["pplx-embed-v1-0.6b"]:
-                    p.append(f"{at} --served-model-name {served}, the embed lane serves pplx-embed-v1-0.6b, once")
+                # on the port of its own the unit gives it; the Clipstral lane's server has its name in its code
+                want = ["pplx-embed-v1-0.6b"] if f["engine"] == "tei" else []
+                if served != want:
+                    p.append(f"{at} --served-model-name {served}, the {lane} lane's unit says {want}")
             elif f["kind"] != "text":
                 if served or "__PORT__" in ports:
                     p.append(f"{t.name}: {lane} serves no text, and says {served} {ports}")
@@ -1410,7 +1412,8 @@ class TheCockpitSaysTheSame(unittest.TestCase):
         got, where = py_at(rel, "VAR2TARGET")
         p.same(f"{where} VAR2TARGET (its targets)", got.values(), targets_of(SGLANG))
         target_lane = py_run(rel, "target_lane", {})
-        p.table(f"{rel}:{py_function(rel, 'target_lane').lineno} target_lane()", {t: target_lane(t) for t in TARGET_LANE}, TARGET_LANE)
+        p.table(f"{rel}:{py_function(rel, 'target_lane').lineno} target_lane()", {t: target_lane(t) for t in (*TARGET_LANE, *BESIDE)},
+                {**TARGET_LANE, **{x: x for x in BESIDE}})
         # target_unit() run on the unit each of its names holds: X_UNIT_PATH = Path("/etc/systemd/system/<unit>")
         # or SYSTEMD_DIR / X_UNIT (COCKPIT_SYSTEMD_DIR, C20), UNIT_PATHS by its keys
         names = {"UNIT_PATHS": {k.value: k.value for k in py_assign(rel, "UNIT_PATHS").keys}}
@@ -1474,16 +1477,16 @@ class TheCockpitSaysTheSame(unittest.TestCase):
         value, line = js_const(rel, "LANE_TARGETS")
         p.table(f"{rel}:{line} LANE_TARGETS", {u: sorted(t) for u, t in js_resolve(value, consts, rel).items()},
                 # a lane the switch does not drive still names the target its Load loads
-                {UNIT[x]: sorted(LANES[x]["targets"]) or ["embeddings"] for x in TURNS + BESIDE})
+                {UNIT[x]: sorted(LANES[x]["targets"]) or [x] for x in TURNS + BESIDE})
         value, line = js_const(rel, "LANE_INSTALL")
         p.table(f"{rel}:{line} LANE_INSTALL", js_resolve(value, consts, rel), {UNIT[x]: f"./install.sh --with-{x}" for x in TURNS + BESIDE})
         value, line = js_const(rel, "LANE_RUNTIME")
         p.same(f"{rel}:{line} LANE_RUNTIME", value, TURNS + BESIDE)
         for name in ("TARGET_NAME", "TARGET_SHORT_NAME", "TARGET_LINE", "TARGET_NOTE"):
             value, line = js_const(rel, name)
-            # the embed lane's Load names its own target, which no switch drives: its line is
+            # the Load of a lane beside names its own target, which no switch drives: its line is
             # on its segment too (test_page_behaviour), its note is not (no versions to weigh)
-            want = TARGET_LANE if name == "TARGET_NOTE" else {**TARGET_LANE, "embeddings": "embeddings"}
+            want = TARGET_LANE if name == "TARGET_NOTE" else {**TARGET_LANE, **{x: x for x in BESIDE}}
             p.same(f"{rel}:{line} {name}", value, want)
         unit_of, line = js_target_unit(rel)
         p.table(f"{rel}:{line} TARGET_UNIT", {t: unit_of(t) for t in TARGET_LANE}, {t: UNIT[x] for t, x in TARGET_LANE.items()})
@@ -1499,7 +1502,7 @@ class TheCockpitSaysTheSame(unittest.TestCase):
         # the sources of the Logs view: the containers of the lanes that run in one (SGLang's, vLLM's and llama.cpp's,
         # not the venvs of the diffusion lanes), and the journals of every lane's unit, each by its name
         html = "dashboard/static/index.html"
-        in_one = ("sglang", "vllm", "llamacpp", "tei")   # TEI's container too: the embed lane runs in one
+        in_one = ("sglang", "vllm", "llamacpp", "tei", "torch")   # the containers of the two lanes beside too
         for group, what, lanes in (("Serving containers", "container", [x for x in TURNS + BESIDE if LANES[x]["engine"] in in_one]),
                                    ("Unit journals", "journal", TURNS + BESIDE)):
             m, where = one(html, text_of(html), rf'<optgroup label="{group}">(.*?)</optgroup>')

@@ -456,9 +456,9 @@ class ABootLaneStoppedByHand(unittest.TestCase):
         self.assertEqual(u.lanes("active"), [SGL])
         self.assertTrue((u.cfg / "install-starts").exists(), "the mark stays until a run ends whole")
         # written before the first stop, taken away only where the run ends whole, right before its record
-        self.assertLess(TEXT.index(': > "$START_MARK"'), TEXT.index(STEP_9))
-        self.assertEqual(TEXT.count('rm -f "$START_MARK"'), 1)
-        self.assertIn('    rm -f "$START_MARK"\n    record_install full\n', TEXT)
+        self.assertLess(TEXT.index(': > "$CONFIG_DIR/install-starts"'), TEXT.index(STEP_9))
+        self.assertEqual(TEXT.count('rm -f "$CONFIG_DIR/install-starts"'), 1)
+        self.assertIn('    rm -f "$CONFIG_DIR/install-starts"\n    record_install full\n', TEXT)
 
     def test_a_lane_that_failed_is_started_again(self):
         for how in ({"active": {SGL: "failed"}, "stopped": (SGL,)}, {"stopped": {SGL: "exit-code"}}):

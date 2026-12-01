@@ -51,6 +51,12 @@ EMBED_SHA = pin(EMBED, "EMBED_FILE").split("=", 1)[1].split(":", 1)[0]
 # and its ONNX export's three files, pinned the same way in EMBED_ONNX (TEI's ORT backend serves them)
 EMBED_ONNX = dict((path.rsplit("/", 1)[-1], sha) for path, sha in re.findall(
     r'^EMBED_ONNX="(?:\$EMBED_ONNX )?(onnx/[\w.]+)=([0-9a-f]{64}):\d+"', EMBED, re.M))
+# the Mistral Multimodal Embed 1B lane's weights and tokenizer, pinned the same way: its model.safetensors is not the
+# embeddings lane's, so the fake Hub tells them by their repository
+CLIPSTRAL = (REPO / "install-clipstral.sh").read_text()
+CLIPSTRAL_MODEL, CLIPSTRAL_REV = pin(CLIPSTRAL, "CLIPSTRAL_MODEL"), pin(CLIPSTRAL, "CLIPSTRAL_REV")
+CLIPSTRAL_FILES = {p.split("=", 1)[0]: p.split("=", 1)[1].split(":", 1)[0]
+                   for p in (pin(CLIPSTRAL, "CLIPSTRAL_FILE"), pin(CLIPSTRAL, "CLIPSTRAL_TOKENIZER"))}
 # the Unsloth GGUF lane's four parts of each of its two targets and its draft, each pinned as PATH=SHA256:SIZE: the
 # pointer names that sha256
 UNSLOTH = dict((path.rsplit("/", 1)[-1], sha) for path, sha in re.findall(
@@ -64,7 +70,8 @@ H3 = (REPO / "install-image-h3.sh").read_text()
 # and PyPI publishes the very wheel files the Kolibri and Nemotron builds download, by URL and sha256
 UPSTREAM = {
     "lfs": {**dict(re.findall(r'(?:ASR|MMPROJ)_FILE="([^"]+)"; (?:ASR|MMPROJ)_SHA="([0-9a-f]{64})"', SPEECH)), **UNSLOTH,
-            **TRANSCRIBE, "model.safetensors": EMBED_SHA, **EMBED_ONNX},
+            **TRANSCRIBE, "model.safetensors": EMBED_SHA, **EMBED_ONNX,
+            **{f"{CLIPSTRAL_MODEL}:{name}": sha for name, sha in CLIPSTRAL_FILES.items()}},
     "assets": {KOKORO_REPO: [{"name": f, "digest": None} for f in KOKORO_FILES],
                "flashinfer-ai/flashinfer": [{"name": pin(H3, f"FLASHINFER_{k}_FILE"), "digest": "sha256:" + pin(H3, f"FLASHINFER_{k}_SHA256")}
                                             for k in ("CUBIN", "JIT")]},
@@ -125,8 +132,11 @@ elif body is None and "/releases/tags/" in url:
     sha = os.environ.get("FAKE_OC_SHA2", "") if tag.startswith("v2") else os.environ.get("FAKE_OC_SHA", "")
     body = json.dumps({"assets": up.get("assets", {}).get(repo) or [{"name": "opencode-linux-arm64.tar.gz",
                                    "digest": "sha256:" + sha}]})
-elif body is None and url.startswith("https://huggingface.co/") and url.rsplit("/", 1)[-1] in up.get("lfs", {}):
-    body = "version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize 804749248\n" % up["lfs"][url.rsplit("/", 1)[-1]]
+elif body is None and url.startswith("https://huggingface.co/") and (
+        "/".join(url.split("/")[3:5]) + ":" + url.rsplit("/", 1)[-1] in up.get("lfs", {}) or url.rsplit("/", 1)[-1] in up.get("lfs", {})):
+    here = "/".join(url.split("/")[3:5]) + ":" + url.rsplit("/", 1)[-1]     # owner/name:file, before the file's bare name
+    body = "version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize 804749248\n" % (
+        up["lfs"].get(here) or up["lfs"][url.rsplit("/", 1)[-1]])
 elif body is None and "/manifests/" in url:
     # one image, as Docker Hub answers for three of the four pins: its platform is in its config
     body = json.dumps({"mediaType": "application/vnd.docker.distribution.manifest.v2+json", "schemaVersion": 2,
@@ -203,7 +213,7 @@ class TheCheckPins(PinsBase):
         rc, out = self.run_pins(None, "hf_secretvalue123")
         self.assertEqual(rc, 0, out)
         hf = [c for c in self.calls() if c["url"].startswith("https://huggingface.co/")]
-        self.assertEqual(len(hf), 48, hf)          # eleven checkpoints, the diffusion lanes' three, the MiniMax-H3-Image lane's two (its checkpoint and its text encoder), the video Turbo adapter, Kolibri's two, each Nemotron lane's two (the model and its drafter), the Qwen3.8 Flash-Next FP4-Local lane's one, the Ornith lane's one, the speech lane's four GGUF (two recognizers, each a model and its projector) and the Unsloth GGUF lane's nine (the four parts of each of its two targets and its draft), the NVIDIA Nemotron Transcribe lane's two (its GGUF and its projector), the Liquid AI LFM2.5 24B-A2B lane's two (its checkpoint and its draft), the Liquid AI LFM3 lane's one, the DaisyRose 27B's one, the Inkling 2 Mini lane's one and the embeddings lane's four (its safetensors and the three files of its ONNX export)
+        self.assertEqual(len(hf), 50, hf)          # eleven checkpoints, the diffusion lanes' three, the MiniMax-H3-Image lane's two (its checkpoint and its text encoder), the video Turbo adapter, Kolibri's two, each Nemotron lane's two (the model and its drafter), the Qwen3.8 Flash-Next FP4-Local lane's one, the Ornith lane's one, the speech lane's four GGUF (two recognizers, each a model and its projector) and the Unsloth GGUF lane's nine (the four parts of each of its two targets and its draft), the NVIDIA Nemotron Transcribe lane's two (its GGUF and its projector), the Liquid AI LFM2.5 24B-A2B lane's two (its checkpoint and its draft), the Liquid AI LFM3 lane's one, the DaisyRose 27B's one, the Inkling 2 Mini lane's one and the embeddings lane's four (its safetensors and the three files of its ONNX export)
         for c in hf:
             self.assertIn("Authorization: Bearer hf_secretvalue123", c["stdin"], c)
             self.assertFalse(any("hf_secretvalue123" in a for a in c["argv"]), c["argv"])
@@ -360,6 +370,22 @@ class ThePinsOutsideThePinBlock(PinsBase):
         rc, out = self.run_pins({f"{EMBED_MODEL}/": [404, "EntryNotFound"]}, None, "embed")
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL", self.line(out, "embed"), out)
+
+    def test_the_multimodal_embed_lane_is_checked_too(self):
+        rc, out = self.run_pins(None, None, "clipstral")
+        self.assertEqual(rc, 0, out)
+        urls = [c["url"] for c in self.calls()]
+        for name, label in (("model.safetensors", "clipstral"), ("tokenizer.json", "clipstral-tokenizer")):
+            self.assertIn(f"https://huggingface.co/{CLIPSTRAL_MODEL}/raw/{CLIPSTRAL_REV}/{name}", urls)
+            self.assertIn("ok", self.line(out, label), out)
+        # a revision removed upstream, and a file that is not the one pinned, fail the watch
+        rc, out = self.run_pins({f"{CLIPSTRAL_MODEL}/": [404, "EntryNotFound"]}, None, "clipstral")
+        self.assertEqual(rc, 1, out)
+        rc, out = self.run_pins({"bodies": {f"{CLIPSTRAL_MODEL}/raw/{CLIPSTRAL_REV}/tokenizer.json":
+                                            "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 1\n"}},
+                                None, "clipstral")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL", self.line(out, "clipstral-tokenizer"), out)
 
     def test_the_kolibri_lanes_are_checked_too(self):
         # its checkpoints, base image and plugin wheel were checked by nothing: a revision,
@@ -613,7 +639,7 @@ class TheEndpointsThatDoNotAnswer(PinsBase):
         for label in self.GITHUB:
             self.assertIn("HTTP 504 from the GitHub API, so not checked", self.line(out, label), out)
             self.assertNotIn("no such", self.line(out, label), out)
-        self.assertIn("10 of 76 pins could not be asked about", out)
+        self.assertIn("10 of 78 pins could not be asked about", out)
         self.assertIn("run it again before re-pinning anything", out)
         self.assertNotIn("A removed upstream revision", out)
 

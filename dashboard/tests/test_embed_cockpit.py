@@ -180,7 +180,7 @@ class ItsBootOnItsCard(unittest.TestCase):
           sheet = {title: txt('sh-title'), lede: txt('sh-lede'), cmd: txt('sh-cmd'), go: txt('sh-go'), cls: $('sh-go').className};
           $('sh-cancel').click();
         }
-        const others = [...LCARDS.entries()].filter(([u]) => u !== 'qwen38-embed.service')
+        const others = [...LCARDS.entries()].filter(([u]) => !BESIDE_UNITS.has(u))
           .flatMap(([, c]) => [...c.root.querySelectorAll('button')].filter(b => /with the box/.test(b.textContent)));
         report({shown, sheet, others: others.length});
         """ % enabled)
@@ -469,6 +469,24 @@ class ItIsNeverTheLaneThatServes(unittest.TestCase):
         for step in r["steps"]:
             self.assertNotIn("pplx-embed", step, "the Load of the 27B stops nothing beside it")
         self.assertIn("systemctl start qwen38-sglang.service", r["steps"][-1])
+
+    def test_its_journal_is_its_own_while_another_lane_serves(self):
+        """The card's Journal opens the lane's own source: while it ran, it opened the 27B's container log, the source of
+        every lane the page's list did not name (found on 2026-12-01, before the lane was released)."""
+        r = pagejs.run(self, HELPERS + self.BOX + r"""
+        const seen = {};
+        for (const [u, target] of [['qwen38-embed.service', 'embeddings'], ['qwen38-clipstral.service', 'clipstral']])
+          for (const state of ['ready', 'stopped']){
+            units[u] = {active: state === 'ready' ? 'active' : 'inactive', enabled: 'enabled'};
+            feed({config: CONFIG, units: {units}, lanes_ready: {embeddings: true, clipstral: true},
+                  lifecycle: life({'qwen38-sglang.service': eng('ready'), [u]: eng(state, {target, kind: 'embed'})})});
+            showView('lanes'); LCARDS.get(u).logs.click();
+            seen[`${target} ${state}`] = $('log-src').value;
+          }
+        report(seen);
+        """)
+        self.assertEqual(r, {"embeddings ready": "qwen38-embed", "embeddings stopped": "qwen38-embed.service",
+                             "clipstral ready": "qwen38-clipstral", "clipstral stopped": "qwen38-clipstral.service"})
 
     def test_its_own_start_is_offered_while_a_lane_of_the_gpu_serves(self):
         r = pagejs.run(self, HELPERS + r"""

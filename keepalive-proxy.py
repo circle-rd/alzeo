@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.65). No content logging, and the only
+"""Keepalive proxy in front of SGLang, vLLM or llama.cpp (v6.66). No content logging, and the only
 rewriting is of what an engine would refuse (role 4, and the translations below); two routes, POST /v1/systemone (role 5) and the
 operator's POST /proxy/stop (role 7), are answered here instead of relayed.
 
@@ -61,6 +61,13 @@ Ten roles, nothing else:
    lists every box's models (see "Two boxes behind one endpoint" below). A model both boxes serve is
    shared: a conversation stays on the box that holds its prefix, a new one goes to the box with the
    fewest requests in flight (v6.52, docs/pair.md).
+
+v6.66: POST /v1/embeddings has two lanes behind it, told apart by the model a request names. A
+request that names Mistral's Multimodal Embed (CLIPSTRAL_NAMES) goes to the Clipstral lane's
+server while qwen38-clipstral.service is active, on the --port of its own unit, and is a 404
+model_not_found while it is not: never another model's vectors, which are of another space and
+compare with nothing. Every other request goes as it did, to the embeddings lane while it serves,
+to the text engine otherwise.
 
 v6.65: with EMBED_UPSTREAM unset the embeddings relay aims at the --port of the lane's own
 unit (EMBED_UNIT_FILE, the installed unit by default), read again every few seconds, so an
@@ -613,6 +620,11 @@ _TRANSCRIBE_SEEN = {"ts": -1e9, "active": False}
 # and the embeddings lane (v6.64), TEI on the CPU beside every lane, on a port of its own
 EMBED_UNIT = "qwen38-embed.service"
 _EMBED_SEEN = {"ts": -1e9, "active": False}
+# and the Clipstral lane (v6.66), Mistral's embeddings of texts and images beside it, asked by its model's name
+CLIPSTRAL_UNIT = "qwen38-clipstral.service"
+_CLIPSTRAL_SEEN = {"ts": -1e9, "active": False}
+CLIPSTRAL_NAMES = frozenset({"mistral-multimodal-embed-1b", "mistralai/mistral-multimodal-embed-1b",
+                             "mistral-multimodal-embed", "clipstral"})
 
 
 def _lane_active(unit: str, seen: dict) -> bool:
@@ -644,6 +656,22 @@ def embed_lane_serving():
     """True while the embeddings lane's unit is active: its engine answers /v1/embeddings on
     embed_upstream(), and the route is relayed to it (v6.64)."""
     return _lane_active(EMBED_UNIT, _EMBED_SEEN)
+
+
+def clipstral_lane_serving():
+    """True while the Clipstral lane's unit is active (v6.66)."""
+    return _lane_active(CLIPSTRAL_UNIT, _CLIPSTRAL_SEEN)
+
+
+def names_clipstral(body) -> bool:
+    """Whether a request of /v1/embeddings names the Clipstral lane's model. A body that cannot be read names none: the
+    engine it goes to says what is wrong with it."""
+    try:
+        req = json.loads(body or b"{}")
+    except (ValueError, RecursionError):
+        return False
+    name = req.get("model") if isinstance(req, dict) else None
+    return isinstance(name, str) and name.strip().lower() in CLIPSTRAL_NAMES
 
 
 # ── Holding a request while its engine comes back (v6.28, role 6) ──────────
@@ -915,23 +943,37 @@ UPSTREAM      = os.environ.get("UPSTREAM", "http://127.0.0.1:30000")
 EMBED_UPSTREAM = os.environ.get("EMBED_UPSTREAM", "").strip()
 EMBED_UNIT_FILE = os.environ.get("EMBED_UNIT_FILE", "/etc/systemd/system/qwen38-embed.service")
 _EMBED_UPSTREAM_SEEN = {"ts": -1e9, "url": ""}
+# the Clipstral lane's, read the same way (v6.66)
+CLIPSTRAL_UPSTREAM = os.environ.get("CLIPSTRAL_UPSTREAM", "").strip()
+CLIPSTRAL_UNIT_FILE = os.environ.get("CLIPSTRAL_UNIT_FILE", "/etc/systemd/system/qwen38-clipstral.service")
+_CLIPSTRAL_UPSTREAM_SEEN = {"ts": -1e9, "url": ""}
 
 
-def embed_upstream() -> str:
-    if EMBED_UPSTREAM:
-        return EMBED_UPSTREAM
+def _lane_upstream(given: str, unit_file: str, port: int, seen: dict) -> str:
+    if given:
+        return given
     now = time.monotonic()
-    if not _EMBED_UPSTREAM_SEEN["url"] or now - _EMBED_UPSTREAM_SEEN["ts"] > 5:
-        url = "http://127.0.0.1:30028"
+    if not seen["url"] or now - seen["ts"] > 5:
+        url = f"http://127.0.0.1:{port}"
         try:
-            with open(EMBED_UNIT_FILE) as f:
+            with open(unit_file) as f:
                 ports = re.findall(r"--port (\d+)", f.read())
             if ports:
                 url = f"http://127.0.0.1:{ports[-1]}"
         except OSError:
             pass
-        _EMBED_UPSTREAM_SEEN.update(ts=now, url=url)
-    return _EMBED_UPSTREAM_SEEN["url"]
+        seen.update(ts=now, url=url)
+    return seen["url"]
+
+
+def embed_upstream() -> str:
+    return _lane_upstream(EMBED_UPSTREAM, EMBED_UNIT_FILE, 30028, _EMBED_UPSTREAM_SEEN)
+
+
+def clipstral_upstream() -> str:
+    return _lane_upstream(CLIPSTRAL_UPSTREAM, CLIPSTRAL_UNIT_FILE, 30030, _CLIPSTRAL_UPSTREAM_SEEN)
+
+
 KEEPALIVE_S   = float(os.environ.get("KEEPALIVE_S", "10"))
 MAX_SILENCE_S = float(os.environ.get("MAX_SILENCE_S", "3600"))
 CLIENT_IO_S   = float(os.environ.get("CLIENT_IO_S", "900"))   # write blocked toward a frozen client
@@ -8143,9 +8185,23 @@ class H(BaseHTTPRequestHandler):
         # only it: the guards below read the text engine's shapes (its tokenizer, its served
         # name, its rid), none of which TEI speaks, and the text engine may be absent altogether.
         # The wall and the door have already checked this request's key, as on every client route.
-        if self.command == "POST" and route == "/v1/embeddings" and embed_lane_serving():
-            self._embed_relay(body)
-            return
+        if self.command == "POST" and route == "/v1/embeddings":
+            # v6.66: the model a request names says which of the two lanes it is for
+            if names_clipstral(body):
+                if clipstral_lane_serving():
+                    self._embed_relay(body, CLIPSTRAL_UNIT, clipstral_upstream())
+                else:
+                    log(f"{self._peer} REFUSED /v1/embeddings: it names the Clipstral lane's model, and that lane is not running")
+                    self._plain(404, {"Content-Type": "application/json"},
+                                json.dumps({"error": {"type": "model_not_found", "code": "model_not_found", "message":
+                                                      "keepalive-proxy: the Mistral Multimodal Embed 1B lane is not running "
+                                                      "on this box: Load it from the cockpit's Lanes view, or sudo systemctl "
+                                                      f"start {CLIPSTRAL_UNIT}"}}).encode())
+                    self._done("404 clipstral lane not running")
+                return
+            if embed_lane_serving():
+                self._embed_relay(body, EMBED_UNIT, embed_upstream())
+                return
         self._prompt_fp = prompt_fingerprint(body, route)       # role 9
         if self._prompt_fp:
             self._say_resent()
@@ -9457,10 +9513,10 @@ class H(BaseHTTPRequestHandler):
                    else "enable_thinking true, unless the request names enable_thinking itself"))
         return body
 
-    def _embed_relay(self, body):
-        """POST /v1/embeddings to the embeddings lane's engine, whole (v6.64): TEI answers one
+    def _embed_relay(self, body, unit, upstream):
+        """POST /v1/embeddings to the engine of `unit`, a lane beside, whole (v6.64): it answers one
         JSON body, no stream, so the answer is read whole and relayed as it came, status and all.
-        No Authorization is sent to it: TEI has no key (none may be passed to it, its journal
+        No Authorization is sent to it: it has no key (none may be passed to TEI, its journal
         would print one), and this request's key has already been checked at the wall. The
         engine that did not answer is a 503 the client can retry, as the text engine's is."""
         if not body:
@@ -9474,7 +9530,7 @@ class H(BaseHTTPRequestHandler):
                                                          "sent with its Content-Length"}}).encode())
             self._done("400 embeddings without a body")
             return
-        host = urllib.parse.urlsplit(embed_upstream())
+        host = urllib.parse.urlsplit(upstream)
         conn = None
         try:
             conn = http.client.HTTPConnection(host.hostname, host.port or 80, timeout=CLIENT_IO_S)
@@ -9489,8 +9545,7 @@ class H(BaseHTTPRequestHandler):
             self._plain(503, {"Content-Type": "application/json", "Retry-After": "10"},
                         json.dumps({"error": {"type": "engine_unavailable",
                                               "message": f"keepalive-proxy: the embeddings lane's engine did not "
-                                                         f"answer (qwen38-embed.service on {embed_upstream()}): "
-                                                         f"try again"}}).encode())
+                                                         f"answer ({unit} on {upstream}): try again"}}).encode())
             self._done("503 embed engine unreachable")
             return
         finally:
@@ -10197,7 +10252,7 @@ if __name__ == "__main__":
     holds = (f"holds requests up to {HOLD_MAX_S:.0f}s while {' or '.join(HOLD_UNITS)} comes back"
              if HOLD_UNITS and HOLD_MAX_S > 0 else "holds nothing")
     # one f-string: the cockpit's tests render this line from the source
-    log(f"v6.65 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
+    log(f"v6.66 on {BIND}:{port} -> {UPSTREAM} (keepalive {KEEPALIVE_S:.0f}s, max silence {MAX_SILENCE_S:.0f}s, {holds})")
     # v6.47: what the memory floor's refusal reads, read once here, so the journal shows it works where
     # the unit runs this proxy (its sandbox leaves /proc/meminfo readable)
     avail = mem_available_gib()
