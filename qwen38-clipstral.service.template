@@ -36,7 +36,7 @@ ExecStart=/bin/bash -c 'for t in {0..30}; do lacks=""; \
   --cpuset-cpus __CLIPSTRAL_CPUS__ \
   --network host --no-healthcheck --pids-limit 512 \
   --read-only --tmpfs /tmp:size=64m --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
-  -e HF_HUB_OFFLINE=1 -e CUDA_VISIBLE_DEVICES= \
+  -e HF_HUB_OFFLINE=1 -e CUDA_VISIBLE_DEVICES= -e DNNL_DEFAULT_FPMATH_MODE=__CLIPSTRAL_FPMATH__ \
   -v __HF_CACHE__:/root/.cache/huggingface:ro \
   --mount type=bind,source=__CLIPSTRAL_CODE__,target=/clipstral,readonly \
   --entrypoint python3 __IMAGE__ \

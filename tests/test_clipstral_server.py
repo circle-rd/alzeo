@@ -135,6 +135,18 @@ class HowItIsComputed(unittest.TestCase):
                 e.encode(bad)
         self.assertEqual(e.calls, [])
 
+    def test_a_request_the_lane_could_not_finish_is_refused(self):
+        """2,048 texts of 8,192 tokens were taken, and answered a 503 at the proxy's 900 s, "try again", for good (review of
+        v1.60.0)."""
+        e = Fake()
+        full = S.MAX_REQUEST_TOKENS // 8000
+        for inputs in ([("text", "word " * 7998)] * (full + 1), [("image", b"x")] * (S.MAX_REQUEST_IMAGES + 1)):
+            with self.assertRaises(S.Bad) as bad:
+                e.encode(inputs)
+            self.assertIn("send its inputs in several", str(bad.exception))
+        self.assertEqual(e.calls, [])
+        e.encode([("image", b"x")] * S.MAX_REQUEST_IMAGES + [("text", "a")])
+
     def test_what_a_client_that_left_asked_is_not_computed(self):
         e, seen = Fake(), []
 

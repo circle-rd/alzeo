@@ -8,7 +8,7 @@ string that is the data: URL of an image is that image too, for the clients whos
 SDK, LiteLLM). An image comes inside the request, in base64: the lane reaches no network, and an http URL is refused.
 
     python3 -I clipstral-server.py --model-id <the snapshot's folder> [--host 127.0.0.1] [--port 30030] [--threads 10]
-                                   [--dtype bf16]
+                                   [--dtype fp32]
 
 It has no key, and listens on loopback alone: the keepalive proxy on :30001 checks the box's key and relays the requests
 that name this model (docs/clipstral-lane.md). One batch is computed at a time, and the batches of two requests take
@@ -36,6 +36,8 @@ DIM = 1024
 MAX_BODY = 64 * 1024 * 1024         # one request, its images in base64 included
 MAX_INPUTS = 2048                   # as OpenAI's API
 MAX_TOKENS = 8192                   # of one text: the attention of a longer one costs the CPU minutes
+MAX_REQUEST_TOKENS = 300_000        # of a request's texts, as OpenAI's API: five minutes of this lane
+MAX_REQUEST_IMAGES = 256            # of a request: as long
 MAX_IMAGE = 20 * 1024 * 1024        # of one image's file
 MAX_PIXELS = 50_000_000             # of one image, decoded
 MAX_SIDE = 65_535                   # of one image, JPEG's own: the resize's weights are as wide as it
@@ -331,6 +333,9 @@ class Engine:
                 what, size = self.opened(x, f"input[{i}]")
                 images.setdefault(size, []).append((i, what))
                 tokens[i] = size[0] // self.lib.GRID * (size[1] // self.lib.GRID)
+        if sum(map(len, ids)) > MAX_REQUEST_TOKENS or len(inputs) - len(texts) > MAX_REQUEST_IMAGES:
+            raise Bad(f"this request holds {sum(map(len, ids))} tokens of text and {len(inputs) - len(texts)} images, over "
+                      f"{MAX_REQUEST_TOKENS} or {MAX_REQUEST_IMAGES}: send its inputs in several")
         work = [([texts[k] for k in group], self.texts, [ids[k] for k in group])
                 for group in batches([len(x) for x in ids], BATCH_TOKENS)]
         for some in images.values():
@@ -492,7 +497,7 @@ def main():
     ap.add_argument("--model-id", required=True, help="the snapshot's folder: model.safetensors and tokenizer.json")
     ap.add_argument("--revision", help="the snapshot's revision, for the readers of the unit: nothing reads it here")
     ap.add_argument("--threads", type=int, default=len(os.sched_getaffinity(0)))
-    ap.add_argument("--dtype", choices=("bf16", "fp32"), default="bf16")
+    ap.add_argument("--dtype", choices=("bf16", "fp32"), default="fp32")
     a = ap.parse_args()
     # The container's first process, which the kernel gives no default for SIGTERM: without this docker stop waited its
     # 20 s and killed it, and systemd read that exit, 137, as a failure at every stop of the lane.

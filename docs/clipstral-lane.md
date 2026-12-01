@@ -33,7 +33,7 @@ SDK, LiteLLM). What it takes and what it refuses:
 |---|---|
 | images | PNG, JPEG, WebP and GIF (its first frame), inside the request, in base64: an `http` URL is refused, the lane reaches no network. A file of 20 MiB, 50 million pixels and 65,535 on a side at most, read in its header before any of it is decoded; turned as its EXIF says, as a viewer shows it. A gray one of 16 bits is brought to 8 |
 | texts | any language, up to 8,192 tokens each (a longer one is a 400 that says its length: cut silently, it would be indexed without its end). A text is words alone: `</s>` or `[INST]` inside one is read as the characters they are |
-| a request | 2,048 inputs and 64 MiB at most. One input is one vector: a text and an image are not read together |
+| a request | 2,048 inputs, 300,000 tokens of text, 256 images and 64 MiB at most. One input is one vector: a text and an image are not read together |
 | `encoding_format` | `float`, or `base64` (little-endian float32), the one OpenAI's SDK asks for |
 | `dimensions`, `output_dimension`, `output_dtype` | 1024 and `float`, which is what the model makes: anything else is a 400, never an approximation |
 
