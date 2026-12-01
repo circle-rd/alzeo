@@ -216,7 +216,7 @@ class Clipstral(nn.Module):
 def covering(n, m):
     """The (m, n) weights that make n samples m, m <= n: each new one the mean of what it covers, by the length covered.
     A sliver under a thousandth of a sample counts for nothing, as in the resize the model was trained on."""
-    step = n / m
+    step = 1 / (m / n)
     start = (torch.arange(m, dtype=torch.float64) * step)[:, None]
     stop = (start + step).clamp(max=n)
     at = start.floor() + torch.arange(int(step) + 2, dtype=torch.float64)      # the samples each new one may cover
@@ -229,8 +229,9 @@ def between(n, m):
     """The (m, n) weights of the same resize when a side grows: two neighbours, the second for what of the new sample's
     cell lies past the first."""
     at = torch.arange(m, dtype=torch.float64)
-    low = (at * (n / m)).floor()
-    share = ((at + 1) - (low + 1) * (m / n)).float()
+    grow = m / n                                  # and its inverse, as OpenCV has them: n / m rounds to the other side of some integers
+    low = (at * (1 / grow)).floor()
+    share = ((at + 1) - (low + 1) * grow).float()
     share = torch.where(share <= 0, torch.zeros_like(share), share - share.floor())
     low = low.long()
     share[low >= n - 1] = 0

@@ -12,7 +12,8 @@ SDK, LiteLLM). An image comes inside the request, in base64: the lane reaches no
 
 It has no key, and listens on loopback alone: the keepalive proxy on :30001 checks the box's key and relays the requests
 that name this model (docs/clipstral-lane.md). One batch is computed at a time, and the batches of two requests take
-turns in the order they came: a query waits for one batch of an indexing job, not for the job.
+turns in the order they came: a query waits for one batch of an indexing job, not for the job. Of an image's file the
+decoder gets its pixels' part alone: what its metadata costs to read is its sender's to choose.
 """
 import argparse
 import base64
@@ -21,11 +22,13 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import struct
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NAME = "mistral-multimodal-embed-1b"
@@ -33,14 +36,18 @@ DIM = 1024
 MAX_BODY = 64 * 1024 * 1024         # one request, its images in base64 included
 MAX_INPUTS = 2048                   # as OpenAI's API
 MAX_TOKENS = 8192                   # of one text: the attention of a longer one costs the CPU minutes
+MAX_IMAGE = 20 * 1024 * 1024        # of one image's file
 MAX_PIXELS = 50_000_000             # of one image, decoded
 MAX_SIDE = 65_535                   # of one image, JPEG's own: the resize's weights are as wide as it
+MAX_PARTS = 100_000                 # segments, chunks or blocks of one image's file: what is read of it costs its size, not their number
+MAX_SCANS = 100                     # of one JPEG: a progressive one has ten or so, and each costs a pass over every pixel
 BATCH_TOKENS = 4096                 # of one batch of texts, padding included
 BATCH_IMAGES = 4                    # of one batch of images of one size
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
+NOT_PIXELS = {*range(0xE1, 0xEE), 0xEF, 0xFE}       # a JPEG's segments no pixel is read with: EXIF, ICC, XMP, comments and the like
 TURNS = {2: "FLIP_LEFT_RIGHT", 3: "ROTATE_180", 4: "FLIP_TOP_BOTTOM", 5: "TRANSPOSE", 6: "ROTATE_270", 7: "TRANSVERSE",
          8: "ROTATE_90"}            # what shows an image upright, by the orientation its EXIF says
-DATA_URL = re.compile(r"data:image/[a-z0-9.+-]+(?:;[a-z0-9=._+-]+)*;base64,", re.IGNORECASE)
+DATA_URL = re.compile(r"data:image/[a-z0-9.+-]{1,64}(?:;[a-z0-9=._+-]{1,64}){0,8};base64,", re.IGNORECASE)
 
 
 class Bad(Exception):
@@ -127,23 +134,92 @@ def batches(lengths, budget):
     return [*out, group] if group else out
 
 
-class Turn:
-    """A lock taken in the order it is asked for: an indexing job's next batch goes behind the query that came meanwhile.
-    threading.Lock promises no order, and the thread that gives one back is the likeliest to take it again."""
+# -- an image's file -------------------------------------------------------------------------------------------------------
+# Pillow reads every piece of metadata of a file it opens, and some of them cost much more than they weigh: an EXIF block of
+# 320 KB whose entries all point at the same bytes takes 8 GB, a GIF's comment its length squared (review of v1.60.0).
+def upright(tiff):
+    """The orientation an EXIF block says, 1 to 8, or None: that entry of its first directory, and nothing else of it."""
+    try:
+        order = {b"II*\0": "<", b"MM\0*": ">"}[bytes(tiff[:4])]
+        at = struct.unpack_from(order + "I", tiff, 4)[0]
+        for i in range(min(struct.unpack_from(order + "H", tiff, at)[0], 512)):
+            tag, kind, count, value = struct.unpack_from(order + "HHIH", tiff, at + 2 + 12 * i)
+            if tag == 0x0112:
+                return value if (kind, count) == (3, 1) and 1 <= value <= 8 else None
+    except (KeyError, struct.error):
+        pass
+    return None
 
-    def __init__(self):
-        self.cond, self.asked, self.served = threading.Condition(), 0, 0
 
-    def __enter__(self):
-        with self.cond:
-            mine, self.asked = self.asked, self.asked + 1
-            while mine != self.served:
-                self.cond.wait()
+def bare_jpeg(raw):
+    keep, turn, i = [raw[:2]], None, 2
+    for _ in range(MAX_PARTS):
+        i = raw.index(b"\xff", i)
+        while raw[i + 1] == 0xFF:                    # a marker may be preceded by any number of these
+            i += 1
+        kind, size = raw[i + 1], int.from_bytes(raw[i + 2:i + 4], "big")
+        if kind == 0xDA:                             # the first scan: from here on the file is the decoder's
+            if raw.count(b"\xff\xda", i) > MAX_SCANS:
+                raise ValueError("more scans than a JPEG has")
+            return b"".join([*keep, raw[i:]]), turn
+        if kind < 0xC0 or 0xD0 <= kind <= 0xD9:      # alone, with no segment behind it
+            i += 2
+            continue
+        part, i = raw[i:i + 2 + size], i + 2 + size
+        if kind == 0xE1 and turn is None and part[4:10] == b"Exif\0\0":
+            turn = upright(part[10:])
+        if kind not in NOT_PIXELS:
+            keep.append(part)
+    raise ValueError("more segments than a JPEG has")
 
-    def __exit__(self, *_):
-        with self.cond:
-            self.served += 1
-            self.cond.notify_all()
+
+def bare_png(raw):
+    keep, turn, i = [raw[:8]], None, 8
+    for _ in range(MAX_PARTS):
+        size, kind = int.from_bytes(raw[i:i + 4], "big"), raw[i + 4:i + 8]
+        if kind in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
+            keep.append(raw[i:i + 12 + size])
+        elif kind == b"eXIf" and turn is None:
+            turn = upright(raw[i + 8:i + 8 + min(size, 65536)])
+        i += 12 + size
+        if kind == b"IEND" or i >= len(raw):
+            return b"".join(keep), turn
+    raise ValueError("more chunks than a PNG has")
+
+
+def bare_gif(raw):
+    """Its first frame: the rest of it, and its comments, are left."""
+    def table(flags):
+        return 6 << (flags & 7) if flags & 0x80 else 0
+    i = 13 + table(raw[10])
+    keep, left = [raw[:i]], MAX_PARTS
+    while left > 0:
+        start, kind, label = i, raw[i], raw[i + 1]
+        if kind not in (0x21, 0x2C):
+            raise ValueError("no frame")
+        i += 2 if kind == 0x21 else 11 + table(raw[i + 9])
+        while raw[i] and left > 0:
+            i, left = i + raw[i] + 1, left - 1
+        i, left = i + 1, left - 1
+        if kind == 0x2C or label == 0xF9:            # the frame, and what says which of its colours is transparent
+            keep.append(raw[start:i])
+        if kind == 0x2C:
+            return b"".join(keep) + b";", None
+    raise ValueError("more blocks than a GIF's first frame has")
+
+
+def bare(raw):
+    """(the format, the file with what its pixels need alone, the orientation it says). An EXIF block of a WebP is read
+    once it is opened, whose decoder takes it as it comes."""
+    if raw[:3] == b"\xff\xd8\xff":
+        return ("JPEG", *bare_jpeg(raw))
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return ("PNG", *bare_png(raw))
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return ("GIF", *bare_gif(raw))
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "WEBP", raw, None
+    raise ValueError("no format this lane reads")
 
 
 # -- the model -------------------------------------------------------------------------------------------------------------
@@ -167,35 +243,40 @@ class Engine:
         # its longest token, in bytes: a text of more of them than MAX_TOKENS such tokens hold is refused unread
         self.longest = max(map(len, self.tok.get_vocab(with_added_tokens=False)))
         self.model = clipstral_model.Clipstral.load(folder, dtype=self.dtype)
-        self.turn = Turn()
+        self.pool = ThreadPoolExecutor(1)
 
     def opened(self, raw, where):
-        """An image of the request by its header, nothing of it decoded and none of it kept open: its bytes with the turn
-        its EXIF asks for, as any viewer shows it (a phone writes a portrait on its side), and the sides the model takes it
+        """An image of the request by its header, nothing of it decoded and none of it kept open: its file with the turn its
+        EXIF asks for, as any viewer shows it (a phone writes a portrait on its side), and the sides the model takes it
         at."""
-        from PIL import Image, UnidentifiedImageError
+        from PIL import Image
         Image.MAX_IMAGE_PIXELS = None       # the checks below stand in its place, with their words
+        if len(raw) > MAX_IMAGE:
+            raise Bad(f"{where} is a file of {len(raw)} bytes, over {MAX_IMAGE // (1024 * 1024)} MiB")
         try:
-            with Image.open(io.BytesIO(raw), formats=FORMATS) as im:
+            kind, clean, turn = bare(raw)
+            with Image.open(io.BytesIO(clean), formats=(kind,)) as im:
                 w, h = im.size
-                try:
-                    # Image's own: PngImageFile's decodes the whole image first, to look for an EXIF block behind it
-                    turn = Image.Image.getexif(im).get(0x0112)
-                except Exception:                     # noqa: BLE001 (an EXIF block that cannot be read turns nothing)
-                    turn = None
-        except (UnidentifiedImageError, OSError, ValueError, SyntaxError, struct.error):
+                if kind == "WEBP":
+                    turn = upright((im.info.get("exif") or b"")[:65536].removeprefix(b"Exif\0\0"))
+        except MemoryError:
+            raise
+        except Exception:                             # noqa: BLE001 (what a decoder raises on a file that is not one)
             raise Bad(f"{where} is not an image this lane reads ({', '.join(FORMATS)})") from None
         if not w * h:
             raise Bad(f"{where} is {w}x{h}: it holds nothing")
         if w * h > MAX_PIXELS or max(w, h) > MAX_SIDE:
             raise Bad(f"{where} is {w}x{h}, over {MAX_PIXELS // 1_000_000} million pixels or {MAX_SIDE:,} on a side")
-        return (raw, turn), self.lib.sides(*((h, w) if turn in (5, 6, 7, 8) else (w, h)))
+        return (kind, clean, turn), self.lib.sides(*((h, w) if turn in (5, 6, 7, 8) else (w, h)))
 
-    def pixels(self, raw, turn):
-        """An image as the model takes it. Nothing of it stays once it is returned."""
+    def decoded(self, kind, clean, turn):
+        """An image of the request, whole and upright. A gray one of 16 bits is brought to 8: Pillow makes it white."""
         from PIL import Image
-        with Image.open(io.BytesIO(raw), formats=FORMATS) as im:
-            return self.lib.fit(im.transpose(Image.Transpose[TURNS[turn]]) if turn in TURNS else im).to(self.dtype)
+        im = Image.open(io.BytesIO(clean), formats=(kind,))
+        im.load()
+        if im.mode.startswith("I"):
+            im = im.convert("I").point(lambda v: v * (1 / 257)).convert("L")
+        return im.transpose(Image.Transpose[TURNS[turn]]) if turn in TURNS else im
 
     def images(self, some):
         """The vectors of images of one size, [(where, what opened() gave)]: decoded one by one, so one image is held whole
@@ -203,9 +284,13 @@ class Engine:
         ready = []
         for where, what in some:
             try:
-                ready.append(self.pixels(*what))
-            except (OSError, ValueError, SyntaxError, struct.error) as e:
+                im = self.decoded(*what)
+            except MemoryError:
+                raise
+            except Exception as e:                    # noqa: BLE001 (what a decoder raises on a file that is not whole)
                 raise Bad(f"{where} cannot be read whole: {type(e).__name__}") from None
+            ready.append(self.lib.fit(im).to(self.dtype))
+            del im
         return self.numbers(self.model.images(ready))
 
     def numbers(self, vectors):
@@ -232,6 +317,10 @@ class Engine:
             if kind == "text":
                 if len(x) > MAX_TOKENS * self.longest:
                     raise Bad(f"input[{i}] is {len(x)} characters, over {MAX_TOKENS} tokens: send it in parts")
+                try:
+                    x.encode()
+                except UnicodeEncodeError:
+                    raise Bad(f"input[{i}] holds half a character (a surrogate alone): cut texts between characters") from None
                 got = self.tok.encode(x).ids
                 if len(got) > MAX_TOKENS:
                     raise Bad(f"input[{i}] is {len(got)} tokens, over {MAX_TOKENS}: send it in parts")
@@ -248,13 +337,18 @@ class Engine:
             work += [([i for i, _ in some[a:a + BATCH_IMAGES]], self.images, [(f"input[{i}]", what) for i, what in some[a:a + BATCH_IMAGES]])
                      for a in range(0, len(some), BATCH_IMAGES)]
         for at, compute, what in work:
-            if gone():
-                raise Gone
-            with self.turn:
-                vectors = compute(what)
-            for i, v in zip(at, vectors):
+            for i, v in zip(at, self.pool.submit(self.one, compute, what, gone).result()):
                 out[i] = v
         return out, tokens
+
+    @staticmethod
+    def one(compute, what, gone):
+        """A batch at its turn, on the one thread that computes: torch keeps a team of threads for each that does, and fifty
+        requests computing on their own reached the container's limit, which ends the process. Not for a client that left
+        while it waited."""
+        if gone():
+            raise Gone
+        return compute(what)
 
 
 # -- the routes ------------------------------------------------------------------------------------------------------------
@@ -271,7 +365,7 @@ def written(vector, fmt):
 
 
 def make_handler(state, name=NAME):
-    """`state` holds the engine once it is loaded ("engine"): until then every route answers 503."""
+    """`state` holds the engine once it is loaded ("engine"): until then /health and /v1/embeddings answer 503."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "qwen38-clipstral"
@@ -329,8 +423,10 @@ def make_handler(state, name=NAME):
         def _gone(self):
             """Whether the client closed its side while its request waited or was computed."""
             try:
-                return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
-            except OSError:
+                poller = select.poll()                # select() refuses a descriptor past 1024
+                poller.register(self.connection, select.POLLIN)
+                return bool(poller.poll(0)) and not self.connection.recv(1, socket.MSG_PEEK)
+            except (OSError, ValueError):
                 return True
 
         def do_GET(self):
@@ -384,6 +480,11 @@ def make_handler(state, name=NAME):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128            # Python's 5: the sixth connection of a burst waited a second for its SYN to be sent again
+
+
 def main():
     ap = argparse.ArgumentParser(description="the Clipstral lane's server (see the module docstring)")
     ap.add_argument("--host", default="127.0.0.1")
@@ -393,9 +494,11 @@ def main():
     ap.add_argument("--threads", type=int, default=len(os.sched_getaffinity(0)))
     ap.add_argument("--dtype", choices=("bf16", "fp32"), default="bf16")
     a = ap.parse_args()
+    # The container's first process, which the kernel gives no default for SIGTERM: without this docker stop waited its
+    # 20 s and killed it, and systemd read that exit, 137, as a failure at every stop of the lane.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     state = {}
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(state))
-    srv.daemon_threads = True
+    srv = Server((a.host, a.port), make_handler(state))
 
     def load():
         t0 = time.time()

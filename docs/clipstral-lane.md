@@ -31,22 +31,26 @@ SDK, LiteLLM). What it takes and what it refuses:
 
 | | |
 |---|---|
-| images | PNG, JPEG, WebP and GIF (its first frame), inside the request, in base64: an `http` URL is refused, the lane reaches no network. 50 million pixels and 65,535 on a side at most, read in its header before any of it is decoded; turned as their EXIF says, as a viewer shows them |
+| images | PNG, JPEG, WebP and GIF (its first frame), inside the request, in base64: an `http` URL is refused, the lane reaches no network. A file of 20 MiB, 50 million pixels and 65,535 on a side at most, read in its header before any of it is decoded; turned as its EXIF says, as a viewer shows it. A gray one of 16 bits is brought to 8 |
 | texts | any language, up to 8,192 tokens each (a longer one is a 400 that says its length: cut silently, it would be indexed without its end). A text is words alone: `</s>` or `[INST]` inside one is read as the characters they are |
 | a request | 2,048 inputs and 64 MiB at most. One input is one vector: a text and an image are not read together |
 | `encoding_format` | `float`, or `base64` (little-endian float32), the one OpenAI's SDK asks for |
 | `dimensions`, `output_dimension`, `output_dtype` | 1024 and `float`, which is what the model makes: anything else is a 400, never an approximation |
 
 Batches of two requests take turns in the order they came, so a query waits for one batch of an indexing job and not for
-the job, and a request whose client left is not computed to its end.
+the job, and a request whose client left is not computed to its end, through the proxy too. One thread computes them, and one
+image is decoded at a time, from the part of its file its pixels need: its metadata, which some decoders read at any cost,
+does not reach them.
 
 ## Through the proxy, by its name
 
 The proxy (v6.66) sends a `/v1/embeddings` request to this lane when its `model` names it (`mistral-multimodal-embed-1b`,
 `mistralai/Mistral-Multimodal-Embed-1B`, `clipstral`), and every other request where it went before, to the embeddings lane
 while it runs. A request that names it while it is stopped is a 404 `model_not_found`, never another model's vectors: two
-models' vectors are of two spaces, and an index queried in the wrong one answers nonsense with no error. The box's key is
-checked as on every client route and goes no further; programs on the box reach the lane on its own port, with no key.
+models' vectors are of two spaces, and an index queried in the wrong one answers nonsense with no error; while it starts or
+stops it is a 503 to try again. The requests of `/v1/embeddings` in flight hold 128 MiB at most, so that an indexing job leaves
+the others' room: past it, a 503 to try again. The box's key is checked as on every client route and goes no further;
+programs on the box reach the lane on its own port, with no key.
 
 ## Why a server of this repo's own
 
@@ -81,8 +85,9 @@ on one.
 
 Its container is capped by its cgroup (`--memory` and `--memory-swap` equal) and pinned to the ten A725 cores
 (`--cpuset-cpus 0-4,10-14`), never the X925 the text engines' busy threads run on. It decodes images its clients send, so
-it has no right to do anything else: a read-only file system, every capability dropped but the one to read a cache whose
-files are its owner's only (`DAC_OVERRIDE`), no new privileges, no GPU, no key. `CLIPSTRAL_MEMORY`, `CLIPSTRAL_CPUS`,
+it is given little: a read-only file system, every capability dropped but the one to read a cache whose files are its
+owner's only (`DAC_OVERRIDE`), no new privileges, no GPU, no key of the box; what it can read is its code and the Hugging
+Face cache, as every lane does. `CLIPSTRAL_MEMORY`, `CLIPSTRAL_CPUS`,
 `CLIPSTRAL_THREADS` and `CLIPSTRAL_DTYPE` are the pins of `install-clipstral.sh`; `CLIPSTRAL_PORT` moves its port, which the
 proxy and the cockpit read in its unit.
 

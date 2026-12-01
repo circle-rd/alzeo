@@ -7,12 +7,15 @@ import http.client
 import importlib.util
 import json
 import pathlib
+import signal
 import struct
+import subprocess
 import sys
 import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -44,7 +47,7 @@ class Fake(S.Engine):
     """The engine with everything but its arithmetic: a text's vector says its length, an image's its place."""
 
     def __init__(self):     # noqa: super().__init__ reads the model
-        self.tok, self.lib, self.turn, self.longest = Words(), Lib(), S.Turn(), 9
+        self.tok, self.lib, self.pool, self.longest = Words(), Lib(), ThreadPoolExecutor(1), 9
         self.calls, self.sizes = [], {}
 
     def opened(self, raw, where):
@@ -70,7 +73,8 @@ class WhatARequestAsks(unittest.TestCase):
                             ([CHUNK, "a", {"type": "text", "text": "b"}, URL],
                              [("image", raw), ("text", "a"), ("text", "b"), ("image", raw)]),
                             ("data:image/png;charset=utf-8;base64," + PNG[:8] + "\n " + PNG[8:], [("image", raw)]),
-                            ("a page that quotes " + URL, [("text", "a page that quotes " + URL)])):
+                            ("a page that quotes " + URL, [("text", "a page that quotes " + URL)]),
+                            ("data:image/png" + ";a" * 9 + ";base64," + PNG, [("text", "data:image/png" + ";a" * 9 + ";base64," + PNG)])):
             with self.subTest(str(given)[:60]):
                 self.assertEqual(S.inputs_of({"input": given}), want)
 
@@ -141,26 +145,64 @@ class HowItIsComputed(unittest.TestCase):
             e.encode([("image", b"x")] * (3 * S.BATCH_IMAGES), gone)
         self.assertEqual(len(e.calls), 1)
 
-    def test_turns_are_taken_in_the_order_they_are_asked(self):
-        turn, order = S.Turn(), []
+    def test_batches_take_turns_in_the_order_they_are_asked_on_one_thread(self):
+        """A query waits for one batch of an indexing job, not for the job; and one thread computes them all, as torch keeps a
+        team of threads for each that does (review of v1.60.0)."""
+        e, order, on = Fake(), [], set()
+        started, go = threading.Event(), threading.Event()
 
-        def job(n):
-            with turn:
-                order.append(n)
-        with turn:
-            threads = []
-            for n in range(6):
-                t = threading.Thread(target=job, args=(n,))
-                t.start()
-                threads.append(t)
-                end = time.monotonic() + 5
-                while turn.asked < n + 2 and time.monotonic() < end:
-                    time.sleep(0.001)
-            time.sleep(0.05)
-            self.assertEqual(order, [], "one at a time")
-        for t in threads:
-            t.join(5)
-        self.assertEqual(order, list(range(6)))
+        def texts(ids):
+            order.append(len(ids[0]))
+            on.add(threading.get_ident())
+            started.set()
+            go.wait(5)
+            return [[0.0] * S.DIM for _ in ids]
+        e.texts = texts
+        long = [("text", "word " * n) for n in (4000, 4001, 4002)]     # three batches: over the budget together
+        job = threading.Thread(target=e.encode, args=(long,))
+        job.start()
+        self.assertTrue(started.wait(5))
+        ask = threading.Thread(target=e.encode, args=([("text", "a query")],))
+        ask.start()
+        end = time.monotonic() + 5
+        while e.pool._work_queue.qsize() < 1 and time.monotonic() < end:
+            time.sleep(0.001)
+        go.set()
+        job.join(10)
+        ask.join(10)
+        self.assertEqual(order, [4002, 4, 4003, 4004], "the query went behind the batch that was computed, not behind the job")
+        self.assertEqual(len(on), 1)
+
+    def test_one_whose_client_left_while_it_waited_is_not_computed(self):
+        e = Fake()
+        started, go, left = threading.Event(), threading.Event(), threading.Event()
+        real = e.texts
+
+        def texts(ids):
+            started.set()
+            go.wait(5)
+            return real(ids)
+        e.texts = texts
+        first = threading.Thread(target=e.encode, args=([("text", "one")],))
+        first.start()
+        self.assertTrue(started.wait(5))
+        got = []
+
+        def second():
+            try:
+                e.encode([("text", "two words")], left.is_set)
+            except S.Gone:
+                got.append("gone")
+        t = threading.Thread(target=second)
+        t.start()
+        end = time.monotonic() + 5
+        while e.pool._work_queue.qsize() < 1 and time.monotonic() < end:
+            time.sleep(0.001)
+        left.set()
+        go.set()
+        first.join(5)
+        t.join(5)
+        self.assertEqual((got, [c[1] for c in e.calls]), (["gone"], [[3]]), "its client had left before its turn")
 
     def test_a_vector_is_written_to_the_float(self):
         v = [0.1, -1.0, 3.0517578125e-05, 1 / 3]
@@ -171,14 +213,100 @@ class HowItIsComputed(unittest.TestCase):
         self.assertLess(max(len(repr(x)) for x in back), 18)
 
 
+def tiff(orientation=6, order="<", kind=3, count=1, extra=0):
+    """An EXIF block: `extra` entries before the orientation's, each pointing at all of the block."""
+    entries = [struct.pack(order + "HHII", 0x0200 + i, 1, 26 + 12 * extra, 8) for i in range(extra)]
+    entries.append(struct.pack(order + "HHIHH", 0x0112, kind, count, orientation, 0))
+    return ({"<": b"II*\0", ">": b"MM\0*"}[order] + struct.pack(order + "I", 8) + struct.pack(order + "H", len(entries))
+            + b"".join(entries) + struct.pack(order + "I", 0))
+
+
+def segment(kind, data):
+    return bytes([0xFF, kind]) + struct.pack(">H", len(data) + 2) + data
+
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + b"crc."
+
+
+class TheFileOfAnImage(unittest.TestCase):
+    """What reaches the decoder: the part its pixels are read from. Pillow reads every piece of metadata of a file it opens,
+    and an EXIF block of 320 KB whose entries all point at the same bytes took the container's 8 GB (review of v1.60.0)."""
+    JFIF, DQT, SOF, DHT = segment(0xE0, b"JFIF\0"), segment(0xDB, b"q" * 65), segment(0xC2, b"s" * 15), segment(0xC4, b"h" * 20)
+    SOS = segment(0xDA, b"scan") + b"data\xff\x00data"
+    END = b"\xff\xd9"
+
+    def jpeg(self, *before):
+        return b"\xff\xd8" + self.JFIF + b"".join(before) + self.DQT + self.SOF + self.DHT + self.SOS + self.END
+
+    def test_a_jpeg_keeps_what_its_pixels_need_and_says_its_turn(self):
+        clean = self.jpeg()
+        exif = segment(0xE1, b"Exif\0\0" + tiff(6))
+        adobe = segment(0xEE, b"Adobe")
+        dropped = (segment(0xE2, b"ICC_PROFILE\0" + b"i" * 900), segment(0xFE, b"a comment"), segment(0xE1, b"http://ns.adobe.com/xap/1.0/\0"),
+                   segment(0xED, b"Photoshop"), segment(0xE1, b"Exif\0\0" + tiff(3)), segment(0xE2, b"MPF\0"))
+        self.assertEqual(S.bare(clean), ("JPEG", clean, None))
+        self.assertEqual(S.bare(self.jpeg(exif, *dropped)), ("JPEG", clean, 6), "the first EXIF block is the one read")
+        self.assertEqual(S.bare(self.jpeg(adobe))[1], self.jpeg(adobe), "it says how the colours are written")
+        self.assertEqual(S.bare(self.jpeg(b"\xff\xff\xff", exif))[2], 6, "filled")
+        self.assertEqual(S.bare(self.jpeg(b"\0junk", exif, b"\xff\x01"))[1:], (clean, 6), "junk between its segments")
+
+    def test_a_jpeg_of_too_many_scans_or_segments_is_refused(self):
+        self.assertEqual(S.bare(self.jpeg() + self.SOS * (S.MAX_SCANS - 1))[0], "JPEG")
+        for raw in (self.jpeg() + self.SOS * S.MAX_SCANS, self.jpeg(segment(0xFE, b"") * S.MAX_PARTS), b"\xff\xd8\xff", self.jpeg()[:40]):
+            with self.assertRaises((ValueError, IndexError)):
+                S.bare(raw)
+
+    def test_a_png_keeps_what_its_pixels_need_and_says_its_turn(self):
+        head, ihdr, plte, trns = b"\x89PNG\r\n\x1a\n", chunk(b"IHDR", b"h" * 13), chunk(b"PLTE", b"p" * 6), chunk(b"tRNS", b"t")
+        idat, iend = chunk(b"IDAT", b"d" * 50), chunk(b"IEND", b"")
+        exif = chunk(b"eXIf", tiff(8, ">"))
+        clean = head + ihdr + plte + trns + idat + idat + iend
+        self.assertEqual(S.bare(clean), ("PNG", clean, None))
+        self.assertEqual(S.bare(head + ihdr + chunk(b"iCCP", b"i" * 99) + exif + plte + trns + chunk(b"zTXt", b"z" * 99) + idat + idat
+                                + chunk(b"tEXt", b"after") + iend), ("PNG", clean, 8))
+        self.assertEqual(S.bare(head + ihdr + plte + trns + idat + idat + exif + iend)[2], 8, "an EXIF block behind its pixels")
+        self.assertEqual(S.bare(clean[:-30])[1], clean[:-30], "a file cut short is its decoder's to say")
+        with self.assertRaises(ValueError):
+            S.bare(head + ihdr + chunk(b"tEXt", b"") * S.MAX_PARTS + idat + iend)
+
+    def test_a_gif_is_its_first_frame(self):
+        head = b"GIF89a" + struct.pack("<HH", 4, 4) + bytes([0x91, 0, 0]) + b"t" * 12
+        gce, frame = b"\x21\xf9\x04\x01\0\0\0\0", b"\x2c" + struct.pack("<HHHH", 0, 0, 4, 4) + b"\0" + b"\x02\x03abc\0"
+        comment = b"\x21\xfe" + b"\xff" + b"c" * 255 + b"\x02cc\0"
+        self.assertEqual(S.bare(head + comment * 3 + gce + comment + frame + gce + frame + b";"), ("GIF", head + gce + frame + b";", None))
+        local = frame[:9] + b"\x80" + b"l" * 6 + frame[10:]
+        self.assertEqual(S.bare(head + local + b";")[1], head + local + b";", "a table of its own")
+        for raw in (head + b";", head + comment, head + b"\x21\xfe" + b"\x01c" * S.MAX_PARTS + b"\0" + frame + b";"):
+            with self.assertRaises((ValueError, IndexError)):
+                S.bare(raw)
+
+    def test_a_webp_goes_as_it_is_and_anything_else_is_no_image(self):
+        webp = b"RIFF\x10\0\0\0WEBPVP8 rest"
+        self.assertEqual(S.bare(webp), ("WEBP", webp, None))
+        for raw in (b"", b"BM" + b"\0" * 60, b"%!PS-Adobe-3.0 EPSF", b"RIFF\x10\0\0\0WAVE", b"\0" * 60):
+            with self.assertRaises(ValueError):
+                S.bare(raw)
+
+    def test_the_orientation_and_nothing_else_of_an_exif_block(self):
+        for order in "<>":
+            for n in range(1, 9):
+                self.assertEqual(S.upright(tiff(n, order)), n)
+        self.assertEqual(S.upright(tiff(3, extra=300)), 3)
+        for block in (tiff(0), tiff(9), tiff(6, kind=4), tiff(6, count=2), tiff(6, extra=600), tiff()[:19], b"", b"nothing here",
+                      b"II*\0\xff\xff\xff\xff"):
+            self.assertIsNone(S.upright(block), block[:24])
+
+
 class Opened:
-    """What Pillow gives for an image of the request, as far as this lane reads it: b"<width>x<height> <what its EXIF says>"."""
+    """What Pillow gives for an image of the request, as far as this lane reads it: b"<width>x<height> [cut]"."""
 
     alive = []
 
-    def __init__(self, raw):
-        self.raw, (size, self.exif, *self.cut) = raw, raw.decode().split()
+    def __init__(self, raw, kind):
+        self.raw, (size, *self.cut) = raw, raw.decode().split()
         self.size, self.decoded, self.closed = tuple(map(int, size.split("x"))), False, False
+        self.mode, self.info = "I;16" if "gray16" in self.cut else "RGB", {"exif": b"Exif\0\0" + tiff(5)} if kind == "WEBP" else {}
         self.alive.append(self)
 
     def __enter__(self):
@@ -187,45 +315,48 @@ class Opened:
     def __exit__(self, *_):
         self.closed = True
 
-    def getexif(self):              # as PngImageFile's: the image is decoded first, to look behind it
+    def load(self):
         self.decoded = True
-        return {}
+        if "cut" in self.cut:
+            raise OSError("image file is truncated")
+        if "odd" in self.cut:
+            raise IndexError("index out of range")
 
     def transpose(self, how):
-        self.decoded = True
-        if self.cut:
-            raise OSError("image file is truncated")
         return self, how
+
+    def convert(self, mode):
+        self.mode = mode
+        return self
+
+    def point(self, f):
+        self.brought = f(65535)
+        return self
 
 
 class AnImageOfTheRequest(unittest.TestCase):
-    """What the lane reads of an image before its turn, and what it keeps of one after it, with Pillow's own ways (12.3.0): an
-    image of a PNG's size was decoded at its opening, before any check of it, and kept so until the request ended
-    (2026-12-01)."""
+    """What the lane reads of an image before its turn, and what it keeps of one after it: an image of a PNG's size was
+    decoded at its opening, before any check of it, and kept so until the request ended (2026-12-01)."""
 
     def setUp(self):
         Opened.alive = []
 
-        class Image:
-            @staticmethod
-            def getexif(im):
-                if im.exif == "torn":
-                    raise SyntaxError("not a TIFF file")
-                return {} if im.exif == "none" else {0x0112: int(im.exif)}
-
         def opening(fp, formats=None):
-            self.assertEqual(formats, S.FORMATS)
             raw = fp.read()
             if b"x" not in raw:
                 raise pil.UnidentifiedImageError("cannot identify image file")
-            return Opened(raw)
+            return Opened(raw, formats[0])
         pil, image = types.ModuleType("PIL"), types.ModuleType("PIL.Image")
         pil.UnidentifiedImageError = type("UnidentifiedImageError", (OSError,), {})
-        image.open, image.Image, image.Transpose = opening, Image, {x: x.lower() for x in S.TURNS.values()}
+        image.open, image.Transpose = opening, {x: x.lower() for x in S.TURNS.values()}
         pil.Image = image
-        patched = mock.patch.dict(sys.modules, {"PIL": pil, "PIL.Image": image})
-        patched.start()
-        self.addCleanup(patched.stop)
+
+        def bare(raw):
+            kind, turn, rest = raw.split(b" ", 2)
+            return kind.decode(), rest, int(turn) or None
+        for patched in (mock.patch.dict(sys.modules, {"PIL": pil, "PIL.Image": image}), mock.patch.object(S, "bare", bare)):
+            patched.start()
+            self.addCleanup(patched.stop)
         self.e = object.__new__(S.Engine)
         self.e.dtype, self.fitted = "bf16", []
 
@@ -243,39 +374,43 @@ class AnImageOfTheRequest(unittest.TestCase):
         self.e.torch = types.SimpleNamespace(isfinite=lambda v: types.SimpleNamespace(all=lambda: v.whole))
 
     def test_it_is_opened_by_its_header_and_let_go(self):
-        (raw, turn), size = self.e.opened(b"640x480 none", "input[0]")
-        self.assertEqual((raw, turn, size), (b"640x480 none", None, (640, 480)))
+        self.assertEqual(self.e.opened(b"PNG 0 640x480", "input[0]"), (("PNG", b"640x480", None), (640, 480)))
         self.assertEqual([(o.decoded, o.closed) for o in Opened.alive], [(False, True)])
 
     def test_its_sides_are_those_it_is_shown_with(self):
-        for exif, size in (("1", (640, 480)), ("3", (640, 480)), ("6", (480, 640)), ("8", (480, 640)), ("5", (480, 640)),
-                           ("torn", (640, 480)), ("77", (640, 480))):
-            with self.subTest(exif):
-                self.assertEqual(self.e.opened(b"640x480 " + exif.encode(), "input[0]")[1], size)
+        for raw, size in ((b"JPEG 1 640x480", (640, 480)), (b"JPEG 3 640x480", (640, 480)), (b"JPEG 6 640x480", (480, 640)),
+                          (b"PNG 8 640x480", (480, 640)), (b"PNG 5 640x480", (480, 640)), (b"WEBP 0 640x480", (480, 640))):
+            with self.subTest(raw):
+                self.assertEqual(self.e.opened(raw, "input[0]")[1], size)
         self.assertFalse(any(o.decoded for o in Opened.alive))
 
     def test_one_too_large_is_refused_by_its_header(self):
-        for raw, words in ((b"40000x40000 none", "40000x40000, over 50 million pixels"), (b"70000x10 none", "65,535 on a side"),
-                           (b"0x9 none", "it holds nothing"), (b"nothing", "is not an image this lane reads")):
-            with self.subTest(raw), self.assertRaises(S.Bad) as e:
+        for raw, words in ((b"PNG 0 40000x40000", "40000x40000, over 50 million pixels"), (b"PNG 0 70000x10", "65,535 on a side"),
+                           (b"PNG 0 0x9", "it holds nothing"), (b"PNG 0 nothing", "is not an image this lane reads"),
+                           (b"nothing", "is not an image this lane reads"), (b"x" * (S.MAX_IMAGE + 1), "over 20 MiB")):
+            with self.subTest(raw[:30]), self.assertRaises(S.Bad) as e:
                 self.e.opened(raw, "input[3]")
             self.assertIn("input[3] is ", str(e.exception))
             self.assertIn(words, str(e.exception))
         self.assertFalse(any(o.decoded for o in Opened.alive))
 
     def test_it_is_decoded_at_its_turn_shown_upright_and_let_go(self):
-        self.assertEqual(self.e.images([("input[0]", (b"640x480 none", None)), ("input[1]", (b"640x480 6", 6))]), [[0.5], [0.5]])
+        self.assertEqual(self.e.images([("input[0]", ("PNG", b"640x480", None)), ("input[1]", ("JPEG", b"640x480", 6))]), [[0.5], [0.5]])
         first, second = Opened.alive
         self.assertEqual(self.fitted, [first, (second, "rotate_270")])
-        self.assertTrue(first.closed and second.closed)
-        with self.assertRaises(S.Bad) as e:
-            self.e.images([("input[0]", (b"64x48 6 cut", 6))])
-        self.assertEqual(str(e.exception), "input[0] cannot be read whole: OSError")
+        for how, name in ((b"64x48 cut", "OSError"), (b"64x48 odd", "IndexError")):
+            with self.assertRaises(S.Bad) as e:
+                self.e.images([("input[0]", ("PNG", how, 6))])
+            self.assertEqual(str(e.exception), f"input[0] cannot be read whole: {name}")
+
+    def test_a_gray_image_of_16_bits_is_brought_to_8(self):
+        self.e.images([("input[0]", ("PNG", b"64x48 gray16", None))])
+        self.assertEqual((Opened.alive[0].mode, round(Opened.alive[0].brought, 6)), ("L", 255))
 
     def test_a_vector_that_is_not_a_number_is_never_an_answer(self):
         self.e.model = types.SimpleNamespace(images=lambda ready: Vectors([[float("nan")]], whole=False))
         with self.assertRaises(ArithmeticError):
-            self.e.images([("input[0]", (b"640x480 none", None))])
+            self.e.images([("input[0]", ("PNG", b"640x480", None))])
 
     def test_a_text_no_token_could_hold_is_refused_unread(self):
         e = Fake()
@@ -284,6 +419,12 @@ class AnImageOfTheRequest(unittest.TestCase):
             e.encode([("text", "x" * (S.MAX_TOKENS * e.longest + 1))])
         self.assertIn(f"over {S.MAX_TOKENS} tokens", str(bad.exception))
 
+    def test_half_a_character_is_a_400_that_names_its_entry(self):
+        # what JSON.stringify writes of a text cut in the middle of an emoji: the tokenizer raised, a 500 for the whole request
+        with self.assertRaises(S.Bad) as bad:
+            Fake().encode([("text", "whole"), ("text", json.loads('"cut \\ud83d"'))])
+        self.assertIn("input[1] holds half a character", str(bad.exception))
+
 
 class Vectors:
     def __init__(self, rows, whole=True):
@@ -291,6 +432,26 @@ class Vectors:
 
     def tolist(self):
         return self.rows
+
+
+class StoppedByItsUnit(unittest.TestCase):
+    def test_a_sigterm_ends_it_well_and_at_once(self):
+        """docker stop sends it, to the container's first process: with no handler the kernel drops it there, and each stop
+        of the lane lasted its 20 s, ended in a kill and left the unit failed, by its 137 (review of v1.60.0)."""
+        src = ("import importlib.util, sys, time\n"
+               f"spec = importlib.util.spec_from_file_location('s', {str(REPO / 'clipstral-server.py')!r})\n"
+               "S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)\n"
+               "S.Engine = lambda *a: time.sleep(60)\n"
+               "S.ThreadingHTTPServer.service_actions = lambda self: print('up', flush=True)\n"
+               "sys.argv = ['x', '--model-id', '/none', '--port', '0', '--threads', '1']; S.main()\n")
+        p = subprocess.Popen([sys.executable, "-I", "-c", src], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.kill)
+        self.assertEqual(p.stdout.readline(), "up\n")
+        t0 = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(10), 0, "systemd reads another exit as a failure")
+        self.assertLess(time.monotonic() - t0, 5)
+        p.stdout.close()
 
 
 class OverHttp(unittest.TestCase):
