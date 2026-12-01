@@ -88,6 +88,11 @@ as every lane, decision 1564).
   and one an update cut short had stopped itself (a mark it leaves in `~/.config/qwen38` until it ends whole) are started
   as before, and so is the lane `MODEL_CHOICE=`, `--recommended` or `RESTART_ENGINE=1` ask for
   (`tests/test_update_no_boot_lane.py`: seven tests, four of which fail on the code before).
+- **`needle.sh` takes its two bounds.** A request was cut after 900 s, where a prompt of 960,000 tokens is read for 1,461 s
+  on the Inkling 2 Mini lane, and a reply after 40 tokens, where a model that reasons first spends them before it answers:
+  both read as a retrieval missed. `--timeout` and `--reply-tokens` set them, a reply cut at its bound is said `CUT` and a
+  request that waited out its bound says so (`tests/test_needle_bounds.py`: three of its four tests fail on the code
+  before).
 
 Tests: `tests/test_embed_lane.py` runs the installer's `--stage` in a throwaway home and reads the
 unit it writes (the pins, the snapshot by its path, no key and loopback only, the cgroup cap and
