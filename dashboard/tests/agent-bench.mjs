@@ -217,6 +217,20 @@ ok(`opencode serve answers on loopback, version ${UNDER_TEST}`, health && health
 if (!health) stop(1, readFileSync(join(root, 'opencode.log'), 'utf8').slice(-1500));
 ok('opencode serve refuses a request without its password',
    (await fetch(`http://127.0.0.1:${OC_PORT}${healthPath}`, { signal: AbortSignal.timeout(5000) })).status === 401);
+// 1.x: at the first instance a home of its own sees, it installs its plugin package from npm, whose files hold its one thread
+// (185 MB and 43 s on 2026-12-01: every page hung meanwhile, and a check of one read the release for broken). Waited for
+// here, so that no check below times what npm sends that day; the next starts of that home do none of it.
+if (!IS_V2) {
+  const get = path => fetch(`http://127.0.0.1:${OC_PORT}${path}`, { headers: { authorization: basic }, signal: AbortSignal.timeout(1500) })
+    .then(r => r.ok, () => false);
+  await get('/session/status');
+  const t0 = Date.now(), gone = () => Date.now() - t0, put = join(xdg.XDG_CONFIG_HOME, 'opencode', 'node_modules', '.package-lock.json');
+  let quick = 0;
+  while (!(quick >= 10 && (existsSync(put) || gone() > 30000)) && gone() < 240000) {
+    const t = Date.now(); quick = await get(healthPath) && Date.now() - t < 500 ? quick + 1 : 0; await sleep(1000);
+  }
+  ok('opencode is done with what its first instance installs', quick >= 10, `still busy after ${Math.round(gone() / 1000)} s`);
+}
 
 // ── a dry-run cockpit whose Agent relay binds loopback ───────────────────────
 const cfgDir = join(root, 'config');
