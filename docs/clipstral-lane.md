@@ -86,8 +86,8 @@ on one.
 Its container is capped by its cgroup (`--memory` and `--memory-swap` equal) and pinned to the ten A725 cores
 (`--cpuset-cpus 0-4,10-14`), never the X925 the text engines' busy threads run on. It decodes images its clients send, so
 it is given little: a read-only file system, every capability dropped but the one to read a cache whose files are its
-owner's only (`DAC_OVERRIDE`), no new privileges, no GPU, no key of the box; what it can read is its code and the Hugging
-Face cache, as every lane does. `CLIPSTRAL_MEMORY`, `CLIPSTRAL_CPUS`,
+owner's only (`DAC_OVERRIDE`), no new privileges, no GPU, no key of the box; what it can read is its code and its model's
+folder, not the Hugging Face cache beside it, whose root holds an account's token. `CLIPSTRAL_MEMORY`, `CLIPSTRAL_CPUS`,
 `CLIPSTRAL_THREADS` and `CLIPSTRAL_DTYPE` are the pins of `install-clipstral.sh`; `CLIPSTRAL_PORT` moves its port, which the
 proxy and the cockpit read in its unit.
 

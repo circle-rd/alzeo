@@ -19,8 +19,11 @@ ExecStartPre=-/usr/bin/docker rm -f qwen38-clipstral
 # This repo's own server (clipstral-server.py) and module (clipstral_model.py), in the 27B lane's SGLang image, whose
 # torch, tokenizers and Pillow they run on: nothing of the model's repository but its weights and its tokenizer is read,
 # and none of its Python is run.
-#   --model-id: the model's folder at its pinned revision in the Hugging Face cache mounted read-only; the revision beside
-#     it repeats the pin for the readers of this unit.
+#   --model-id: the model's folder at its pinned revision in the Hugging Face cache, of which the model's own folder alone is
+#     mounted, read-only: the cache's root holds the account's token, and this container decodes its clients' images. Where
+#     that cache is, for the readers of this unit (lanes.sh's unit_hf_cache, the cockpit's), in the words of the other units:
+#     -v __HF_CACHE__:/root/.cache/huggingface
+#     The revision beside it repeats the pin for the readers of this unit.
 #   --host 127.0.0.1: no key, so never beyond this box: the only door to it is the proxy, with the box's key.
 #   --read-only, --cap-drop ALL: it decodes images its clients send, and writes nothing. DAC_OVERRIDE alone is given back,
 #     to read a cache whose files are its owner's only.
@@ -37,7 +40,7 @@ ExecStart=/bin/bash -c 'for t in {0..30}; do lacks=""; \
   --network host --no-healthcheck --pids-limit 512 \
   --read-only --tmpfs /tmp:size=64m --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
   -e HF_HUB_OFFLINE=1 -e CUDA_VISIBLE_DEVICES= -e DNNL_DEFAULT_FPMATH_MODE=__CLIPSTRAL_FPMATH__ \
-  -v __HF_CACHE__:/root/.cache/huggingface:ro \
+  --mount type=bind,source=__HF_CACHE__/hub/models--__CLIPSTRAL_MODEL_DASH__,target=/root/.cache/huggingface/hub/models--__CLIPSTRAL_MODEL_DASH__,readonly \
   --mount type=bind,source=__CLIPSTRAL_CODE__,target=/clipstral,readonly \
   --entrypoint python3 __IMAGE__ \
   -I -B /clipstral/clipstral-server.py \

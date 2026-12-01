@@ -31,6 +31,7 @@ PINS = {k: v.strip('"') for k, v in (ln.split("=", 1) for ln in TEXT.splitlines(
 MODEL, REV, IMAGE = PINS["CLIPSTRAL_MODEL"], PINS["CLIPSTRAL_REV"], PINS["CLIPSTRAL_IMAGE"]
 CODE = ("clipstral-server.py", "clipstral_model.py")
 CODE_ID = hashlib.sha256(b"".join((REPO / f).read_bytes() for f in CODE)).hexdigest()[:12]
+REPO_DIR = "models--" + PINS["CLIPSTRAL_MODEL"].replace("/", "--")
 PREFLIGHT = r'snap="([^"]+)"; for f in ([^;]+); do \[ -f "\$snap/\$f" \]'
 _spec = importlib.util.spec_from_file_location("clipstral_check", REPO / "clipstral-check.py")
 CHECK = importlib.util.module_from_spec(_spec)
@@ -92,10 +93,13 @@ class ItsUnit(Staged):
     def test_its_container_writes_nothing_and_reads_what_it_is_given(self):
         cmd = re.sub(r"\s+", " ", command(self.stage()))
         for flag in ("--rm", "--read-only", "--cap-drop ALL", "--cap-add DAC_OVERRIDE", "--security-opt no-new-privileges", "--no-healthcheck",
-                     "--tmpfs /tmp:size=64m", f"-v {self.hf}:/root/.cache/huggingface:ro", "-e HF_HUB_OFFLINE=1"):
+                     "--tmpfs /tmp:size=64m", "-e HF_HUB_OFFLINE=1",
+                     f"--mount type=bind,source={self.hf}/hub/{REPO_DIR},target=/root/.cache/huggingface/hub/{REPO_DIR},readonly"):
             self.assertIn(flag, cmd, flag)
         self.assertEqual(re.findall(r"--cap-add (\S+)", cmd), ["DAC_OVERRIDE"], "one right given back")
-        self.assertEqual(re.findall(r"-v \S+:ro|-v \S+", cmd), [f"-v {self.hf}:/root/.cache/huggingface:ro"])
+        # the model's folder alone: the root of the cache holds the account's token (review of v1.60.0)
+        self.assertEqual(re.findall(r"-v \S+", cmd), [])
+        self.assertEqual(re.findall(r"source=([^,]+),", cmd), [f"{self.hf}/hub/{REPO_DIR}", f"{self.cfg}/clipstral/{CODE_ID}"])
 
     def test_capped_by_its_cgroup_and_pinned_to_the_small_cores(self):
         cmd = command(self.stage())
@@ -179,7 +183,10 @@ class ItsUnit(Staged):
         r = subprocess.run(["bash", str(INSTALLER), "--stage", str(self.out)], capture_output=True, text=True, timeout=60,
                            env={"PATH": "/usr/bin:/bin", "HOME": str(self.home), "LANES_UNIT_DIR": str(self.units)})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("-v /mnt/disk/hf:/root/.cache/huggingface:ro", command(self.out.read_text()))
+        self.assertIn(f"source=/mnt/disk/hf/hub/{REPO_DIR},", command(self.out.read_text()))
+        # where its readers find the cache in it (its own unit first, at the next run)
+        r = subprocess.run(["bash", "-c", f'. "{REPO}/lanes.sh"; unit_hf_cache "{self.out}"'], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "/mnt/disk/hf")
 
 
 class ItsCode(unittest.TestCase):
