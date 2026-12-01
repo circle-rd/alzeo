@@ -1484,10 +1484,9 @@ class TheCockpitSaysTheSame(unittest.TestCase):
         p.same(f"{rel}:{line} LANE_RUNTIME", value, TURNS + BESIDE)
         for name in ("TARGET_NAME", "TARGET_SHORT_NAME", "TARGET_LINE", "TARGET_NOTE"):
             value, line = js_const(rel, name)
-            # the Load of a lane beside names its own target, which no switch drives: its line is
-            # on its segment too (test_page_behaviour), its note is not (no versions to weigh)
-            want = TARGET_LANE if name == "TARGET_NOTE" else {**TARGET_LANE, **{x: x for x in BESIDE}}
-            p.same(f"{rel}:{line} {name}", value, want)
+            # the Load of a lane beside names its own target, which no switch drives: its line is on its segment too
+            # (test_page_behaviour), and its note in its Load's window, with what it downloads (test_page_promises)
+            p.same(f"{rel}:{line} {name}", value, {**TARGET_LANE, **{x: x for x in BESIDE}})
         unit_of, line = js_target_unit(rel)
         p.table(f"{rel}:{line} TARGET_UNIT", {t: unit_of(t) for t in TARGET_LANE}, {t: UNIT[x] for t, x in TARGET_LANE.items()})
         # the b12x lanes, as the page tells them: isB12x, the two Nemotron lanes by isNemotron and the others

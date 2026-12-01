@@ -379,7 +379,9 @@ class TheOnnxExportIsServed(unittest.TestCase):
         self.assertIn("its ORT backend serves", flat)
 
 
-class TheFetchTakesTheOnnxExport(ThePreparePosesTheModelToo):
+class TheFetchTakesTheOnnxExport(unittest.TestCase):
+    prepare = ThePreparePosesTheModelToo.prepare
+
     def test_prepare_fetches_the_export_beside_the_safetensors(self):
         rc, out, _pull_log, fetch_log = self.prepare(free_gib=8)
         self.assertEqual(rc, 0, out)
