@@ -1256,8 +1256,8 @@ TEXT_LANE_LAST="$(text_lane_last)"
 #   stopped the boot lane ran since the box started and was stopped, by a person (STOPPED; lanes.sh's lane_stopped): it
 #           stays so, and at boot as it was. Any run loaded it again, its 90 GB on a box somebody had just freed for
 #           something else (2026-12-01). A lane that failed, one the boot has not reached, and one a run stopped itself
-#           and left there are started as before: ~/.config/qwen38/install-starts is there from a run's first stop of
-#           the boot lane until that run ends whole.
+#           and left there are started as before: ~/.config/qwen38/install-starts is there from a run's stop of the boot
+#           lane until that lane answers again.
 # MODEL_CHOICE= and --recommended ask for a lane to serve, RESTART_ENGINE=1 for this one, a box with no text lane
 # installed gets one, and --no-service and the run for the other text lane start nothing anyway; --no-start stops before
 # step 9, and enables its lane at boot.
@@ -4696,6 +4696,8 @@ else
     fi
     [ -z "$SERVING_LANE" ] || echo "  the $SERVING_LANE lane stays this box's serving lane"
     [ -z "${STAYS:-}" ] || echo "  $STAYS"
+    # its way back is said below: a start by hand would pull its image with no check of the room, or die without its weights
+    [ "$STARTS_NONE" != stopped ] || HOW_TO_LOAD=""
     if [ "$MODEL_CHOICE" = custom ]; then
       # a kept custom model has no switch target, and no Load prepares it: the installer is the way back
       echo "  back to it: ./install.sh --with-$LANE, which installs it whole with the custom model it keeps"
@@ -4742,6 +4744,8 @@ else
   [ -z "$HOW_TO_LOAD" ] || echo "$HOW_TO_LOAD"
   [ -z "$SERVES" ] || echo "  the $SERVES_NAME lane serves what it started with: what this run changed in it comes at its next start"
   speech_line
+  # no text lane to bring back: the mark of a run cut before means nothing now (the run for the other text lane is another's)
+  [ -n "$SECONDARY" ] || rm -f "$CONFIG_DIR/install-starts"
   record_install side-boot
   star_line
   exit 0
@@ -4804,7 +4808,8 @@ SMOKE_MODEL="qwen3.8-27b"
 # ("Transaction order is cyclic": job_compare counts a restart as a stop, issue 76). A run that takes the text lane back
 # from a side lane that serves (MODEL_CHOICE=, --recommended) died on it, the text lane enabled at boot by then; a start
 # stops that lane first (Conflicts=, After=), as a Load does (2026-11-30).
-: > "$CONFIG_DIR/install-starts"
+# The mark of a run that stopped the lane and has not seen it answer since: one cut before that had stopped it itself (STARTS_NONE).
+[ "$ENGINE_KEEP" -eq 1 ] || : > "$CONFIG_DIR/install-starts"
 [ "$ENGINE_KEEP" -eq 1 ] || { sudo systemctl stop "$UNIT_NAME"; sudo systemctl start "$UNIT_NAME"; }
 # A unit that dies at load never reads "failed" here: Restart=always relaunches it after
 # RestartSec=15, which never reaches systemd's default limit of 5 starts in 10 s, so
@@ -4891,6 +4896,7 @@ except Exception as e:
     print(f"FAIL:{e}")')"
     [ "$SMOKE" != "CORRUPT" ] || die "Server is up but the smoke generation came back as a run of '!' (token 0), the decode corruption this hardware is known for, not an answer. Restart the engine (sudo systemctl restart $UNIT_NAME), and if it comes back the same, check: journalctl -u $UNIT_NAME -n 50"
     [ "$SMOKE" = "OK" ] || die "Server is up but the smoke generation failed ($SMOKE). Check: journalctl -u $UNIT_NAME -n 50"
+    rm -f "$CONFIG_DIR/install-starts"      # it serves again: stopped from now on, it is a person's doing
     # A restarted engine can come back with another pool than the one the proxy has cached
     # (it keeps a reading 10 minutes), so the proxy goes with it; with the engine kept, only
     # new code or a new unit is a reason to cut the requests in flight through it.
@@ -5195,6 +5201,7 @@ except Exception as e:
     fi
     if [ $((PROVE_SECOND + PROVE_IMAGE + PROVE_VIDEO + PROVE_KOLIBRI + PROVE_NEMOTRON + PROVE_NEMOTRON_SUPER + PROVE_FLASH_LOCAL + PROVE_ORNITH_122B + PROVE_FLASH_UNSLOTH + PROVE_IMAGE_H3 + PROVE_TRANSCRIBE + PROVE_LFM25 + PROVE_LFM3 + PROVE_INKLING)) -gt 0 ]; then
       step "Proving the new lanes serve: the ${LANE/27b/27B} lane stops meanwhile, then comes back"
+      : > "$CONFIG_DIR/install-starts"
       sudo systemctl stop "$UNIT_NAME"
       if [ "$PROVE_SECOND" -eq 1 ]; then
         SECOND_MODEL=qwen3.8-27b; [ "$SECOND_LANE" = flash ] && SECOND_MODEL=qwen3.8-flash-next
@@ -5244,6 +5251,7 @@ except Exception as e:
       step "The ${LANE/27b/27B} lane again"
       prove_text_lane "$UNIT_NAME" "$SMOKE_MODEL" \
         || die "the ${LANE/27b/27B} lane did not come back after the other lanes' proofs (the lines above say why). Start it with: sudo systemctl start $UNIT_NAME"
+      rm -f "$CONFIG_DIR/install-starts"
       # A new boot is a new pool: the proxy reads it again, and opencode's 1m limits
       # follow it, as after the first boot above.
       ENGINE_KEEP=0
@@ -5433,7 +5441,6 @@ except Exception as e:
         fi
       fi
     fi
-    rm -f "$CONFIG_DIR/install-starts"
     record_install full
     star_line
     exit 0

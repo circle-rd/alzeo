@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -57,7 +58,7 @@ case "$verb" in
               [ "$quiet" -eq 1 ] || echo "$w"; [ "$w" = enabled ] ;;
   is-active)  s="$(state "$u")"; [ "$quiet" -eq 1 ] || echo "$s"; [ "$s" = active ] ;;
   show)       case "$prop" in ActiveState) state "$u" ;; NRestarts) echo 0 ;; ExecMainStartTimestamp) echo "@$(date +%s)" ;;
-                Result) cat "$ST/result/$u" 2>/dev/null || echo success ;;
+                Result) cat "$ST/result/$u" 2>/dev/null || echo success ;; Restart) echo always ;;
                 InactiveEnterTimestampMonotonic) if [ -e "$ST/stopped/$u" ]; then echo 127608705904; else echo 0; fi ;; esac; exit 0 ;;
   enable)     touch "$ST/enabled/$u" ;;
   disable)    rm -f "$ST/enabled/$u" ;;
@@ -442,6 +443,9 @@ class ABootLaneStoppedByHand(unittest.TestCase):
         u = Update(enabled=(SGL,), stopped=(SGL,), prepared=())
         self.assertTrue(u.ended_beside, u.out[-3000:])
         self.assertEqual((u.acted, u.downloads), ([], []))
+        # and its way back is its Load alone: a start by hand pulled its image with no check of the room, or died
+        self.assertIn("  back to it: Load it from the cockpit's Lanes view", u.out)
+        self.assertNotIn(f"systemctl start {SGL}", u.out)
 
     def test_what_asks_for_it_starts_it(self):
         for how in ({"env": {"MODEL_CHOICE": "stock"}}, {"args": ("--recommended",)}, {"env": {"RESTART_ENGINE": "1"}}):
@@ -454,18 +458,42 @@ class ABootLaneStoppedByHand(unittest.TestCase):
         u = Update(enabled=(SGL,), stopped=(SGL,), marked=True)
         self.assertIn(STARTED, u.out, u.out[-3000:])
         self.assertEqual(u.lanes("active"), [SGL])
-        self.assertTrue((u.cfg / "install-starts").exists(), "the mark stays until a run ends whole")
-        # written before the first stop, taken away only where the run ends whole, right before its record
-        self.assertLess(TEXT.index(': > "$CONFIG_DIR/install-starts"'), TEXT.index(STEP_9))
-        self.assertEqual(TEXT.count('rm -f "$CONFIG_DIR/install-starts"'), 1)
-        self.assertIn('    rm -f "$CONFIG_DIR/install-starts"\n    record_install full\n', TEXT)
+        self.assertTrue((u.cfg / "install-starts").exists(), "the mark stays until the lane answers")
+
+    def test_the_mark_is_there_from_a_stop_until_the_lane_answers_again(self):
+        """Left until the run ended whole, it made the next one load a lane a person had stopped meanwhile (review of
+        v1.60.0): a run cut once the lane served again, by the other lanes' proofs or a proxy that did not come."""
+        mark, gone, stop = ': > "$CONFIG_DIR/install-starts"', 'rm -f "$CONFIG_DIR/install-starts"', 'sudo systemctl stop "$UNIT_NAME"'
+        stops = [m.start() for m in re.finditer(re.escape(stop), TEXT)]
+        # every stop of the boot lane but Bolt's first load, which gives the boot to Bolt first
+        bolt = range(TEXT.index("bolt_first_load() {"), TEXT.index("\n}\n", TEXT.index("bolt_first_load() {")))
+        stops = [at for at in stops if at not in bolt]
+        self.assertEqual(len(stops), 2)
+        for at in stops:
+            before = TEXT[:TEXT.rindex("\n", 0, at)]
+            self.assertTrue(before.endswith(mark), before[-120:])
+        smoke = TEXT.index('[ "$SMOKE" = "OK" ] || die')
+        again = TEXT.index('prove_text_lane "$UNIT_NAME" "$SMOKE_MODEL"')
+        ends = [m.start() for m in re.finditer(re.escape(gone), TEXT)]
+        self.assertEqual(len(ends), 3)
+        beside, first, second = ends
+        self.assertTrue(stops[0] < smoke < first < stops[1] < again < second, (stops, smoke, ends, again))
+        self.assertEqual(TEXT[smoke:first].count("\n"), 1)
+        self.assertIn(f'  [ -n "$SECONDARY" ] || {gone}\n  record_install side-boot\n', TEXT)
 
     def test_a_lane_that_failed_is_started_again(self):
-        for how in ({"active": {SGL: "failed"}, "stopped": (SGL,)}, {"stopped": {SGL: "exit-code"}}):
+        for how in ({"active": {SGL: "failed"}, "stopped": (SGL,)}, {"stopped": {SGL: "exit-code"}},
+                    {"active": {SGL: "failed"}, "stopped": {SGL: "exit-code"}}, {"active": {SGL: "failed"}, "stopped": {SGL: "start-limit-hit"}}):
             with self.subTest(how):
                 u = Update(enabled=(SGL,), **how)
                 self.assertIn(STARTED, u.out, u.out[-3000:])
                 self.assertNotIn("is stopped: this run", u.out)
+
+    def test_one_stopped_before_its_engine_ran_stays_stopped(self):
+        # its preflight waits for the GPU's memory, held by what its owner stopped it for: systemd says it failed, by a signal
+        u = Update(enabled=(SGL,), active={SGL: "failed"}, stopped={SGL: "signal"})
+        self.assertTrue(u.ended_beside, u.out[-3000:])
+        self.assertEqual(u.acted, [], "the run asked systemd to act on a lane")
 
     def test_beside_another_lane_that_serves_the_other_rule_stands(self):
         u = Update(enabled=(SGL,), stopped=(SGL,), active=(FP4,))
@@ -481,6 +509,35 @@ class ABootLaneStoppedByHand(unittest.TestCase):
         u = Update(enabled=(SGL,), stopped=(SGL,), args=("--plan",))
         self.assertEqual((u.rc, u.acted, u.downloads), (0, [], []), u.out[-2000:])
         self.assertIn("The Qwen3.8 27B lane, this box's boot lane, is stopped", u.out)
+
+
+class WhatSystemdSaysOfALaneAtRest(unittest.TestCase):
+    """lanes.sh's lane_stopped, on what systemd 255 says of a unit (throwaway units of the user manager, 2026-12-01): stopped
+    while its start step ran, it is failed, with a signal's result; a start step killed by anything else starts again."""
+
+    def stopped(self, *states, result="success", restart="always", at="127608705904"):
+        with tempfile.TemporaryDirectory() as t:
+            fake = pathlib.Path(t) / "systemctl"
+            fake.write_text(f"""#!/bin/bash
+case "$*" in
+  *ActiveState*) set -- {' '.join(states)}; n=$(cat {t}/n 2>/dev/null || echo 0); echo $((n + 1)) > {t}/n
+                 [ "$n" -lt $# ] && shift "$n" || shift $(($# - 1)); echo "$1" ;;
+  *Result*) echo {result} ;; *-p\ Restart\ *) echo {restart} ;; *InactiveEnter*) echo {at} ;; esac
+""")
+            fake.chmod(0o755)
+            return subprocess.run(["bash", "-c", f'sleep(){{ :; }}; . "{REPO}/lanes.sh"; lane_stopped qwen38-sglang.service'],
+                                  env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"}).returncode == 0
+
+    def test_each(self):
+        for want, states, how in (
+                (True, ["inactive"], {}), (False, ["inactive"], {"at": "0"}), (False, ["inactive"], {"result": "exit-code"}),
+                (True, ["failed"], {"result": "signal"}), (True, ["failed"], {"result": "timeout"}),
+                (False, ["failed"], {"result": "signal", "restart": "on-failure"}), (False, ["failed"], {"result": "exit-code"}),
+                (False, ["failed"], {"result": "start-limit-hit"}), (False, ["activating"], {"result": "signal"}),
+                (False, ["active"], {}), (True, ["deactivating", "deactivating", "inactive"], {}),
+                (False, ["deactivating", "activating"], {}), (False, ["deactivating"], {})):
+            with self.subTest(states=states, **how):
+                self.assertEqual(self.stopped(*states, **how), want)
 
 
 class AnUninstallTakesTheRecordWithTheUnits(unittest.TestCase):

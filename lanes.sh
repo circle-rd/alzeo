@@ -486,12 +486,29 @@ lane_serving(){
 
 lane_stopped(){  # $1 unit: true when it ran since the box started and was stopped: its last run ended well, and nothing starts it again
   # Never one that failed (failed, or activating between two starts), nor one the boot has not reached: 0 is systemd's
-  # "never since the box started".
-  local at
-  [ "$(systemctl show -p ActiveState --value "$1" 2>/dev/null)" = inactive ] || return 1
-  [ "$(systemctl show -p Result --value "$1" 2>/dev/null)" = success ] || return 1
+  # "never since the box started". One stopped before its engine ran (its preflight waiting for the GPU's memory) is failed to
+  # systemd, with a signal's result; one that a signal ends by itself is not, as Restart=always starts it again (systemd 255,
+  # tried on the reference box on 2026-12-01). A stop on its way ends first.
+  local at state n=0
+  state="$(systemctl show -p ActiveState --value "$1" 2>/dev/null)"
+  while [ "$state" = deactivating ] && [ "$n" -lt 90 ]; do
+    sleep 1; n=$((n + 1)); state="$(systemctl show -p ActiveState --value "$1" 2>/dev/null)"
+  done
+  case "$state:$(systemctl show -p Result --value "$1" 2>/dev/null)" in
+    inactive:success) ;;
+    failed:signal|failed:timeout) [ "$(systemctl show -p Restart --value "$1" 2>/dev/null)" = always ] || return 1 ;;
+    *) return 1 ;;
+  esac
   at="$(systemctl show -p InactiveEnterTimestampMonotonic --value "$1" 2>/dev/null | tr -dc '0-9')"
   [ -n "$at" ] && [ "$at" -gt 0 ]
+}
+
+beside_port_moved(){  # $1 a unit beside every lane, $2 its port before this run, $3 its port now
+  # It goes on answering on the port it started with, and the proxy and the cockpit ask the one its unit names: every request
+  # through the proxy was a 503, the card "starting" for good, and Load said it was already serving (review of v1.60.0).
+  { [ -n "$2" ] && [ "$2" != "$3" ] && systemctl is-active --quiet "$1" 2>/dev/null; } || return 0
+  if sudo systemctl restart "$1"; then echo "its port moved from $2 to $3: restarted there"
+  else echo "NOTE: $1 still answers on port $2, and its unit names $3 now: sudo systemctl restart $1"; fi
 }
 
 lane_serves_older(){  # $1 unit, $2... its files: true when it serves and one of them is newer than its start

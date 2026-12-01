@@ -193,6 +193,14 @@ was. `MODEL_CHOICE=<target> ./install.sh` and `--recommended` make their lane th
 What tells such a box from an install cut before its end is `~/.config/qwen38/text-lane`, the text lane the box had at
 boot last, written once its unit is enabled; `./uninstall.sh` removes it with the units.
 
+**A boot lane stopped by hand stays stopped** (since v1.60.0): the 27B or the flash lane, enabled at boot and stopped from
+the cockpit or a terminal, is left so by an update, which brings the rest up to date, starts no lane and says so, first and
+last, with the way to start it; it still starts with the box. systemd says that it was stopped: inactive after a run that
+ended well, or failed by a signal's hand while its start waited for the GPU's memory. A lane that failed, one the boot has
+not reached, and one the update itself stopped and was cut before it answered again (a mark it leaves in
+`~/.config/qwen38/install-starts`) are started as before, and so is the lane `MODEL_CHOICE=`, `--recommended` or
+`RESTART_ENGINE=1` ask for.
+
 Since v1.36.0 a run lists, before its first step, what it keeps and what it moves against what
 the release recommends (`./install.sh --plan` prints the list alone and changes nothing), and
 writes down in `~/.config/qwen38/installed.json` the release it installed and the choices it
