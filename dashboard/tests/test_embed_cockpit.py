@@ -488,6 +488,43 @@ class ItIsNeverTheLaneThatServes(unittest.TestCase):
         self.assertEqual(r, {"embeddings ready": "qwen38-embed", "embeddings stopped": "qwen38-embed.service",
                              "clipstral ready": "qwen38-clipstral", "clipstral stopped": "qwen38-clipstral.service"})
 
+    def test_its_card_is_one_that_serves_while_it_runs(self):
+        """Each of the two lanes beside, with a lane of the GPU serving and with none: its card read "Load" beside "Stop" and its
+        bay "Load this lane" while it served, since the one seat the page knew was the GPU's (found on 2026-12-01)."""
+        r = pagejs.run(self, HELPERS + r"""
+        const out = {}, units = JSON.parse(JSON.stringify(UNITS.units));
+        const see = (u, t, state, gpu, more) => {
+          units['qwen38-sglang.service'].active = gpu === 'ready' ? 'active' : 'inactive';
+          units[u] = {active: state === 'ready' ? 'active' : 'inactive', enabled: 'enabled'};
+          feed(Object.assign({config: CONFIG, units: {units}, lanes_ready: {embeddings: true, clipstral: true}, update: {}, pending: {},
+                lifecycle: life({'qwen38-sglang.service': eng(gpu), [u]: eng(state, {target: t, kind: 'embed'})})}, more || {}));
+          const c = LCARDS.get(u), b = BAYS.get(u);
+          return {title: c.h.textContent, load: c.load.hidden ? null : c.load.textContent, start: c.start.hidden ? null : c.start.textContent,
+                  stop: c.stop.hidden ? null : c.stop.textContent, act: b.act.textContent, seated: b.root.classList.contains('seated'),
+                  gpu: BAYS.get('qwen38-sglang.service').act.textContent};
+        };
+        for (const [u, t] of [['qwen38-embed.service', 'embeddings'], ['qwen38-clipstral.service', 'clipstral']])
+          out[t] = {serves: see(u, t, 'ready', 'ready'), alone: see(u, t, 'ready', 'stopped'), starts: see(u, t, 'loading', 'ready'), stopped: see(u, t, 'stopped', 'ready'),
+                    failed: see(u, t, 'failed', 'ready'), owed: see(u, t, 'ready', 'ready', {update: {stale_engines: {[u]: 'its unit changed'}}})};
+        showView('now'); see('qwen38-embed.service', 'embeddings', 'ready', 'ready'); BAYS.get('qwen38-embed.service').root.click();
+        out.click = {view: document.querySelector('.view.active').id, sheet: !$('scrim').hidden};
+        report(out);
+        """)
+        for t in ("embeddings", "clipstral"):
+            for state in ("serves", "alone"):
+                with self.subTest(lane=t, state=state):
+                    x = r[t][state]
+                    self.assertTrue(x["title"].endswith(", serving"), x)
+                    self.assertEqual((x["load"], x["start"], x["act"], x["seated"]), (None, None, "Details", True), x)
+                    self.assertTrue(x["stop"].startswith("Stop "), x)
+            self.assertEqual((r[t]["starts"]["load"], r[t]["starts"]["seated"], r[t]["starts"]["act"]), (None, False, "Details"), r[t])
+            self.assertTrue(r[t]["stopped"]["load"].startswith("Load "), r[t])
+            self.assertEqual((r[t]["stopped"]["act"], r[t]["stopped"]["stop"], r[t]["stopped"]["seated"]), ("Load this lane", None, False), r[t])
+            self.assertTrue(r[t]["failed"]["load"].startswith("Load "), r[t])
+            self.assertRegex(r[t]["owed"]["load"], "^Restart .* to apply the update$")
+            self.assertEqual((r[t]["serves"]["gpu"], r[t]["alone"]["gpu"]), ("Open the agent", "Load this lane"), "the GPU's lane keeps its own")
+        self.assertEqual(r["click"], {"view": "view-lanes", "sheet": False})
+
     def test_its_own_start_is_offered_while_a_lane_of_the_gpu_serves(self):
         r = pagejs.run(self, HELPERS + r"""
         const units = JSON.parse(JSON.stringify(UNITS.units));

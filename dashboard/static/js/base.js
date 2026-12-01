@@ -302,6 +302,12 @@ const engines = () => (F.life && F.life.engines) || {};
 const enginePort = () => ':' + (((F.config || {}).ports || {}).engine || 30000);
 const proxyPort = () => ':' + (((F.config || {}).ports || {}).proxy || 30001);
 function servingEngine(){ return Object.entries(engines()).find(([n, e]) => !BESIDE_UNITS.has(n) && (!UNIT_DOWN.has(e.state) || e.restarting)) || null; }
+// The lane holds its seat: the GPU's goes to one lane at a time, a lane beside every lane has one of its own. Its card read
+// "Load" beside "Stop" while it served, and its bay "Load this lane" (found by the stability check, 2026-12-01).
+function seated(unit){
+  const s = servingEngine(), e = engines()[unit];
+  return BESIDE_UNITS.has(unit) ? !!e && (!UNIT_DOWN.has(e.state) || !!e.restarting) : !!(s && s[0] === unit);
+}
 // The lane enabled at boot, or null when none is (or systemctl did not say). enabledUnit()
 // falls back on the 27B, a default to show logs of; said as a fact, it read "27B starts at
 // boot" on a box that boots nothing (found 2026-10-02).

@@ -98,8 +98,8 @@ function renderLanes(){
   const s = servingEngine(), why = busyWhy();
   LANE_UNITS.forEach(unit => {
     const c = laneCard(unit), e = engines()[unit], has = installed(unit);
-    const st = e ? e.state : null, seated = !!(s && s[0] === unit);
-    setText(c.h, LANE_META[unit].title + (seated && (st === 'ready' || st === 'degraded') ? ', serving' : ''));
+    const st = e ? e.state : null, here = seated(unit);
+    setText(c.h, LANE_META[unit].title + (here && (st === 'ready' || st === 'degraded') ? ', serving' : ''));
     cap(c.state, !has ? 'not installed' : stateLabel(e) || 'unknown', has ? startKind(e) || stateKind(st) : '', has ? stateLive(st) : false);
     setText(c.desc, LANE_META[unit].desc + ' ' + laneKind(unit) + '.');
     const served = laneTarget(unit);
@@ -116,7 +116,7 @@ function renderLanes(){
     c.pickBox.hidden = !has;
     // the served version is marked once the lane serves for real, as its bay and its card are:
     // a boot, a stop or a wedge is not serving
-    const live = seated && (st === 'ready' || st === 'degraded');
+    const live = here && (st === 'ready' || st === 'degraded');
     c.opts.forEach(b => {
       const t = b.dataset.target;
       // a version a 64 GB box cannot hold is shown, and not to be picked (its Load would stop at the
@@ -145,11 +145,11 @@ function renderLanes(){
     // the lane that serves what it is set to has nothing to load, unless an update is owed to it
     // the same test as the journey's (base.js, laneJourneySteps): the card names the restart
     // only when its Load is that restart
-    const owedUpdate = seated && laneTarget(unit) === target && (!!updateOwed(unit) || (!!pend && pendAsked));
-    c.load.hidden = !has || (seated && sameTarget && !owedUpdate);
+    const owedUpdate = here && laneTarget(unit) === target && (!!updateOwed(unit) || (!!pend && pendAsked));
+    c.load.hidden = !has || (here && sameTarget && !owedUpdate);
     setText(c.load, pend && pendAsked && owedUpdate ? `Load the update of ${LANE_NAME[unit]}`
       : owedUpdate ? `Restart ${LANE_NAME[unit]} to apply the update`
-      : seated || LANE_TARGETS[unit].length > 1 ? `Load ${TARGET_NAME[target]}` : `Load ${LANE_NAME[unit]}`);
+      : here || LANE_TARGETS[unit].length > 1 ? `Load ${TARGET_NAME[target]}` : `Load ${LANE_NAME[unit]}`);
     // installed on demand and not prepared yet, or prepared and not switched to yet (its
     // checkpoint, its chat template): only its Load, which prepares and switches it, can start it
     const unbuilt = has && SIDE_LANE[unit] && (F.lanesReady || {})[SIDE_LANE[unit]] === false;
@@ -213,10 +213,10 @@ function renderLanes(){
       ['Last start', has && e && e.cut ? e.cut : null, 'wrap warn-t'],
       // installed on demand: its runtime is built at its first Load (LANE_RUNTIME says what)
       ['Runtime', has && SIDE_LANE[unit] && (F.lanesReady || {})[SIDE_LANE[unit]] === false ? `built at its first Load: ${LANE_RUNTIME[SIDE_LANE[unit]]}` : null],
-      ['Up for', seated && e && e.elapsed && (st === 'ready' || st === 'degraded') ? fmtDur(e.elapsed) : null],
+      ['Up for', here && e && e.elapsed && (st === 'ready' || st === 'degraded') ? fmtDur(e.elapsed) : null],
       !has && !laneFits(unit) ? ['Install', NEEDS_128] : ['Install', !has ? LANE_INSTALL[unit] : null, 'code']]);
-    c.root.classList.toggle('seated-card', seated);
-    c.root.style.borderColor = seated && (st === 'ready' || st === 'degraded') ? 'color-mix(in srgb, var(--ok) 45%, transparent)' : '';
+    c.root.classList.toggle('seated-card', here);
+    c.root.style.borderColor = here && (st === 'ready' || st === 'degraded') ? 'color-mix(in srgb, var(--ok) 45%, transparent)' : '';
     if (e) bootChart(c.hist, e, unit); else clear(c.hist);
   });
 }

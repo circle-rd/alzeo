@@ -105,21 +105,18 @@ function bay(unit){
   root.addEventListener('click', () => {
     const e = engines()[unit];
     if (!installed(unit)) return toast(`${LANE_NAME[unit]} is not installed on this box. ${installHint(unit)}`, 'warn', 8000);
-    const s = servingEngine();
-    if (s && s[0] === unit && e && (e.state === 'ready' || e.state === 'degraded')) return showView(LANE_META[unit].view);
-    if (s && s[0] === unit) return showView('lanes');
+    if (seated(unit)) return showView(e.state === 'ready' || e.state === 'degraded' ? LANE_META[unit].view : 'lanes');
     askJourney(laneTarget(unit) || LANE_TARGETS[unit][0]);
   });
   BAYS.set(unit, b); $('rack').append(root);
   return b;
 }
 function renderRack(){
-  const s = servingEngine();
   LANE_UNITS.forEach(unit => {
     const b = bay(unit), e = engines()[unit], has = installed(unit);
-    const seated = !!(s && s[0] === unit);
+    const here = seated(unit);
     const st = e ? e.state : 'absent';
-    b.root.className = 'bay' + (seated && (st === 'ready' || st === 'degraded') ? ' seated' : '') + (TRANSITIONAL.has(st) || st === 'stopping' ? ' booting' : '')
+    b.root.className = 'bay' + (here && (st === 'ready' || st === 'degraded') ? ' seated' : '') + (TRANSITIONAL.has(st) || st === 'stopping' ? ' booting' : '')
       + (st === 'failed' || st === 'wedged' || st === 'orphan' ? ' broken' : '') + (!has ? ' absent' : '');
     cap(b.state, !has ? 'not installed' : stateLabel(e), !has ? '' : startKind(e) || stateKind(st), !has ? false : stateLive(st));
     const t = laneTarget(unit);
@@ -145,7 +142,7 @@ function renderRack(){
     if (e) fact('boot', fmtMin(bootSeconds(unit)));
     const pool = e ? lanePool(unit, e) : null;
     if (pool) fact('KV pool', fmtK(pool));
-    if (seated && e && e.elapsed && (st === 'ready' || st === 'degraded')) fact('up', fmtDur(e.elapsed));
+    if (here && e && e.elapsed && (st === 'ready' || st === 'degraded')) fact('up', fmtDur(e.elapsed));
     if (unit === VIDEO_UNIT) fact('4 s clip', '10 to 13 min');
     if (unit === IMAGE_UNIT) fact('1024 image', laneTarget(IMAGE_UNIT) === 'image-turbo' ? 'about 7.5 s' : 'about 34 s');
     if (unit === IMAGE_H3_UNIT) fact('2048 image', 'about 16 s');
@@ -155,7 +152,7 @@ function renderRack(){
     setText(b.note, !has ? (laneFits(unit) ? LANE_INSTALL[unit] : NEEDS_128) : unbuilt ? 'built at its first Load' : en === 'enabled' ? 'starts at boot' : en === '?' ? '' : 'manual start');
     // the view's name as the button says it: "Open the agent", "Open transcription"
     const viewOpen = v => ({agent: 'the agent', transcribe: 'transcription'})[v] || v;
-    setText(b.act, !has ? 'Not installed' : seated ? (st === 'ready' || st === 'degraded' ? (LANE_META[unit].view === 'lanes' ? 'Details' : `Open ${viewOpen(LANE_META[unit].view)}`) : 'Details') : 'Load this lane');
+    setText(b.act, !has ? 'Not installed' : here ? (st === 'ready' || st === 'degraded' ? (LANE_META[unit].view === 'lanes' ? 'Details' : `Open ${viewOpen(LANE_META[unit].view)}`) : 'Details') : 'Load this lane');
     b.root.setAttribute('aria-label', `${LANE_META[unit].title}: ${!has ? 'not installed' : stateLabel(e)}. ${b.act.textContent}.`);
   });
   soonBay();
