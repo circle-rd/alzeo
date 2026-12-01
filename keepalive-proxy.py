@@ -647,7 +647,7 @@ def _lane_active(unit: str, seen: dict) -> bool:
             seen["active"] = subprocess.run(["systemctl", "is-active", "--quiet", unit],
                                             timeout=2).returncode == 0
         except Exception:
-            seen["active"] = False
+            pass            # its 2 s can pass on a box at work: what it said last stands (review of v1.60.0)
         seen["ts"] = now
     return seen["active"]
 
@@ -674,15 +674,16 @@ def embed_lane_serving():
 def clipstral_lane() -> str:
     """systemd's word for the Clipstral lane (v6.66): active, activating (a start, or the wait for the next one),
     deactivating, inactive, failed, "" when it did not say. Asked at most every 5 s while it is active, every second while it
-    is not, so that a Load is seen as it ends."""
+    is not, so that a Load is seen as it ends. What it said last stands while it does not answer: on a box at work its 2 s
+    can pass, and a lane that serves was said to be starting (review of v1.60.0)."""
     now = time.monotonic()
     if now - _CLIPSTRAL_SEEN["ts"] > (5 if _CLIPSTRAL_SEEN["state"] == "active" else 1):
         try:
-            _CLIPSTRAL_SEEN["state"] = subprocess.run(["systemctl", "is-active", CLIPSTRAL_UNIT], timeout=2, text=True,
-                                                      capture_output=True).stdout.strip()
+            said = subprocess.run(["systemctl", "is-active", CLIPSTRAL_UNIT], timeout=2, text=True,
+                                  capture_output=True).stdout.strip()
         except Exception:
-            _CLIPSTRAL_SEEN["state"] = ""
-        _CLIPSTRAL_SEEN["ts"] = now
+            said = ""
+        _CLIPSTRAL_SEEN.update(state=said or _CLIPSTRAL_SEEN["state"], ts=now)
     return _CLIPSTRAL_SEEN["state"]
 
 
@@ -8220,8 +8221,11 @@ class H(BaseHTTPRequestHandler):
                     log(f"{self._peer} REFUSED /v1/embeddings: the Clipstral lane is {state or 'not read'} now")
                     self._plain(503, {"Content-Type": "application/json", "Retry-After": "10"},
                                 json.dumps({"error": {"type": "engine_unavailable", "message":
-                                                      "keepalive-proxy: the Mistral Multimodal Embed 1B lane is starting or "
-                                                      "stopping on this box: try again"}}).encode())
+                                                      "keepalive-proxy: " + (
+                                                          "the Mistral Multimodal Embed 1B lane is starting or stopping on "
+                                                          "this box" if state else "systemd does not say whether the "
+                                                          "Mistral Multimodal Embed 1B lane runs on this box")
+                                                      + ": try again"}}).encode())
                     self._done("503 clipstral lane moving")
                 else:
                     log(f"{self._peer} REFUSED /v1/embeddings: it names the Clipstral lane's model, and that lane is not running")

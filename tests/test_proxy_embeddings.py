@@ -29,9 +29,11 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve()
 REPO = HERE.parents[1]
@@ -379,10 +381,33 @@ class TheRelay(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as e:
                     urllib.request.urlopen(req, timeout=10)
                 with e.exception:
-                    kind = json.loads(e.exception.read())["error"]["type"]
+                    err = json.loads(e.exception.read())["error"]
+                    kind = err["type"]
+                    if want == 503:             # in words that are true (review of v1.60.0)
+                        self.assertIn("is starting or stopping" if state else "systemd does not say whether", err["message"])
                     self.assertEqual((e.exception.code, kind, e.exception.headers.get("Retry-After")),
                                      (503, "engine_unavailable", "10") if want == 503 else (404, "model_not_found", None))
         self.assertEqual((TEI.asked, Clipstral.asked), ([], []))
+
+    def test_what_systemd_said_last_stands_while_it_does_not_answer(self):
+        """Its 2 s can pass on a box at work: a lane that served was said to be starting, or its requests went to the text
+        engine (review of v1.60.0)."""
+        self.spawn(embed_active=True)
+        spec = importlib.util.spec_from_file_location("kproxy_silent", REPO / "keepalive-proxy.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def late(*a, **k):
+            raise mod.subprocess.TimeoutExpired("systemctl", 2)
+        for silent in (late, lambda *a, **k: types.SimpleNamespace(stdout="", returncode=1)):
+            with mock.patch.object(mod.subprocess, "run", silent):
+                for said in ("active", "inactive", "activating", ""):
+                    mod._CLIPSTRAL_SEEN.update(state=said, ts=-1e9)
+                    self.assertEqual(mod.clipstral_lane(), said)
+        with mock.patch.object(mod.subprocess, "run", late):
+            for was in (True, False):
+                mod._EMBED_SEEN.update(active=was, ts=-1e9)
+                self.assertIs(mod.embed_lane_serving(), was)
 
     def test_what_names_it_is_read_without_the_json(self):
         """An indexing job's body is tens of MiB of images: json.loads of it took up to 27 times its size, for the requests of
