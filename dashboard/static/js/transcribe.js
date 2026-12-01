@@ -25,7 +25,7 @@ const TR_EXT_OK = /\.(wav|mp3|flac)$/i;
 const TR_MIME_OK = /^(audio\/(wav|x-wav|wave|mpeg|mp3|flac|x-flac)|application\/(x-)?flac)$/i;
 // what a file known by its extension is sent as, when the browser's own type is none of those
 const TR_EXT_MIME = {wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac'};
-const TRS = {audio: null, inflight: null, busy: false, available: false, again: null, recording: null, round: 0,
+const TRS = {audio: null, inflight: null, busy: false, available: false, again: null, recording: null, round: 0, turn: 0,
              port: 30036, host: '127.0.0.1', result: null, touched: false};
 
 const trVal = id => ($(id) ? $(id).value : '');
@@ -143,10 +143,17 @@ function trPickFiles(files){
   }
   // the server reads the data URL's type alone: a wav the browser gives no type (or audio/vnd.wave) was refused there
   const mime = TR_MIME_OK.test(f.type || '') ? f.type : TR_EXT_MIME[f.name.split('.').pop().toLowerCase()];
-  const fr = new FileReader();
-  fr.onload = () => trAcceptAudio(f.name, f.size, mime, `data:${mime};base64,${String(fr.result).split(',')[1] || ''}`, null, false);
+  const turn = trTurn(), fr = new FileReader();
+  fr.onload = () => { if (turn === TRS.turn) trAcceptAudio(f.name, f.size, mime, `data:${mime};base64,${String(fr.result).split(',')[1] || ''}`, null, false); };
   fr.onerror = () => toast(`${f.name} could not be read.`, 'err');
   fr.readAsDataURL(f);
+}
+// The audio in hand is the last one asked for: a file chosen, a recording stopped and a Reset each take a turn, and what
+// was on its way until then (a file being read, a recording being encoded) is not put in its place when it arrives. The
+// microphone asked for and not given yet is not wanted any more either: given, it is closed as it comes.
+function trTurn(){
+  if (!TRS.recording){ TRS.round++; trSyncMic(); }
+  return ++TRS.turn;
 }
 function trAcceptAudio(name, size, mime, dataUrl, duration, recorded){
   TRS.audio = {name, size, type: mime, dataUrl, duration: duration || null, recorded: !!recorded};
@@ -208,6 +215,10 @@ async function trRecordStart(){
     rec.onstop = () => resolveDone(new Blob(chunks, {type: rec.mimeType || 'audio/webm'}));
     rec.start();
     TRS.recording = {rec, stream, done}; TRS.round++;       // it records: the other clicks' questions end here, not before
+    // unplugged, or taken back by the browser: what it recorded until then is stopped and kept, where the page went on saying
+    // "Recording" of a microphone that was gone
+    stream.getTracks().forEach(t => { t.onended = () => { if (TRS.recording && TRS.recording.stream === stream){
+      toast('The microphone stopped by itself (unplugged, or taken back by the browser): what it recorded until then is kept.', 'warn', 9000); trRecordStop(); } }; });
   }catch(e){
     if (!stream && round !== TRS.round) return;       // refused once another click's microphone records
     if (stream) trCloseMic(stream);                   // given, and nothing records it
@@ -222,6 +233,7 @@ async function trRecordStart(){
 async function trRecordStop(){
   const rec = TRS.recording; if (!rec) return;
   TRS.recording = null;
+  const turn = trTurn();
   show('tcr-rec-stop', false);
   try{ rec.rec.stop(); } catch { /* already stopped */ }
   trCloseMic(rec.stream);
@@ -237,6 +249,7 @@ async function trRecordStop(){
     const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
     const rendered = await off.startRendering();
     const wav = trEncodeWav(rendered.getChannelData(0), rate);
+    if (turn !== TRS.turn) return toast('That recording was not kept: another audio was chosen, or the page reset, while it was encoded.', 'warn', 8000);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     trAcceptAudio(`recording-${stamp}.wav`, wav.length, 'audio/wav',
                   'data:audio/wav;base64,' + trBytesToB64(wav), decoded.duration, true);
@@ -350,7 +363,7 @@ function wireTranscribe(){
   ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('over'); }));
   dz.addEventListener('drop', e => trPickFiles(e.dataTransfer ? e.dataTransfer.files : null));
   $('tcr-run').addEventListener('click', trRun);
-  $('tcr-reset').addEventListener('click', () => { TRS.audio = null; TRS.result = null; TRS.touched = false; $('tcr-lang').value = ''; trShowEmpty(); trCurl(); trSync(); });
+  $('tcr-reset').addEventListener('click', () => { trTurn(); TRS.audio = null; TRS.result = null; TRS.touched = false; $('tcr-lang').value = ''; trShowEmpty(); trCurl(); trSync(); });
   wireCopyButton($('tcr-copy'), () => TRS.result ? TRS.result.text : '', 'Copy the transcript');
   $('tcr-dl').addEventListener('click', trDownload);
   wireCopyButton($('tcr-curl-copy'), () => $('tcr-curl').textContent, 'Copy the command');
@@ -360,5 +373,7 @@ function wireTranscribe(){
   trShowEmpty(); trCurl(); trSync(); trSyncMic();
 }
 onShow('transcribe', trLane);
+// a microphone asked for here and given on another view would record where nothing shows it
+onHide('transcribe', () => { if (!TRS.recording){ TRS.round++; trSyncMic(); } });
 onLoadChange(trSync);
 afterApply(() => { trRenderLane(); trSync(); });

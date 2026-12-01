@@ -569,6 +569,8 @@ const ALIAS = {overview: 'now', engines: 'lanes', requests: 'traffic', systemone
 const ON_SHOW = {};
 let activeView = 'now';
 function onShow(view, fn){ (ON_SHOW[view] = ON_SHOW[view] || []).push(fn); }
+const ON_HIDE = {};
+function onHide(view, fn){ (ON_HIDE[view] = ON_HIDE[view] || []).push(fn); }
 function showView(name, push = true){
   name = ALIAS[name] || name;
   if (!VIEWS.includes(name)) name = 'now';
@@ -579,7 +581,10 @@ function showView(name, push = true){
   });
   if (push && location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
   setRailOpen(false);
-  if (was !== name){ setNotices(false); window.scrollTo({top: 0}); }
+  if (was !== name){
+    setNotices(false); window.scrollTo({top: 0});
+    (ON_HIDE[was] || []).forEach(fn => { try { fn(); } catch(e){ warnOnce('hide ' + was, e.message); } });
+  }
   (ON_SHOW[name] || []).forEach(fn => { try { fn(); } catch(e){ warnOnce('show ' + name, e.message); } });
 }
 function setRailOpen(open){
@@ -601,6 +606,9 @@ function badge(view, txt, kind){ const b = $('bdg-' + view); if (b){ setText(b, 
 function toast(text, kind, ms = 4200){
   const box = $('toasts'); if (!box) return;
   const t = el('div', 'toast' + (kind ? ' ' + kind : ''), text), err = kind === 'err';
+  // the same words, still on the screen, are said once: three clicks on a microphone refused left three errors to close
+  t.said = `${kind || ''}:${text}`;
+  [...box.children].filter(c => c.said === t.said).forEach(c => c.remove());
   if (err){
     t.setAttribute('role', 'alert');
     const x = el('button', 'toast-x'); x.type = 'button'; x.setAttribute('aria-label', 'Close this message');

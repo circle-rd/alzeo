@@ -4130,6 +4130,93 @@ class TheTranscriptionTab(unittest.TestCase):
         self.assertEqual([0, 1, True], r["mute"])
         self.assertEqual([0, False, True, True, 1, 0], r["unstarted"])
 
+    MIC = r"""
+        let open = 0; const questions = [], tracks = [];
+        const mic = () => { open++; const t = {stop(){ open--; }}; tracks.push(t); return {getTracks: () => [t]}; };
+        navigator.mediaDevices = {getUserMedia: () => new Promise((yes, no) => questions.push({allow: () => yes(mic()), refuse: () => no(new Error('denied'))}))};
+        window.MediaRecorder = class { constructor(){ this.mimeType = 'audio/webm'; } start(){} stop(){ this.onstop(); } };
+        window.Blob = class { arrayBuffer(){ return Promise.resolve(new Uint8Array([1, 2, 3, 4]).buffer); } };
+        let decoded = null;
+        window.AudioContext = class { decodeAudioData(){ return new Promise(r => { decoded = () => r({duration: 1, sampleRate: 48000}); }); } close(){ return Promise.resolve(); } };
+        window.OfflineAudioContext = class { createBufferSource(){ return {connect(){}, start(){}}; }
+          startRendering(){ return Promise.resolve({getChannelData: () => new Float32Array(16)}); } };
+        window.FileReader = class { readAsDataURL(){ this.result = 'data:audio/wav;base64,AAAA'; setTimeout(() => this.onload(), 10); } };
+        const pick = async (name, wait = true) => { trPickFiles([{name, size: 10, type: 'audio/wav'}]); if (wait){ await __advance(20); await __settle(); } };
+        const ask = async () => { trRecordStart(); await __settle(); return questions[questions.length - 1]; };
+        const stop = async () => { $('tcr-rec-stop').click(); await __settle(); await __advance(50); await __settle(); };
+        const held = () => TRS.audio && TRS.audio.name.replace(/-\d.*/, '');
+        trSyncMic(); showView('transcribe');
+    """
+
+    def test_a_microphone_given_once_it_is_not_wanted_any_more_is_closed(self):
+        # asked for, then a file was chosen, the view left or the page reset: given after that, it recorded over the file, or
+        # on a view where nothing shows that it records (decision 1626)
+        r = run(self, self.LANE_UP + self.MIC + r"""
+        const out = {};
+        for (const [k, meanwhile] of [['file', () => pick('a.wav')], ['view', async () => { showView('now'); }], ['reset', async () => { $('tcr-reset').click(); }]]){
+          showView('transcribe'); const q = await ask(); await __advance(700); await meanwhile(); await __settle();
+          const note = $('tcr-rec-note').hidden; q.allow(); await __settle();
+          out[k] = [open, !!TRS.recording, held(), note, $('tcr-rec').disabled];
+        }
+        showView('transcribe'); (await ask()).allow(); await __settle(); showView('now'); await __settle();
+        out.recordingGoesOn = [open, !!TRS.recording]; showView('transcribe'); await stop(); decoded(); await __settle();
+        out.kept = [open, held()];
+        report(out);
+        """)
+        self.assertEqual(r["file"], [0, False, "a.wav", True, False])
+        self.assertEqual(r["view"], [0, False, "a.wav", True, False])
+        self.assertEqual(r["reset"], [0, False, None, True, False])
+        self.assertEqual(r["recordingGoesOn"], [1, True], "leaving the view does not cut a recording that runs")
+        self.assertEqual(r["kept"], [0, "recording"])
+
+    def test_a_microphone_that_stops_by_itself_ends_its_recording_and_what_it_recorded_is_kept(self):
+        r = run(self, self.LANE_UP + self.MIC + r"""
+        (await ask()).allow(); await __settle(); const was = !!TRS.recording;
+        tracks[0].onended(); await __settle(); await __advance(50);
+        const ended = [!!TRS.recording, $('tcr-rec-stop').hidden, $('tcr-rec').disabled]; decoded(); await __settle();
+        const said = toastText();
+        // the end of an earlier microphone stops nothing that records now
+        (await ask()).allow(); await __settle(); tracks[0].onended(); await __settle();
+        report({was, ended, held: held(), said, now: !!TRS.recording});
+        """)
+        self.assertTrue(r["was"])
+        self.assertEqual(r["ended"], [False, True, False])
+        self.assertEqual(r["held"], "recording")
+        self.assertIn("The microphone stopped by itself", r["said"])
+        self.assertTrue(r["now"])
+
+    def test_the_audio_in_hand_is_the_last_one_asked_for(self):
+        # a long recording still being encoded took the place of the file chosen, or of the recording made, since
+        r = run(self, self.LANE_UP + self.MIC + r"""
+        const out = {};
+        (await ask()).allow(); await __settle(); await stop(); const first = decoded;
+        await pick('b.wav'); out.chosen = held(); first(); await __settle(); out.after = [held(), toastText()];
+        (await ask()).allow(); await __settle(); await stop(); const one = decoded;
+        (await ask()).allow(); await __settle(); await stop(); const two = decoded;
+        two(); await __settle(); const mine = TRS.audio; one(); await __settle(); out.twice = TRS.audio === mine;
+        (await ask()).allow(); await __settle(); await stop(); const late = decoded; $('tcr-reset').click(); late(); await __settle(); out.reset = held();
+        pick('slow.wav', false); await pick('fast.wav'); out.files = held();
+        pick('read.wav', false); $('tcr-reset').click(); await __advance(20); await __settle(); out.unread = held();
+        report(out);
+        """)
+        self.assertEqual(r["chosen"], "b.wav")
+        self.assertEqual(r["after"][0], "b.wav")
+        self.assertIn("That recording was not kept", r["after"][1])
+        self.assertTrue(r["twice"])
+        self.assertIsNone(r["reset"])
+        self.assertEqual(r["files"], "fast.wav")
+        self.assertIsNone(r["unread"], "a file still being read came back after a Reset")
+
+    def test_the_same_words_are_said_once_while_they_are_on_the_screen(self):
+        r = run(self, self.LANE_UP + self.MIC + r"""
+        const a = await ask(), b = await ask(), c = await ask(); a.refuse(); b.refuse(); c.refuse(); await __settle();
+        const three = $('toasts').children.length;
+        toast('one thing', 'warn'); toast('another', 'warn'); toast('one thing', 'warn'); toast('one thing', 'ok');
+        report({three, all: [...$('toasts').children].map(t => t.firstChild.textContent || t.textContent)});
+        """)
+        self.assertEqual(r["three"], 1, "three refusals of one microphone")
+        self.assertEqual(r["all"], ["The microphone was refused: denied", "another", "one thing", "one thing"])
+
     def test_the_transcript_screen_announces_its_changes_and_the_dead_field_is_gone(self):
         # a transcript can take minutes: the screen is a live region, and TRS.watching (never
         # read nor written) is gone
