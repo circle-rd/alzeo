@@ -134,7 +134,7 @@ in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
   the list (`tailscale,`) is refused by the installer and opens nothing, where an empty address opens every interface. The
   cockpit and the relay also answer on `::1`, where `localhost` takes some browsers first. The proxy asks this box's
   cockpit on the loopback, where it always answers, so a pair's tile speaks while Tailscale is down (proxy v6.67; it asked
-  at the address of the cockpit's unit). A login posted by another site's page is refused before it counts as one of the
+  at the address of the cockpit's unit), and sends it the box's key only once it has proved it holds it. A login posted by another site's page is refused before it counts as one of the
   five tries a minute, which such a page could use up.
 - **Smoke and Decide on a box whose proxy knows its clients by their keys.** They went with the box's key, which that
   proxy refuses as any key it does not list: a 401 that said nothing of it. They go with the key its file labels
