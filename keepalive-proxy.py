@@ -67,7 +67,9 @@ request that names Mistral's Multimodal Embed (CLIPSTRAL_NAMES) goes to the Clip
 server while qwen38-clipstral.service is active, on the --port of its own unit, and is a 404
 model_not_found while it is not: never another model's vectors, which are of another space and
 compare with nothing. Every other request goes as it did, to the embeddings lane while it serves,
-to the text engine otherwise.
+to the text engine otherwise. A client of either lane that leaves before its answer ends its request
+there: the lane, whose own client is this proxy, computed it to its end for nobody, and the one sent
+again behind it.
 
 v6.65: with EMBED_UPSTREAM unset the embeddings relay aims at the --port of the lane's own
 unit (EMBED_UNIT_FILE, the installed unit by default), read again every few seconds, so an
@@ -9537,6 +9539,10 @@ class H(BaseHTTPRequestHandler):
             conn.request("POST", "/v1/embeddings", body=body,
                          headers={"Content-Type": "application/json",
                                   "Content-Length": str(len(body)), "Connection": "close"})
+            if not self._embed_answers(conn.sock):
+                log(f"{self._peer} /v1/embeddings: its client left, and its request is ended at {unit}")
+                self._done("CLIENT GONE during embeddings")
+                return
             resp = conn.getresponse()
             out = resp.read()
             status, ctype = resp.status, (resp.getheader("Content-Type") or "application/json")
@@ -9556,6 +9562,19 @@ class H(BaseHTTPRequestHandler):
                     pass
         self._plain(status, {"Content-Type": ctype}, out)
         self._done("ok embeddings" if status < 400 else f"{status} embeddings")
+
+    def _embed_answers(self, sock):
+        """True once the lane's answer begins, False when the client leaves before it (v6.66): one that gives up after
+        a while asks again, and the lane, whose own client is this proxy, computed each job to its end for nobody, the
+        next one behind it."""
+        poller, end = select.poll(), time.monotonic() + CLIENT_IO_S
+        poller.register(sock, select.POLLIN)
+        while not poller.poll(1000):
+            if self._client_left():
+                return False
+            if time.monotonic() > end:
+                raise TimeoutError(f"no answer in {CLIENT_IO_S:.0f} s")
+        return True
 
     def _forward(self, body, count_only):
         """The request from the size guard to its answer. None once it is answered. When the

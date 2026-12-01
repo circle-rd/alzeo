@@ -20,11 +20,14 @@ import http.server
 import json
 import os
 import pathlib
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -72,9 +75,10 @@ class TEI(http.server.BaseHTTPRequestHandler):
 
 
 class Clipstral(http.server.BaseHTTPRequestHandler):
-    """The Clipstral lane's server as the proxy meets it."""
+    """The Clipstral lane's server as the proxy meets it. `busy`: it computes until its client leaves, and says so."""
     protocol_version = "HTTP/1.1"
     asked, auths, bodies = [], [], []
+    busy, left = False, threading.Event()
 
     def log_message(self, *a):
         pass
@@ -83,6 +87,11 @@ class Clipstral(http.server.BaseHTTPRequestHandler):
         Clipstral.asked.append(self.path)
         Clipstral.auths.append(self.headers.get("Authorization"))
         Clipstral.bodies.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        if Clipstral.busy:
+            if select.select([self.connection], [], [], 15)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                Clipstral.left.set()
+            self.close_connection = True
+            return
         out = json.dumps({"object": "list", "model": "mistral-multimodal-embed-1b", "data": []}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -131,6 +140,8 @@ class TheRelay(unittest.TestCase):
             self.addCleanup(s.server_close)
         TEI.asked[:], TEI.auths[:], TEI.bodies[:], TextEngine.asked[:] = [], [], [], []
         Clipstral.asked[:], Clipstral.auths[:], Clipstral.bodies[:] = [], [], []
+        Clipstral.busy = False
+        Clipstral.left.clear()
 
     def spawn(self, embed_active, embed_upstream=True, unit_file=None, clipstral_active=False, clipstral_unit=None):
         """embed_upstream: False leaves EMBED_UPSTREAM unset, so the proxy reads the lane's port
@@ -187,6 +198,22 @@ class TheRelay(unittest.TestCase):
         self.assertEqual(TEI.asked, ["/v1/embeddings"])
         self.assertEqual(json.loads(TEI.bodies[0]), self.embeddings())
         self.assertEqual(TextEngine.asked, [], "the text engine was asked nothing")
+
+    def test_a_client_that_leaves_ends_its_request_at_the_lane(self):
+        """One that gives up and asks again had its first job computed to its end for nobody, the second behind it: the
+        lane's own client is this proxy, which waited for the answer and looked at nothing else."""
+        Clipstral.busy = True
+        port = self.spawn(embed_active=False, clipstral_active=True)
+        body = json.dumps({"model": "clipstral", "input": "a"}).encode()
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(b"POST /v1/embeddings HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                      b"Authorization: Bearer " + KEY.encode() + b"\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            end = time.monotonic() + 10
+            while not Clipstral.asked and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertEqual(Clipstral.asked, ["/v1/embeddings"])
+            self.assertFalse(Clipstral.left.wait(1.5), "while its client waits, the lane computes")
+        self.assertTrue(Clipstral.left.wait(8), "the lane computed for a client that had left")
 
     def test_no_key_of_any_kind_is_sent_to_it(self):
         """The client's key is checked at the door and never relayed: TEI has no authentication,
