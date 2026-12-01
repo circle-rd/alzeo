@@ -126,8 +126,8 @@ in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
 - **Inkling 2 Mini starts in half the time, with more room** (decision 1618). Its weights are read with no mmap, its pages are
   16 tokens where the recipe's are 128, and its recurrent states, its prefill batches and its sliding window have bounds of
   the lane's own: ready in 127 to 142 s where it took 247 to 275, a KV cache of 1,197,056 tokens where it held 1,085,440, the
-  same speed under 48 agents (161.8 tok/s against 161.1 in all over 30 min runs) and the same quality (GSM8K 0.980). The next
-  Load or start of the lane takes them.
+  same speed under 48 agents (161.8 tok/s against 161.1 in all over 30 min runs, the GPU clock capped at 2,000 MHz) and the
+  same quality (GSM8K 0.980). The next Load or start of the lane takes them, and the cockpit expects 150 s of it.
 - **`needle.sh` takes its two bounds.** A request was cut after 900 s, where a prompt of 960,000 tokens is read for 1,461 s
   on the Inkling 2 Mini lane, and a reply after 40 tokens, where a model that reasons first spends them before it answers:
   both read as a retrieval missed. `--timeout` and `--reply-tokens` set them, a reply cut at its bound is said `CUT` and a

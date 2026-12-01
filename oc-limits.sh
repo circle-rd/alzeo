@@ -353,7 +353,8 @@ case "$CHOICE" in
     ;;
   inkling)
     # The Inkling 2 Mini lane serves the model's window, 1,048,576 tokens (its config's model_max_length, the unit's
-    # --context-length), and its KV cache holds 1,091,200 tokens at its share of 0.76 (measured 2026-11-24), the window
+    # --context-length), and its KV cache held 1,091,200 tokens at its share of 0.76 (measured 2026-11-24; 1,197,056 with
+    # the flags of v1.60.0, the pair kept on the smaller), the window
     # 1.04 times over: less the proxy's 8 % and 10 % for a boot that gets less, the pool still decides (903,513 against
     # the 1,024,713 the window leaves past one worst step), by the FP4-Local lane's rule at its 1M, the cockpit's check
     # (fit_verdict) with a pool 10 % smaller than the one measured, the margin oc-fit-limits.py keeps for a boot that

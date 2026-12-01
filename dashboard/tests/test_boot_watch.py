@@ -64,7 +64,7 @@ class WhatAStartUsuallyTakes(unittest.TestCase):
         self.assertEqual(usual("qwen38-sglang.service", "fp8")["long"], 614.6, "two starts: none is set aside")
 
     def test_a_box_that_recorded_none_gets_the_reference_box_and_twice_that(self):
-        self.assertEqual(lc.boot_usual({}, INKLING, "inkling"), {"s": 240.0, "n": 0, "long": 480.0})
+        self.assertEqual(lc.boot_usual({}, INKLING, "inkling"), {"s": 150.0, "n": 0, "long": 300.0})
         self.assertEqual(lc.boot_usual({}, "qwen38-new.service"), {"s": 600.0, "n": 0, "long": 1200.0})
         # a 15 s lane whose 36.5 GB come from a cold disk the first time
         self.assertEqual(lc.boot_usual({}, "qwen38-transcribe.service"), {"s": 15.0, "n": 0, "long": 135.0})

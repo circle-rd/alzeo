@@ -43,11 +43,12 @@ python3 -m sglang.launch_server --model-path thinkingmachines/Inkling-2-Mini --r
 with `MAX_JOBS=4`, the recipe's four `SGLANG_OPT_*` variables of its DSpark arm and `MALLOC_MMAP_THRESHOLD_=1048576` in its
 environment.
 
-- **The recipe's own**: tensor and expert parallelism of one, the FA4 attention backend, bfloat16, xgrammar, the 8 draft tokens DSpark verifies per step, and `MAX_JOBS=4`, the cap on the kernels the engine
-  compiles at its start.
+- **The recipe's own**: tensor and expert parallelism of one, the FA4 attention backend, bfloat16, xgrammar, the 8 draft
+  tokens DSpark verifies per step, and `MAX_JOBS=4`, the cap on the kernels the engine compiles at its start.
 - **The memory share, 0.76**, the 27B lane's (decision of Hasan, 2026-11-24: the most context and speed the box
   gives), where the recipe gives 0.45. At 0.45 the KV cache held 490,496 tokens (2026-11-22), under half the window; at
-  0.76 it holds 1,091,200 (2026-11-24), the window whole, which decides the clients' limits below.
+  0.76 it held 1,091,200 (2026-11-24; 1,197,056 with the lane's own flags), the window whole, which decides the clients'
+  limits below.
 - **The draft is in the checkpoint**: SGLang takes `mtp.safetensors` from the model's own repository ("DSpark draft
   weights are bundled in the target checkpoint", its journal), by the model's name and with no revision, so through
   `refs/main`, which the lane's fetch pins at the revision it downloads.
@@ -76,7 +77,8 @@ environment.
 Pages of 16 tokens where the recipe's are 128, the weights read with no mmap (`--weight-loader-disable-mmap`, and
 `MALLOC_MMAP_THRESHOLD_` for the allocator), 512 recurrent states, prefill batches of 8,192 tokens at most and a sliding
 window of 0.065: measured on 2026-12-01 in three campaigns (`final-p16*.sh`), from a container of their own in the lane's
-image at 0.76, against the lane's flags of v1.59, the GPU clock capped at 2,000 MHz, so every speed is a lower bound:
+image at 0.76, against the lane's flags of v1.59, under NVIDIA driver 595.99.02, the GPU clock capped at 2,000 MHz, so every
+speed is a lower bound:
 
 | | the lane since v1.60.0 | v1.59, the recipe's |
 |---|---|---|
@@ -96,7 +98,7 @@ gives the whole of the shorter start (131 s).
 
 ## Measured on the reference box
 
-At the lane's share of 0.76, on 2026-11-24 (`essai-076.log`): ready in 237 s, its kernels already compiled; 86,455
+With the recipe's flags at the lane's share of 0.76, on 2026-11-24 (`essai-076.log`): ready in 237 s, its kernels already compiled; 86,455
 MiB (84.4 GiB) of GPU memory once ready; MemAvailable 24.37 GiB at its lowest while it loaded; a KV cache of 1,091,200
 tokens, and 109,056 in its sliding window; 48 requests and a window of 1,048,576 in SGLang's own `server_info`.
 
