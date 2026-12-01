@@ -337,13 +337,14 @@ class Login(Base):
     def test_another_sites_page_spends_no_try_of_the_address(self):
         # a page open in the same browser could post five wrong keys at 127.0.0.1 a minute, and lock the cockpit's own login
         # out with them (2026-12-01): the browser says where a request comes from, and that one is refused before it counts
-        for key in ("wrong", API_KEY):
+        # a page of another port of localhost is of the same site, and no more the cockpit's (review of v1.60.0)
+        for key, site in (("wrong", "cross-site"), (API_KEY, "cross-site"), ("wrong", "same-site"), (API_KEY, "same-site")):
             for _ in range(7):
-                st, hdrs, data = self.req("POST", "/api/login", {"key": key}, headers={"Sec-Fetch-Site": "cross-site"})
-                self.assertEqual(st, 403)
+                st, hdrs, data = self.req("POST", "/api/login", {"key": key}, headers={"Sec-Fetch-Site": site})
+                self.assertEqual(st, 403, site)
                 self.assertIn("a login from another site's page is refused", json.loads(data)["error"])
                 self.assertNotIn("Set-Cookie", hdrs)
-        for site in ("same-origin", "same-site", "none", None):
+        for site in ("same-origin", "none", None):
             st, hdrs, _ = self.req("POST", "/api/login", {"key": API_KEY}, headers={"Sec-Fetch-Site": site} if site else {})
             self.assertEqual(st, 200, site)
             self.assertIn("Set-Cookie", hdrs)

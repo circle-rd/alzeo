@@ -9123,11 +9123,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def from_another_site(self) -> bool:
         """Whether a browser says this request comes from another site's page: one open in the same browser locked the
         cockpit's own login out for a minute with five tries of its own, again and again (2026-12-01). Sec-Fetch-Site says
-        it, which no page can write; a browser sends none over plain HTTP to another address than its own loopback, where
-        its Origin has to be the host it asked (review of v1.60.0). No client but a browser sends either."""
+        it, which no page can write: "same-site" too is another page's, that of another port of localhost. A browser sends
+        none over plain HTTP to another address than its own loopback, where its Origin has to be the host it asked (review
+        of v1.60.0). No client but a browser sends either."""
         site = self.headers.get("Sec-Fetch-Site")
         if site is not None:
-            return site == "cross-site"
+            return site not in ("same-origin", "none")
         return not ar.origin_allowed(self.headers.get("Origin"), self.headers.get("Host"))
 
     def sent_on_to_localhost(self, path: str) -> bool:
