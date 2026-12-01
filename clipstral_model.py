@@ -25,8 +25,23 @@ PATCH = 14
 GRID = 28                  # a side is a multiple of this: a 2x2 block of patches is merged into one token
 EOS = 2                    # the token the text tower reads the sentence's vector at
 BAND = 1024                # rows of an image resized at once
+MATMUL = "ieee"            # how Linear multiplies: "ieee", in float32, or "bf16", on the cores' bf16 instructions
 MEAN = (0.48145466, 0.4578275, 0.40821073)
 STD = (0.26862954, 0.26130258, 0.27577711)
+
+
+class Linear(nn.Linear):
+    """A matrix product, computed as MATMUL says: on the cores' bf16 instructions its float32s are rounded to them on the way
+    in, twice as fast, and everything else stays in float32, the first convolution above all. oneDNN's own switch
+    (DNNL_DEFAULT_FPMATH_MODE=BF16) rounds that one too, and moves the vectors (docs/clipstral-lane.md has both, measured)."""
+
+    def forward(self, x):
+        precision = torch.backends.mkldnn.matmul
+        precision.fp32_precision = MATMUL
+        try:
+            return F.linear(x, self.weight)
+        finally:
+            precision.fp32_precision = "ieee"
 
 
 class RMSNorm(nn.Module):
@@ -46,7 +61,7 @@ class Attention(nn.Module):
         super().__init__()
         self.heads = heads
         for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
-            setattr(self, name, nn.Linear(width, width, bias=False))
+            setattr(self, name, Linear(width, width, bias=False))
 
     def forward(self, x, turn, mask=None, causal=False):
         b, n, _ = x.shape
@@ -73,9 +88,9 @@ class Block(nn.Module):
 class SwiGLU(nn.Module):
     def __init__(self, width, ffn):
         super().__init__()
-        self.gate_proj = nn.Linear(width, ffn, bias=False)
-        self.up_proj = nn.Linear(width, ffn, bias=False)
-        self.down_proj = nn.Linear(ffn, width, bias=False)
+        self.gate_proj = Linear(width, ffn, bias=False)
+        self.up_proj = Linear(width, ffn, bias=False)
+        self.down_proj = Linear(ffn, width, bias=False)
 
     def forward(self, x):
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
@@ -108,10 +123,11 @@ class TextTower(nn.Module):
         self.embed_tokens = nn.Embedding(TEXT["vocab"], TEXT["width"])
         self.layers = nn.ModuleList(Block(TEXT["width"], TEXT["heads"], TEXT["ffn"], TEXT["eps"]) for _ in range(TEXT["layers"]))
         self.norm = RMSNorm(TEXT["width"], TEXT["eps"])
-        self.text_projection = nn.Linear(TEXT["width"], DIM, bias=False)
+        self.text_projection = Linear(TEXT["width"], DIM, bias=False)
 
-    def forward(self, ids, keep):
-        """ids (batch, length); keep, the same shape, True where a token is not padding. Each row holds the end token."""
+    def forward(self, ids, keep, between=None):
+        """ids (batch, length); keep, the same shape, True where a token is not padding. Each row holds the end token.
+        between, when given, is called after each layer: what a caller has to do meanwhile."""
         b, n = ids.shape
         x = self.embed_tokens(ids)
         turn = turns_1d(n, TEXT["theta"], x.device)
@@ -119,6 +135,8 @@ class TextTower(nn.Module):
         mask = causal[None, None] & keep[:, None, None, :]
         for layer in self.layers:
             x = layer(x, turn, mask, True)
+            if between:
+                between()
         x = self.norm(x)
         at_end = (ids == EOS).int().argmax(dim=-1)
         if not bool((ids == EOS).any(dim=-1).all()):
@@ -135,16 +153,18 @@ class VisionTower(nn.Module):
         self.pre_mm_projector_norm = RMSNorm(VISION["width"], VISION["eps"])
         self.patch_merger = PatchMerger()
         self.contrastive_pre_norm = RMSNorm(VISION["width"], VISION["eps"])
-        self.visual_projection = nn.Linear(VISION["width"], DIM, bias=False)
+        self.visual_projection = Linear(VISION["width"], DIM, bias=False)
 
-    def forward(self, pixels):
-        """pixels (batch, 3, height, width), normalized, both sides multiples of 28."""
+    def forward(self, pixels, between=None):
+        """pixels (batch, 3, height, width), normalized, both sides multiples of 28; between as the text tower's."""
         x = self.patch_conv(pixels)
         rows, cols = x.shape[-2:]
         x = self.ln_pre(x.flatten(2).transpose(1, 2))
         turn = turns_2d(rows, cols, VISION["theta"], x.device)
         for layer in self.layers:
             x = layer(x, turn)
+            if between:
+                between()
         x = self.patch_merger(self.pre_mm_projector_norm(x), rows, cols)
         return unit(self.visual_projection(self.contrastive_pre_norm(x).amax(dim=1)))
 
@@ -154,7 +174,7 @@ class PatchMerger(nn.Module):
 
     def __init__(self):
         super().__init__()
-        self.merging_layer = nn.Linear(4 * VISION["width"], VISION["width"], bias=False)
+        self.merging_layer = Linear(4 * VISION["width"], VISION["width"], bias=False)
 
     def forward(self, x, rows, cols):
         b, _, width = x.shape
@@ -195,18 +215,18 @@ class Clipstral(nn.Module):
         return model.eval().to(device)
 
     @torch.inference_mode()
-    def texts(self, ids, keep):
-        return self.text_model(ids, keep)
+    def texts(self, ids, keep, between=None):
+        return self.text_model(ids, keep, between)
 
     @torch.inference_mode()
-    def images(self, pixels):
+    def images(self, pixels, between=None):
         """Vectors of images already normalized, one tensor each: those of one size go through together, the order is kept."""
         groups = {}
         for i, p in enumerate(pixels):
             groups.setdefault(tuple(p.shape), []).append(i)
         out = [None] * len(pixels)
         for idx in groups.values():
-            vectors = self.vision_model(torch.stack([pixels[i] for i in idx]))
+            vectors = self.vision_model(torch.stack([pixels[i] for i in idx]), between)
             for i, v in zip(idx, vectors):
                 out[i] = v
         return torch.stack(out)

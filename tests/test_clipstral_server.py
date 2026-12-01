@@ -16,7 +16,6 @@ import threading
 import time
 import types
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -47,8 +46,8 @@ class Lib:
 class Fake(S.Engine):
     """The engine with everything but its arithmetic: a text's vector says its length, an image's its place."""
 
-    def __init__(self):     # noqa: super().__init__ reads the model
-        self.tok, self.lib, self.pool, self.longest = Words(), Lib(), ThreadPoolExecutor(1), 9
+    def __init__(self):     # not its own: that one reads the model
+        self.tok, self.lib, self.turns, self.longest = Words(), Lib(), S.Turns(), 9
         self.calls, self.sizes = [], {}
 
     def opened(self, raw, where):
@@ -56,11 +55,11 @@ class Fake(S.Engine):
             raise S.Bad(f"{where} is not an image this lane reads")
         return raw, self.sizes.get(raw, (56, 84))
 
-    def images(self, some):
+    def images(self, some, between=None):
         self.calls.append(("images", [w for w, _ in some]))
         return [[float(w[6:-1]) + 0.5] * S.DIM for w, _ in some]
 
-    def texts(self, ids):
+    def texts(self, ids, between=None):
         self.calls.append(("texts", [len(x) for x in ids]))
         return [[float(len(x))] * S.DIM for x in ids]
 
@@ -164,7 +163,7 @@ class HowItIsComputed(unittest.TestCase):
         e, order, on = Fake(), [], set()
         started, go = threading.Event(), threading.Event()
 
-        def texts(ids):
+        def texts(ids, between):
             order.append(len(ids[0]))
             on.add(threading.get_ident())
             started.set()
@@ -175,23 +174,122 @@ class HowItIsComputed(unittest.TestCase):
         job = threading.Thread(target=e.encode, args=(long,))
         job.start()
         self.assertTrue(started.wait(5))
-        ask = threading.Thread(target=e.encode, args=([("text", "a query")],))
+        ask = threading.Thread(target=e.encode, args=([("text", "word " * 2998)],))
         ask.start()
         end = time.monotonic() + 5
-        while e.pool._work_queue.qsize() < 1 and time.monotonic() < end:
+        while e.turns.thread._work_queue.qsize() < 1 and time.monotonic() < end:
             time.sleep(0.001)
         go.set()
         job.join(10)
         ask.join(10)
-        self.assertEqual(order, [4002, 4, 4003, 4004], "the query went behind the batch that was computed, not behind the job")
+        self.assertEqual(order, [4002, 3000, 4003, 4004], "it went behind the batch that was computed, not behind the job")
         self.assertEqual(len(on), 1)
+
+    LAYERS = 4
+
+    def layered(self, e, order, gate=None):
+        """Texts and images computed in layers, between() called after each, as the model's towers do."""
+        def compute(kind, some, between):
+            for k in range(self.LAYERS):
+                order.append((kind, len(some[0]) if kind == "text" else len(some), k))
+                if gate:
+                    gate()
+                if between:
+                    between()
+            return [[0.0] * S.DIM for _ in some]
+        e.texts = lambda ids, between: compute("text", ids, between)
+        e.images = lambda some, between: compute("images", some, between)
+
+    def asked_during(self, first, then, wait):
+        """The order of the layers computed when `then`, requests, come while the first layer of `first` is."""
+        e, order, started, go = Fake(), [], threading.Event(), threading.Event()
+
+        def gate():
+            started.set()
+            go.wait(5)
+        self.layered(e, order, gate)
+        job = threading.Thread(target=e.encode, args=(first,))
+        job.start()
+        self.assertTrue(started.wait(5))
+        others, end = [threading.Thread(target=e.encode, args=(x,)) for x in then], time.monotonic() + 5
+        for n, t in enumerate(others):
+            t.start()
+            while e.turns.thread._work_queue.qsize() < n + 1 and time.monotonic() < end:
+                time.sleep(0.001)
+        go.set()
+        for t in (job, *others):
+            t.join(10)
+        return order
+
+    def test_a_short_text_passes_between_two_layers_of_another_batch(self):
+        """A query sent while a batch of 4,096 tokens was computed waited for the whole of it, 3.5 s (measured on 2026-12-01)."""
+        query, layers = [("text", "a query")], range(self.LAYERS)
+        for first, kind, n in (([("text", "word " * 4000)], "text", 4002), ([("image", b"x")] * S.BATCH_IMAGES, "images", S.BATCH_IMAGES)):
+            with self.subTest(kind):
+                order = self.asked_during(first, [query], 1)
+                self.assertEqual(order, [(kind, n, 0), *[("text", 4, k) for k in layers], *[(kind, n, k) for k in layers[1:]]])
+        # one between two layers, in their order, and each once
+        order = self.asked_during([("text", "word " * 4000)], [[("text", "w " * n)] for n in (5, 6, 7)], 3)
+        self.assertEqual([x for x in order if x[2] == 0], [("text", 4002, 0), ("text", 7, 0), ("text", 8, 0), ("text", 9, 0)])
+        self.assertEqual([x for x in order if x[1] == 4002 or x[2] == 0],
+                         [("text", 4002, 0), ("text", 7, 0), ("text", 4002, 1), ("text", 8, 0), ("text", 4002, 2), ("text", 9, 0), ("text", 4002, 3)])
+        self.assertEqual(len(order), 4 * self.LAYERS, "each computed once")
+
+    def test_what_is_longer_or_an_image_waits_for_its_turn(self):
+        """One that passed on every side would leave a job its layers and no more."""
+        long, at = [("text", "word " * 4000)], [("text", 4002, k) for k in range(self.LAYERS)]
+        for then in ([("text", "w " * S.SHORT_TOKENS)], [("image", b"x")], [("text", "a"), ("image", b"x")], [("text", "w " * 200)] * 2):
+            with self.subTest(str(then)[:30]):
+                order = self.asked_during(long, [then], 1)
+                self.assertEqual(order[:self.LAYERS], at)
+        # the bound is of its tokens, marks included, whatever the number of its texts
+        order = self.asked_during(long, [[("text", "w " * (S.SHORT_TOKENS // 4 - 2))] * 4], 1)
+        self.assertEqual(order[1], ("text", S.SHORT_TOKENS // 4, 0))
+
+    def test_a_short_one_that_fails_is_its_own_request_s(self):
+        e, order, failed = Fake(), [], []
+        self.layered(e, order)
+        real, started, go = e.texts, threading.Event(), threading.Event()
+
+        def texts(ids, between):
+            if len(ids[0]) == 4:
+                raise RuntimeError("no memory")
+            started.set()
+            go.wait(5)
+            return real(ids, between)
+        e.texts = texts
+        got = []
+        job = threading.Thread(target=lambda: got.append(e.encode([("text", "word " * 4000)])))
+        job.start()
+        self.assertTrue(started.wait(5))
+
+        def ask():
+            try:
+                e.encode([("text", "a query")])
+            except RuntimeError as err:
+                failed.append(str(err))
+        t, end = threading.Thread(target=ask), time.monotonic() + 5
+        t.start()
+        while e.turns.thread._work_queue.qsize() < 1 and time.monotonic() < end:
+            time.sleep(0.001)
+        go.set()
+        job.join(10)
+        t.join(10)
+        self.assertEqual((failed, len(got), len(order)), (["no memory"], 1, self.LAYERS))
+
+    def test_a_short_one_lets_none_pass(self):
+        e, seen = Fake(), []
+        e.texts = lambda ids, between: seen.append(between) or [[0.0] * S.DIM for _ in ids]
+        e.encode([("text", "a query")])
+        e.encode([("text", "w " * 300)])
+        self.assertEqual(seen, [None, e.turns.let_pass])
 
     def test_one_whose_client_left_while_it_waited_is_not_computed(self):
         e = Fake()
         started, go, left = threading.Event(), threading.Event(), threading.Event()
         real = e.texts
 
-        def texts(ids):
+        def texts(ids, between):
             started.set()
             go.wait(5)
             return real(ids)
@@ -209,7 +307,7 @@ class HowItIsComputed(unittest.TestCase):
         t = threading.Thread(target=second)
         t.start()
         end = time.monotonic() + 5
-        while e.pool._work_queue.qsize() < 1 and time.monotonic() < end:
+        while e.turns.thread._work_queue.qsize() < 1 and time.monotonic() < end:
             time.sleep(0.001)
         left.set()
         go.set()
@@ -371,19 +469,15 @@ class AnImageOfTheRequest(unittest.TestCase):
             patched.start()
             self.addCleanup(patched.stop)
         self.e = object.__new__(S.Engine)
-        self.e.dtype, self.fitted = "bf16", []
-
-        class Pixels:
-            def to(self, dtype):
-                return self, dtype
+        self.fitted = []
 
         class Fits(Lib):
             @staticmethod
             def fit(im):
                 self.fitted.append(im)
-                return Pixels()
+                return "pixels"
         self.e.lib = Fits()
-        self.e.model = types.SimpleNamespace(images=lambda ready: Vectors([[0.5]] * len(ready)))
+        self.e.model = types.SimpleNamespace(images=lambda ready, between: Vectors([[0.5]] * len(ready)))
         self.e.torch = types.SimpleNamespace(isfinite=lambda v: types.SimpleNamespace(all=lambda: v.whole))
 
     def test_it_is_opened_by_its_header_and_let_go(self):
@@ -396,6 +490,15 @@ class AnImageOfTheRequest(unittest.TestCase):
             with self.subTest(raw):
                 self.assertEqual(self.e.opened(raw, "input[0]")[1], size)
         self.assertFalse(any(o.decoded for o in Opened.alive))
+
+    def test_a_short_text_passes_after_each_one_decoded(self):
+        passed, some = [], [(f"input[{i}]", self.e.opened(b"PNG 0 640x480", "input[0]")[0]) for i in range(3)]
+        self.e.model = types.SimpleNamespace(images=lambda ready, between: passed.append(between) or Vectors([[0.5]] * len(ready)))
+
+        def between():
+            passed.append("one")
+        self.e.images(some, between)
+        self.assertEqual(passed, ["one"] * 3 + [between])
 
     def test_one_too_large_is_refused_by_its_header(self):
         for raw, words in ((b"PNG 0 40000x40000", "40000x40000, over 50 million pixels"), (b"PNG 0 70000x10", "65,535 on a side"),
@@ -421,7 +524,7 @@ class AnImageOfTheRequest(unittest.TestCase):
         self.assertEqual((Opened.alive[0].mode, round(Opened.alive[0].brought, 6)), ("L", 255))
 
     def test_a_vector_that_is_not_a_number_is_never_an_answer(self):
-        self.e.model = types.SimpleNamespace(images=lambda ready: Vectors([[float("nan")]], whole=False))
+        self.e.model = types.SimpleNamespace(images=lambda ready, between: Vectors([[float("nan")]], whole=False))
         with self.assertRaises(ArithmeticError):
             self.e.images([("input[0]", ("PNG", b"640x480", None))])
 
@@ -544,7 +647,7 @@ class OverHttp(unittest.TestCase):
     def test_a_client_gone_before_its_answer_leaves_one_line(self):
         real = self.engine.texts
 
-        def left(ids):
+        def left(ids, between):
             c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
             c.close()
             time.sleep(0.2)
@@ -573,7 +676,7 @@ class OverHttp(unittest.TestCase):
         self.assertEqual(self.ask({"input": "a"}, "/v1/chat/completions")[0], 404)
 
     def test_what_the_model_could_not_compute_is_said_in_a_line(self):
-        self.engine.texts = lambda ids: (_ for _ in ()).throw(RuntimeError("no memory"))
+        self.engine.texts = lambda ids, between: (_ for _ in ()).throw(RuntimeError("no memory"))
         st, d, _ = self.ask({"input": "a"})
         self.assertEqual((st, d["error"]["type"], d["error"]["message"]),
                          (500, "server_error", "the model did not compute it: RuntimeError: no memory"))
@@ -584,7 +687,7 @@ class OverHttp(unittest.TestCase):
         started, go = threading.Event(), threading.Event()
         real = Fake.images
 
-        def slow(some):
+        def slow(some, between):
             started.set()
             go.wait(5)
             return real(self.engine, some)

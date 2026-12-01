@@ -88,13 +88,12 @@ CLIPSTRAL_IMAGE="lmsysorg/sglang@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c994
 # CLIPSTRAL_MEMORY: the container's cgroup cap, --memory and --memory-swap equal.
 # CLIPSTRAL_CPUS, CLIPSTRAL_THREADS: the ten A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), a thread on each, never the X925
 #               the text engines' busy threads run on.
-# CLIPSTRAL_DTYPE: the type the weights are computed in; CLIPSTRAL_FPMATH: how oneDNN multiplies their matrices, BF16 through
-#               the cores' bf16 instructions, three times as fast as STRICT (docs/clipstral-lane.md has both, measured).
+# CLIPSTRAL_PRODUCTS: how the matrices are multiplied, bf16 on the cores' bf16 instructions or fp32 (docs/clipstral-lane.md has
+#               both, measured).
 CLIPSTRAL_MEMORY=8192m
 CLIPSTRAL_CPUS=0-4,10-14
 CLIPSTRAL_THREADS=10
-CLIPSTRAL_DTYPE=fp32
-CLIPSTRAL_FPMATH=BF16
+CLIPSTRAL_PRODUCTS=bf16
 # The model whole, 2.50 GB, rounded up: the room its fetch asks.
 CLIPSTRAL_GB=3
 # The room the image's pull asks at its peak, in GiB, where the box lacks it (install-lfm25.sh's figure for the same image).
@@ -185,8 +184,7 @@ render_unit(){
       -e "s|__CLIPSTRAL_MODEL__|$CLIPSTRAL_MODEL|g" -e "s|__CLIPSTRAL_MODEL_DASH__|${CLIPSTRAL_MODEL//\//--}|g" \
       -e "s|__CLIPSTRAL_REV__|$CLIPSTRAL_REV|g" -e "s|__CLIPSTRAL_PORT__|$PORT|g" \
       -e "s|__CLIPSTRAL_MEMORY__|$CLIPSTRAL_MEMORY|g" -e "s|__CLIPSTRAL_CPUS__|$CLIPSTRAL_CPUS|g" \
-      -e "s|__CLIPSTRAL_THREADS__|$CLIPSTRAL_THREADS|g" -e "s|__CLIPSTRAL_DTYPE__|$CLIPSTRAL_DTYPE|g" \
-      -e "s|__CLIPSTRAL_FPMATH__|$CLIPSTRAL_FPMATH|g" \
+      -e "s|__CLIPSTRAL_THREADS__|$CLIPSTRAL_THREADS|g" -e "s|__CLIPSTRAL_PRODUCTS__|$CLIPSTRAL_PRODUCTS|g" \
       -e "s|__CLIPSTRAL_CODE__|$CODE_DIR|g" \
       "$HERE/$UNIT.template" > "$1"
   if grep -q '__[A-Z][A-Z0-9_]*__' "$1"; then die "the unit template still holds an unsubstituted placeholder: $(grep -o '__[A-Z][A-Z0-9_]*__' "$1" | sort -u | tr '\n' ' ')"; fi

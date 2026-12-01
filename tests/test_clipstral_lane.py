@@ -71,7 +71,7 @@ class ItsUnit(Staged):
         self.assertIn("-I -B /clipstral/clipstral-server.py", cmd)
         self.assertIn(f"--model-id /root/.cache/huggingface/hub/models--{MODEL.replace('/', '--')}/snapshots/{REV} --revision {REV}", cmd)
         self.assertRegex(REV, r"^[0-9a-f]{40}$")
-        self.assertIn(f"--threads {PINS['CLIPSTRAL_THREADS']} --dtype {PINS['CLIPSTRAL_DTYPE']}", cmd)
+        self.assertIn(f"--threads {PINS['CLIPSTRAL_THREADS']} --products {PINS['CLIPSTRAL_PRODUCTS']}", cmd)
         self.assertNotIn("__", re.sub(r"__pycache__", "", unit))
 
     def test_the_code_it_runs_is_the_copy_named_by_its_content(self):

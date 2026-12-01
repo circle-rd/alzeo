@@ -9,6 +9,7 @@ import pathlib
 import sys
 import types
 import unittest
+from unittest import mock
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 PUBLISHED = json.loads((REPO / "tests/fixtures/clipstral-tensors.json").read_text())
@@ -59,9 +60,12 @@ def a_torch():
     nn.Embedding = lambda n, width: Linear(width, n, bias=False)
     nn.Parameter = lambda t: t
     nn.functional = types.ModuleType("torch.nn.functional")
+    nn.functional.linear = lambda x, weight: (x, weight, dict(vars(torch.backends.mkldnn.matmul)), dict(vars(torch.backends.mkldnn.conv)))
     torch = types.ModuleType("torch")
     torch.nn, torch.float32, torch.ones = nn, "float32", lambda *shape: Tensor(*shape)
     torch.inference_mode = lambda: (lambda f: f)
+    torch.backends = types.SimpleNamespace(mkldnn=types.SimpleNamespace(matmul=types.SimpleNamespace(fp32_precision="ieee"),
+                                                                        conv=types.SimpleNamespace(fp32_precision="ieee")))
     return {"torch": torch, "torch.nn": nn, "torch.nn.functional": nn.functional}
 
 
@@ -94,6 +98,43 @@ class TheWeightsItReads(unittest.TestCase):
         self.assertEqual({k: v for k, v in mine.items() if v != theirs[k]}, {})
         # what is left unread is the encoder of videos, and the scale of the loss the model was trained with
         self.assertEqual(len(PUBLISHED["tensors"]) - len(theirs), 1 + sum(k.startswith("temporal_encoder.") for k in PUBLISHED["tensors"]))
+
+    def test_the_products_alone_are_on_the_bf16_instructions(self):
+        """Each matrix product takes the precision asked for and gives it back, and the first convolution is none of them: on
+        the bf16 instructions too, as oneDNN's own switch put it, it moved the images' vectors (measured on 2026-12-01)."""
+        mkldnn = M.torch.backends.mkldnn
+        for asked in ("bf16", "ieee"):
+            with self.subTest(asked):
+                M.MATMUL = asked
+                self.addCleanup(setattr, M, "MATMUL", "ieee")
+                layer = M.Linear(3, 2, bias=False)
+                x, weight, matmul, conv = layer.forward("x")
+                self.assertEqual((x, weight.shape, matmul, conv), ("x", [2, 3], {"fp32_precision": asked}, {"fp32_precision": "ieee"}))
+                self.assertEqual(mkldnn.matmul.fp32_precision, "ieee", "given back")
+        M.F.linear, was = mock.Mock(side_effect=RuntimeError), M.F.linear
+        self.addCleanup(setattr, M.F, "linear", was)
+        M.MATMUL = "bf16"
+        with self.assertRaises(RuntimeError):
+            layer.forward("x")
+        self.assertEqual(mkldnn.matmul.fp32_precision, "ieee", "given back when it failed")
+        tower = M.VisionTower()
+        self.assertIsInstance(tower.patch_conv, Conv2d)
+        self.assertFalse(isinstance(tower.patch_conv, M.Linear))
+        plain = []
+
+        def walk(m, at=""):
+            for k, v in vars(m).items():
+                if isinstance(v, Linear) and not isinstance(v, M.Linear):
+                    plain.append(at + k)
+                if isinstance(v, Module):
+                    walk(v, f"{at}{k}.")
+        walk(M.Clipstral())
+        self.assertEqual(plain, ["text_model.embed_tokens"], "every product goes through it, and the table of tokens is none")
+
+    def test_the_server_sets_it_as_the_unit_says(self):
+        text = (REPO / "clipstral-server.py").read_text()
+        self.assertIn('clipstral_model.MATMUL = {"bf16": "bf16", "fp32": "ieee"}[products]', text)
+        self.assertNotIn("DNNL_DEFAULT_FPMATH_MODE", text + (REPO / "qwen38-clipstral.service.template").read_text())
 
     def test_its_constants_are_the_configuration_s(self):
         for ours, name in (("vocab", "vocab_size"), ("width", "dim"), ("layers", "num_hidden_layers"), ("heads", "num_attention_heads"),

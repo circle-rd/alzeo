@@ -39,13 +39,13 @@ ExecStart=/bin/bash -c 'for t in {0..30}; do lacks=""; \
   --cpuset-cpus __CLIPSTRAL_CPUS__ \
   --network host --no-healthcheck --pids-limit 512 \
   --read-only --tmpfs /tmp:size=64m --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
-  -e HF_HUB_OFFLINE=1 -e CUDA_VISIBLE_DEVICES= -e DNNL_DEFAULT_FPMATH_MODE=__CLIPSTRAL_FPMATH__ \
+  -e HF_HUB_OFFLINE=1 -e CUDA_VISIBLE_DEVICES= \
   --mount type=bind,source=__HF_CACHE__/hub/models--__CLIPSTRAL_MODEL_DASH__,target=/root/.cache/huggingface/hub/models--__CLIPSTRAL_MODEL_DASH__,readonly \
   --mount type=bind,source=__CLIPSTRAL_CODE__,target=/clipstral,readonly \
   --entrypoint python3 __IMAGE__ \
   -I -B /clipstral/clipstral-server.py \
   --model-id /root/.cache/huggingface/hub/models--__CLIPSTRAL_MODEL_DASH__/snapshots/__CLIPSTRAL_REV__ --revision __CLIPSTRAL_REV__ \
-  --threads __CLIPSTRAL_THREADS__ --dtype __CLIPSTRAL_DTYPE__ \
+  --threads __CLIPSTRAL_THREADS__ --products __CLIPSTRAL_PRODUCTS__ \
   --host 127.0.0.1 --port __CLIPSTRAL_PORT__'
 ExecStop=-/usr/bin/docker stop -t 20 qwen38-clipstral
 Restart=on-failure

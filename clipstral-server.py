@@ -8,18 +8,20 @@ string that is the data: URL of an image is that image too, for the clients whos
 SDK, LiteLLM). An image comes inside the request, in base64: the lane reaches no network, and an http URL is refused.
 
     python3 -I clipstral-server.py --model-id <the snapshot's folder> [--host 127.0.0.1] [--port 30030] [--threads 10]
-                                   [--dtype fp32]
+                                   [--products bf16]
 
 It has no key, and listens on loopback alone: the keepalive proxy on :30001 checks the box's key and relays the requests
 that name this model (docs/clipstral-lane.md). One batch is computed at a time, and the batches of two requests take
-turns in the order they came: a query waits for one batch of an indexing job, not for the job. Of an image's file the
-decoder gets its pixels' part alone: what its metadata costs to read is its sender's to choose.
+turns in the order they came; a short text passes between two layers of another's batch, so that a query waits for a layer
+of an indexing job. Of an image's file the decoder gets its pixels' part alone: what its metadata costs to read is its
+sender's to choose.
 """
 import argparse
 import base64
 import io
 import json
 import os
+import queue
 import re
 import select
 import signal
@@ -28,7 +30,7 @@ import struct
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NAME = "mistral-multimodal-embed-1b"
@@ -45,6 +47,7 @@ MAX_PARTS = 100_000                 # segments, chunks or blocks of one image's 
 MAX_SCANS = 100                     # of one JPEG: a progressive one has ten or so, and each costs a pass over every pixel
 BATCH_TOKENS = 4096                 # of one batch of texts, padding included
 BATCH_IMAGES = 4                    # of one batch of images of one size
+SHORT_TOKENS = 256                  # of a request of one batch of texts that passes between two layers of another's
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
 NOT_PIXELS = {*range(0xE1, 0xEE), 0xEF, 0xFE}       # a JPEG's segments no pixel is read with: EXIF, ICC, XMP, comments and the like
 TURNS = {2: "FLIP_LEFT_RIGHT", 3: "ROTATE_180", 4: "FLIP_TOP_BOTTOM", 5: "TRANSPOSE", 6: "ROTATE_270", 7: "TRANSVERSE",
@@ -225,10 +228,41 @@ def bare(raw):
 
 
 # -- the model -------------------------------------------------------------------------------------------------------------
+class Turns:
+    """One thread computes, as torch keeps a team of threads for each that does (fifty requests computing on their own reached
+    the container's limit, which ends the process): batch after batch, in the order they came. A short one passes sooner,
+    between two layers of another."""
+
+    def __init__(self):
+        self.thread, self.short = ThreadPoolExecutor(1), queue.SimpleQueue()
+
+    def take(self, work, short):
+        """What work() gives, at its turn."""
+        done = Future()
+
+        def run():
+            try:
+                done.set_result(work())
+            except BaseException as e:                # noqa: BLE001 (its request's, whoever's layers it passed between)
+                done.set_exception(e)
+        if short:
+            self.short.put(run)
+        self.thread.submit(self.let_pass if short else run)
+        return done.result()
+
+    def let_pass(self):
+        """One of the short batches that wait, if any does: between two layers, or at the turn of the one that found it taken."""
+        try:
+            run = self.short.get_nowait()
+        except queue.Empty:
+            return
+        run()
+
+
 class Engine:
     """Clipstral and its tokenizer, on this process's CPUs."""
 
-    def __init__(self, folder, threads, dtype):
+    def __init__(self, folder, threads, products):
         import torch
         from tokenizers import Tokenizer
 
@@ -236,7 +270,7 @@ class Engine:
         import clipstral_model
         torch.set_num_threads(threads)
         self.torch, self.lib = torch, clipstral_model
-        self.dtype = {"bf16": torch.bfloat16, "fp32": torch.float32}[dtype]
+        clipstral_model.MATMUL = {"bf16": "bf16", "fp32": "ieee"}[products]
         self.tok = Tokenizer.from_file(os.path.join(folder, "tokenizer.json"))
         self.tok.no_padding()
         self.tok.no_truncation()
@@ -244,8 +278,8 @@ class Engine:
         self.tok.encode_special_tokens = True
         # its longest token, in bytes: a text of more of them than MAX_TOKENS such tokens hold is refused unread
         self.longest = max(map(len, self.tok.get_vocab(with_added_tokens=False)))
-        self.model = clipstral_model.Clipstral.load(folder, dtype=self.dtype)
-        self.pool = ThreadPoolExecutor(1)
+        self.model = clipstral_model.Clipstral.load(folder)
+        self.turns = Turns()
 
     def opened(self, raw, where):
         """An image of the request by its header, nothing of it decoded and none of it kept open: its file with the turn its
@@ -280,9 +314,9 @@ class Engine:
             im = im.convert("I").point(lambda v: v * (1 / 257)).convert("L")
         return im.transpose(Image.Transpose[TURNS[turn]]) if turn in TURNS else im
 
-    def images(self, some):
+    def images(self, some, between=None):
         """The vectors of images of one size, [(where, what opened() gave)]: decoded one by one, so one image is held whole
-        at a time."""
+        at a time. between() is called after each, and after each layer."""
         ready = []
         for where, what in some:
             try:
@@ -291,9 +325,11 @@ class Engine:
                 raise
             except Exception as e:                    # noqa: BLE001 (what a decoder raises on a file that is not whole)
                 raise Bad(f"{where} cannot be read whole: {type(e).__name__}") from None
-            ready.append(self.lib.fit(im).to(self.dtype))
+            ready.append(self.lib.fit(im))
             del im
-        return self.numbers(self.model.images(ready))
+            if between:
+                between()
+        return self.numbers(self.model.images(ready, between))
 
     def numbers(self, vectors):
         """The vectors as lists of floats. One that is not a number is an error, never an answer an index would keep."""
@@ -301,7 +337,7 @@ class Engine:
             raise ArithmeticError("a vector holds a value that is not a number")
         return vectors.tolist()
 
-    def texts(self, ids):
+    def texts(self, ids, between=None):
         """The vectors of texts, each the list of its tokens."""
         torch, n = self.torch, max(map(len, ids))
         row = torch.zeros(len(ids), n, dtype=torch.long)
@@ -309,7 +345,7 @@ class Engine:
         for r, x in enumerate(ids):
             row[r, :len(x)] = torch.tensor(x)
             keep[r, :len(x)] = True
-        return self.numbers(self.model.texts(row, keep))
+        return self.numbers(self.model.texts(row, keep, between))
 
     def encode(self, inputs, gone=lambda: False):
         """Each input's vector (a list of floats) and its tokens, in order. The whole request is read before any of it is
@@ -341,19 +377,19 @@ class Engine:
         for some in images.values():
             work += [([i for i, _ in some[a:a + BATCH_IMAGES]], self.images, [(f"input[{i}]", what) for i, what in some[a:a + BATCH_IMAGES]])
                      for a in range(0, len(some), BATCH_IMAGES)]
+        short = len(work) == 1 and not images and sum(map(len, ids)) <= SHORT_TOKENS
+        between = None if short else self.turns.let_pass
         for at, compute, what in work:
-            for i, v in zip(at, self.pool.submit(self.one, compute, what, gone).result()):
+            for i, v in zip(at, self.turns.take(lambda: self.one(compute, what, gone, between), short)):
                 out[i] = v
         return out, tokens
 
     @staticmethod
-    def one(compute, what, gone):
-        """A batch at its turn, on the one thread that computes: torch keeps a team of threads for each that does, and fifty
-        requests computing on their own reached the container's limit, which ends the process. Not for a client that left
-        while it waited."""
+    def one(compute, what, gone, between):
+        """A batch at its turn, unless its client left while it waited."""
         if gone():
             raise Gone
-        return compute(what)
+        return compute(what, between)
 
 
 # -- the routes ------------------------------------------------------------------------------------------------------------
@@ -502,7 +538,8 @@ def main():
     ap.add_argument("--model-id", required=True, help="the snapshot's folder: model.safetensors and tokenizer.json")
     ap.add_argument("--revision", help="the snapshot's revision, for the readers of the unit: nothing reads it here")
     ap.add_argument("--threads", type=int, default=len(os.sched_getaffinity(0)))
-    ap.add_argument("--dtype", choices=("bf16", "fp32"), default="fp32")
+    ap.add_argument("--products", choices=("bf16", "fp32"), default="bf16",
+                    help="how the matrices are multiplied: on the cores' bf16 instructions, or in float32")
     a = ap.parse_args()
     # The container's first process, which the kernel gives no default for SIGTERM: without this docker stop waited its
     # 20 s and killed it, and systemd read that exit, 137, as a failure at every stop of the lane.
@@ -513,11 +550,11 @@ def main():
     def load():
         t0 = time.time()
         try:
-            state["engine"] = Engine(a.model_id, a.threads, a.dtype)
+            state["engine"] = Engine(a.model_id, a.threads, a.products)
         except BaseException as e:                    # noqa: BLE001 (said, then the unit ends: systemd starts it again)
             log(f"the model did not load: {type(e).__name__}: {e}\n")
             os._exit(1)
-        log(f"{NAME} ready on {a.host}:{a.port}: {a.dtype}, {a.threads} threads, loaded in {time.time() - t0:.1f} s\n")
+        log(f"{NAME} ready on {a.host}:{a.port}: products in {a.products}, {a.threads} threads, loaded in {time.time() - t0:.1f} s\n")
     threading.Thread(target=load, daemon=True).start()
     srv.serve_forever()
 

@@ -37,8 +37,9 @@ SDK, LiteLLM). What it takes and what it refuses:
 | `encoding_format` | `float`, or `base64` (little-endian float32), the one OpenAI's SDK asks for |
 | `dimensions`, `output_dimension`, `output_dtype` | 1024 and `float`, which is what the model makes: anything else is a 400, never an approximation |
 
-Batches of two requests take turns in the order they came, so a query waits for one batch of an indexing job and not for
-the job, and a request whose client left is not computed to its end, through the proxy too. One thread computes them, and one
+Batches of two requests take turns in the order they came, and a request of one short batch of texts (256 tokens at most)
+passes between two layers of whatever is computed, so that a query waits for a layer of an indexing job and not for its
+batch, nor for the job. A request whose client left is not computed to its end, through the proxy too. One thread computes them, and one
 image is decoded at a time, from the part of its file its pixels need: its metadata, which some decoders read at any cost,
 does not reach them.
 
@@ -88,7 +89,7 @@ Its container is capped by its cgroup (`--memory` and `--memory-swap` equal) and
 it is given little: a read-only file system, every capability dropped but the one to read a cache whose files are its
 owner's only (`DAC_OVERRIDE`), no new privileges, no GPU, no key of the box; what it can read is its code and its model's
 folder, not the Hugging Face cache beside it, whose root holds an account's token. `CLIPSTRAL_MEMORY`, `CLIPSTRAL_CPUS`,
-`CLIPSTRAL_THREADS` and `CLIPSTRAL_DTYPE` are the pins of `install-clipstral.sh`; `CLIPSTRAL_PORT` moves its port, which the
+`CLIPSTRAL_THREADS` and `CLIPSTRAL_PRODUCTS` are the pins of `install-clipstral.sh`; `CLIPSTRAL_PORT` moves its port, which the
 proxy and the cockpit read in its unit.
 
 ## Measured on the box
