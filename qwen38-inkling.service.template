@@ -25,8 +25,12 @@ ExecStartPre=/bin/bash __HOME__/.config/qwen38/engine-secrets.sh
 # (~/qa-tools/etudes/inkling/essai-076.log): ready in 237 s (its kernels already compiled), 86,455 MiB of GPU memory once
 # ready, MemAvailable 24.37 GiB at its lowest while it loaded, a KV cache of 1,091,200 tokens (and 109,056 in its sliding
 # window), 48 requests and a window of 1,048,576 from SGLang's own server_info:
-#   --tp 1 --ep 1 --attention-backend fa4 --dtype bfloat16 --page-size 128 --grammar-backend xgrammar: the recipe's, word
-#     for word, and MAX_JOBS=4, the cap it sets on the kernels the engine compiles at its start.
+#   --tp 1 --ep 1 --attention-backend fa4 --dtype bfloat16 --grammar-backend xgrammar: the recipe's, word for word, and
+#     MAX_JOBS=4, the cap it sets on the kernels the engine compiles at its start.
+#   --page-size 16 (the recipe's 128), --weight-loader-disable-mmap, --max-mamba-cache-size 512, --max-prefill-tokens 8192,
+#     --swa-full-tokens-ratio 0.065 and MALLOC_MMAP_THRESHOLD_: the lane's own since 2026-12-01, measured that day against
+#     the recipe's (docs/inkling-lane.md): ready in 127 to 142 s where it took 247 to 275, its weights out of the page cache;
+#     a KV cache of 1,197,056 tokens where it held 1,085,440; the same speed under 48 agents and the same quality.
 #   --mem-fraction-static 0.76: the 27B lane's share, where the recipe gives 0.45. At 0.45 the KV cache held 490,496
 #     tokens (2026-11-22), under half the window; at 0.76 it holds the window whole.
 #   --speculative-algorithm DSPARK --speculative-num-draft-tokens 8 and the four SGLANG_OPT_* variables: the recipe's
@@ -68,7 +72,7 @@ ExecStartPre=/bin/bash __HOME__/.config/qwen38/engine-secrets.sh
 ExecStart=/bin/bash -c 'exec /usr/bin/docker run --rm --name qwen38-inkling --gpus all \
   --memory 100g --memory-swap 100g --shm-size 16g --network host --ipc=host \
   -e TORCHINDUCTOR_CACHE_DIR=/cache/inductor \
-  -e MAX_JOBS=4 \
+  -e MAX_JOBS=4 -e MALLOC_MMAP_THRESHOLD_=1048576 \
   -e SGLANG_OPT_INKLING2_VERIFY_REL_BIAS_KERNEL=1 \
   -e SGLANG_OPT_DSV41_DSPARK_MID_FOLD=1 \
   -e SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE=1 \
@@ -87,7 +91,8 @@ ExecStart=/bin/bash -c 'exec /usr/bin/docker run --rm --name qwen38-inkling --gp
   python3 -m sglang.launch_server \
     --model-path __MODEL__ --revision __REV__ --tp 1 --ep 1 \
     --served-model-name inkling-2-mini \
-    --attention-backend fa4 --dtype bfloat16 --page-size 128 \
+    --attention-backend fa4 --dtype bfloat16 --page-size 16 --weight-loader-disable-mmap \
+    --max-mamba-cache-size 512 --max-prefill-tokens 8192 --swa-full-tokens-ratio 0.065 \
     --context-length 1048576 --mem-fraction-static 0.76 --max-running-requests 48 \
     --speculative-algorithm DSPARK --speculative-num-draft-tokens 8 \
     --grammar-backend xgrammar --enable-multimodal \

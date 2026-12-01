@@ -23,7 +23,8 @@ Inkling 2 Mini is in no SGLang release yet. SGLang's cookbook serves it from the
 (its support is pull request sgl-project/sglang#51926) and gives a recipe for each platform, the DGX Spark's among
 them, with and without DSpark. The lane pins the arm64 build of that image by its digest (its build label says
 `nightly-dev-20261120-03fde9cc`), 38.6 GB unpacked and 16.4 GB to download, and runs the cookbook's DGX Spark recipe
-with DSpark, word for word but for its memory share.
+with DSpark, word for word but for its memory share and, since v1.60.0, five flags and a variable measured on the box
+([below](#the-lanes-own-flags)).
 
 ## The serving command
 
@@ -31,17 +32,18 @@ with DSpark, word for word but for its memory share.
 
 ```
 python3 -m sglang.launch_server --model-path thinkingmachines/Inkling-2-Mini --revision <pinned sha> --tp 1 --ep 1 \
-  --served-model-name inkling-2-mini --attention-backend fa4 --dtype bfloat16 --page-size 128 \
+  --served-model-name inkling-2-mini --attention-backend fa4 --dtype bfloat16 --page-size 16 \
+  --weight-loader-disable-mmap --max-mamba-cache-size 512 --max-prefill-tokens 8192 --swa-full-tokens-ratio 0.065 \
   --context-length 1048576 --mem-fraction-static 0.76 --max-running-requests 48 \
   --speculative-algorithm DSPARK --speculative-num-draft-tokens 8 --grammar-backend xgrammar --enable-multimodal \
   --sleep-on-idle --enable-metrics --enable-cache-report --reasoning-parser inkling --tool-call-parser inkling2 \
   --config /out/engine-secrets.yaml --host 127.0.0.1 --port 30000
 ```
 
-with `MAX_JOBS=4` and the recipe's four `SGLANG_OPT_*` variables of its DSpark arm in its environment.
+with `MAX_JOBS=4`, the recipe's four `SGLANG_OPT_*` variables of its DSpark arm and `MALLOC_MMAP_THRESHOLD_=1048576` in its
+environment.
 
-- **The recipe's own**: tensor and expert parallelism of one, the FA4 attention backend, bfloat16, pages of 128
-  tokens, xgrammar, the 8 draft tokens DSpark verifies per step, and `MAX_JOBS=4`, the cap on the kernels the engine
+- **The recipe's own**: tensor and expert parallelism of one, the FA4 attention backend, bfloat16, xgrammar, the 8 draft tokens DSpark verifies per step, and `MAX_JOBS=4`, the cap on the kernels the engine
   compiles at its start.
 - **The memory share, 0.76**, the 27B lane's (decision of Hasan, 2026-11-24: the most context and speed the box
   gives), where the recipe gives 0.45. At 0.45 the KV cache held 490,496 tokens (2026-11-22), under half the window; at
@@ -68,6 +70,29 @@ with `MAX_JOBS=4` and the recipe's four `SGLANG_OPT_*` variables of its DSpark a
   nothing, the rendezvous through a file, gloo and NCCL on loopback, the request header overrides the proxy's request
   ids need, the offline cache, the scheduler parked when idle, the metrics and the cache report, the key by `--config`.
   `--memory 100g`, the 27B lane's cap: the cgroup is not charged for the engine's GPU memory, which the share bounds.
+
+### The lane's own flags
+
+Pages of 16 tokens where the recipe's are 128, the weights read with no mmap (`--weight-loader-disable-mmap`, and
+`MALLOC_MMAP_THRESHOLD_` for the allocator), 512 recurrent states, prefill batches of 8,192 tokens at most and a sliding
+window of 0.065: measured on 2026-12-01 in three campaigns (`final-p16*.sh`), from a container of their own in the lane's
+image at 0.76, against the lane's flags of v1.59, the GPU clock capped at 2,000 MHz, so every speed is a lower bound:
+
+| | the lane since v1.60.0 | v1.59, the recipe's |
+|---|---|---|
+| ready, its weights out of the page cache | 127, 131 and 142 s | 247 and 275 s |
+| KV cache | 1,197,056 tokens | 1,085,440 |
+| 48 agents for 30 min, four runs, tok/s in all | 164.5, 152.8, 175.3, 164.1 (and 153.3, 165.5, 169.8, 148.8) | 160.3, 167.7, 160.3, 156.0 |
+| their turns failed, errors of the engine | 0, 0 | 0, 0 |
+| first token under 48 agents (median, 95th percentile) | 5.0 to 5.5 s, 28.6 to 30.8 s | 5.2 to 6.0 s, 28.4 to 30.6 s |
+| a prompt of 300,037 tokens, on a new engine | 203.0 s | 233.9 s |
+| MemAvailable at its lowest under the agents | 25.9 GiB | 25.0 GiB |
+| GSM8K on 250 questions, HumanEval on 164 problems | 0.980, 0.970 (two replies cut) | 0.980, 0.976 |
+
+A needle in a prompt of 960,037 tokens was found, in 1,936 s after 30 min of agents, its cache full; it had taken 1,461 s
+on 2026-11-24, under another NVIDIA driver and at 47 W where this run was at 37: the difference is not these flags', which
+are the fastest of the three at 300,037 tokens on a new engine, and is not explained. Reading the weights with no mmap alone
+gives the whole of the shorter start (131 s).
 
 ## Measured on the reference box
 

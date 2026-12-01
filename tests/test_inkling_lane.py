@@ -93,7 +93,8 @@ class TheStagedUnit(unittest.TestCase):
         tokens on 2026-11-24, essai-076.log), and the window and the 48 requests SGLang sets itself."""
         self.assertEqual(self.stage()[0], 0)
         cmd = re.sub(r"\s+", " ", exec_command(self.out.read_text()))
-        for flag in ("--tp 1", "--ep 1", "--attention-backend fa4", "--dtype bfloat16", "--page-size 128",
+        for flag in ("--tp 1", "--ep 1", "--attention-backend fa4", "--dtype bfloat16", "--page-size 16", "--weight-loader-disable-mmap",
+                     "--max-mamba-cache-size 512", "--max-prefill-tokens 8192", "--swa-full-tokens-ratio 0.065",
                      "--mem-fraction-static 0.76", "--speculative-algorithm DSPARK", "--speculative-num-draft-tokens 8",
                      "--grammar-backend xgrammar", "--enable-multimodal", "--context-length 1048576",
                      "--max-running-requests 48"):
