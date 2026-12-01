@@ -4,8 +4,11 @@
 GPU, released on Hugging Face on 2026-10-05: its experts in NVFP4 and its other layers in MXFP8,
 refined by quantization-aware distillation (QAD), and its n-gram embedding (PLE) table in NVFP4 too,
 stored inside seven of the checkpoint's own files. Its NVFP4 scales are in a new lossless format
-that upstream vLLM does not read yet, so its model card serves it with community vLLM images that
-carry NVIDIA's b12x kernels, `eugr/spark-vllm-b12x` on a DGX Spark. This lane serves it on the text
+that upstream vLLM did not read then, so its model card serves it with community vLLM images that
+carry NVIDIA's b12x kernels, `eugr/spark-vllm-b12x` on a DGX Spark (vLLM 0.34.0 reads the format,
+[#64312](https://github.com/vllm-project/vllm/pull/64312), but does not find the files in their folder,
+[#64739](https://github.com/vllm-project/vllm/pull/64739) came after it, and its MTP crashes with two
+requests at once, [#70730](https://github.com/vllm-project/vllm/issues/70730), open on 2026-12-01). This lane serves it on the text
 lanes' port, behind the same proxy and key, as model `qwen3.8-flash-next-fp4`, with its MTP head
 drafting 4 tokens and, as on the other Qwen lanes, `lean` as the reasoning effort a request that
 names none gets (`FLASH_LOCAL_EFFORT=xhigh` gives it its model card's `xhigh`, below). It is a lane of
