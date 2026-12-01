@@ -129,7 +129,7 @@ function trSync(){
 // ── the audio in hand: dropped, picked, or recorded (below) ─────────────────
 function trPickFiles(files){
   if (!files || !files.length) return;
-  const f = files[0];
+  const f = files[0], turn = trTurn();      // one refused too: what was on its way came in its place (review of v1.60.0)
   TRS.touched = true;
   if (f.size > TR_MAX_AUDIO){
     TRS.audio = null; trSync();
@@ -143,7 +143,7 @@ function trPickFiles(files){
   }
   // the server reads the data URL's type alone: a wav the browser gives no type (or audio/vnd.wave) was refused there
   const mime = TR_MIME_OK.test(f.type || '') ? f.type : TR_EXT_MIME[f.name.split('.').pop().toLowerCase()];
-  const turn = trTurn(), fr = new FileReader();
+  const fr = new FileReader();
   fr.onload = () => { if (turn === TRS.turn) trAcceptAudio(f.name, f.size, mime, `data:${mime};base64,${String(fr.result).split(',')[1] || ''}`, null, false); };
   fr.onerror = () => toast(`${f.name} could not be read.`, 'err');
   fr.readAsDataURL(f);

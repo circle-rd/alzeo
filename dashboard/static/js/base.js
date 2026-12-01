@@ -615,8 +615,13 @@ function toast(text, kind, ms = 4200){
     x.addEventListener('click', () => t.remove()); t.append(x);
   }
   box.append(t);
-  // the oldest goes first, an error after every other one
-  while (box.children.length > 4) ([...box.children].find(c => !c.classList.contains('err')) || box.firstChild).remove();
+  // the oldest goes first, an error after every other one, and never what was just said: with four errors on the screen it
+  // was the one put out, so nothing but errors was seen until one was closed (review of v1.60.0)
+  while (box.children.length > 4){
+    const old = [...box.children].find(c => c !== t && !c.classList.contains('err')) || (err ? box.firstChild : null);
+    if (!old) break;
+    old.remove();
+  }
   if (!err) setTimeout(() => t.remove(), kind === 'warn' ? Math.max(ms, 8000) : ms);
 }
 // The update: the README's one command in its long form, get.sh from GitHub itself (v1.41.0),
@@ -1699,7 +1704,7 @@ const noticeKind = b => NOTICE_RANK.find(k => b.classList.contains(k)) || 'info'
 function renderNotices(){
   const box = $('notices'), bar = $('notice'); if (!box) return;
   const all = [...$('banners').children];
-  const top = all.slice().sort((a, b) => NOTICE_RANK.indexOf(noticeKind(a)) - NOTICE_RANK.indexOf(noticeKind(b)))[0];
+  const ranked = all.slice().sort((a, b) => NOTICE_RANK.indexOf(noticeKind(a)) - NOTICE_RANK.indexOf(noticeKind(b))), top = ranked[0];
   if (!top) setNotices(false);
   NOTICE_RANK.forEach(k => box.classList.toggle(k, !!top && noticeKind(top) === k));
   box.classList.toggle('quiet', !top); bar.disabled = !top;
@@ -1708,7 +1713,8 @@ function renderNotices(){
   setText('notice-strong', strong); setText('notice-sub', top ? top.querySelector('.t').textContent : boxName() || '');
   setText('notice-n', all.length > 1 ? `${all.length} notices` : all.length ? 'Read' : '');
   bar.setAttribute('aria-label', top ? `${strong} ${all.length > 1 ? all.length + ' notices' : 'One notice'}: read ${all.length > 1 ? 'them' : 'it'}` : strong);
-  setText('notice-say', top ? strong : '');
+  // a reader is told of each, the gravest first: one that came under it was never said (review of v1.60.0)
+  setText('notice-say', ranked.map(b => b.querySelector('b').textContent.trim()).join(' '));
 }
 function setNotices(open){
   const was = $('notices').classList.contains('open'); if (was === open) return;

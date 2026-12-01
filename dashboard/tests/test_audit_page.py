@@ -40,6 +40,17 @@ class AnErrorStaysUntilItIsClosed(unittest.TestCase):
         self.assertFalse(r["closed"])
 
 
+    def test_what_is_said_next_to_four_errors_is_seen(self):
+        # it was the one put out to make room, so nothing but errors was seen until one was closed (review of v1.60.0)
+        r = run(self, r"""
+        const left = () => [...$('toasts').children].map(t => t.textContent);
+        ['a', 'b', 'c', 'd'].forEach(w => toast(w, 'err'));
+        toast('Recorded', 'ok'); const said = left(); toast('refused', 'warn'); const next = left();
+        await __advance(9000); const gone = left(); toast('e', 'err'); report([said, next, gone, left()]);
+        """)
+        self.assertEqual(r, [["a", "b", "c", "d", "Recorded"], ["a", "b", "c", "d", "refused"], ["a", "b", "c", "d"], ["b", "c", "d", "e"]])
+
+
 class TheDiskTileSaysTheTightest(unittest.TestCase):
     """Now said 128 GiB free of the home while the disk of the models had 2 left (audit of 2026-11-30)."""
 
@@ -50,6 +61,18 @@ class TheDiskTileSaysTheTightest(unittest.TestCase):
         report([tile({home: d(128, 915), docker: d(128, 915)}), tile({home: d(128, 915), docker: d(128, 915), models: d(2, 1877)}), tile({home: d(20, 915), models: d(900, 1877)})]);
         """)
         self.assertEqual(r, [["128 GiB", "of 915 GiB", "vital"], ["2 GiB", "of 1877 GiB, models", "vital warn"], ["20 GiB", "of 915 GiB, home", "vital warn"]])
+
+    def test_two_disks_of_one_size_are_two_and_the_machine_view_names_the_models_own(self):
+        # the tile warned of the models' disk, and the view of the disks had the two others, both green (review of v1.60.0)
+        r = run(self, r"""
+        const G = GIB, d = (free, total) => ({free: free * G, total: total * G});
+        const put = disks => { feed({machine: {cpu_pct: {cpu: 1}, load: [1], mem: {}, disks}});
+          return [$('vt-disk').children[2].textContent, $('dk-models-lab').hidden, $('dk-models').hidden, $('dk-models').textContent]; };
+        report([put({home: d(128, 915), docker: d(128, 915)}), put({home: d(128, 915), docker: d(128, 915), models: d(2, 915)})]);
+        """)
+        self.assertEqual(r[0], ["of 915 GiB", True, True, ""])
+        self.assertEqual(r[1][:3], ["of 915 GiB, models", False, False])
+        self.assertRegex(r[1][3], r"^2(\.0)? GiB free of 915(\.0)? GiB$")
 
 
 if __name__ == "__main__":

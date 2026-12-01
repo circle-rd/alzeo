@@ -1337,7 +1337,7 @@ body.agentmax .view{animation:none}
   .lane-acts{display:flex; flex-wrap:wrap; gap:var(--s-2)}
   .lane-acts > .btn:not([hidden]){flex:1 1 0; min-width:calc(100% - 100px); text-align:center}
   .lane-acts > .l-more:not([hidden]){flex:none; min-width:84px}
-  .lane-panel:not(.open) .lane-acts > :is(.l-start, .l-logs):not([hidden]){display:none}
+  .lane-panel:not(.open, .broken) .lane-acts > :is(.l-start, .l-logs):not([hidden]){display:none}   /* the way out of a failure stays in sight */
   .lane-acts > :is(.l-start, .l-boot, .l-logs):not([hidden]){order:9}
   .btn-row:not(.lane-acts) .btn{white-space:normal; max-width:100%; text-align:center; padding-block:var(--s-2)}
   .sheet{padding:var(--s-5)}

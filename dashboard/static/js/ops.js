@@ -282,6 +282,9 @@ on('machine', d => {
   const dk = d.disks || {};
   setText('dk-home', dk.home ? fmtGiB(dk.home.free) + ' free of ' + fmtGiB(dk.home.total) : 'n/a');
   setText('dk-docker', dk.docker ? fmtGiB(dk.docker.free) + ' free of ' + fmtGiB(dk.docker.total) : 'n/a');
+  // the models' own disk, where they have one: the tile of Now warned of it, and nothing here said which (review of v1.60.0)
+  ['dk-models-lab', 'dk-models'].forEach(id => show(id, !!dk.models));
+  if (dk.models) setText('dk-models', fmtGiB(dk.models.free) + ' free of ' + fmtGiB(dk.models.total));
 });
 // On the Kolibri lane the pool guard cannot act: vLLM has no route that flushes its cache, and it
 // read "armed" there (review, 2026-10-14).

@@ -4185,6 +4185,18 @@ class TheTranscriptionTab(unittest.TestCase):
         self.assertIn("The microphone stopped by itself", r["said"])
         self.assertTrue(r["now"])
 
+    def test_a_file_refused_is_the_last_one_asked_for_too(self):
+        # what was on its way came in the place of a file refused, and a microphone asked for recorded (review of v1.60.0)
+        r = run(self, self.LANE_UP + self.MIC + r"""
+        const out = [];
+        for (const bad of [{name: 'call.m4a', size: 10, type: 'audio/mp4'}, {name: 'long.wav', size: TR_MAX_AUDIO + 1, type: 'audio/wav'}]){
+          await pick('slow.wav', false); trPickFiles([bad]); await __advance(50); await __settle(); out.push(held());
+          const q = await ask(); trPickFiles([bad]); q.allow(); await __settle(); out.push([open, !!TRS.recording]);
+        }
+        report(out);
+        """)
+        self.assertEqual(r, [None, [0, False], None, [0, False]])
+
     def test_the_audio_in_hand_is_the_last_one_asked_for(self):
         # a long recording still being encoded took the place of the file chosen, or of the recording made, since
         r = run(self, self.LANE_UP + self.MIC + r"""

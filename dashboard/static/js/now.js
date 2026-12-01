@@ -494,7 +494,7 @@ function renderVitals(){
   // Now said 128 GiB free of the home while the disk of the models had 2 left (audit, 2026-11-30)
   const line = x => Math.min(60 * GIB, x.total * .2);
   const [dkName, dk] = Object.entries(m.disks || {}).filter(([, x]) => x && x.total).sort((a, b) => a[1].free / line(a[1]) - b[1].free / line(b[1]))[0] || [];
-  const alone = dk && !Object.values(m.disks).some(x => x && x.total !== dk.total);
+  const alone = dk && !Object.values(m.disks).some(x => x && (x.total !== dk.total || Math.abs(x.free - dk.free) > GIB));   // two of one size are two
   const diskRatio = dk && dk.total ? dk.free / dk.total : null;
   // a small volume is not a full one: the warning line follows the smaller of the 60 GiB the box
   // has always watched and a fifth of the volume, so a 31 GiB container with 28 GiB free stays green

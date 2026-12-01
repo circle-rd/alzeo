@@ -56,10 +56,23 @@ class OneLineOfNotices(unittest.TestCase):
         """)
         self.assertEqual((r["quiet"]["cls"], r["quiet"]["strong"], r["quiet"]["off"], r["quiet"]["said"]), ("notices quiet", "Nothing to report.", True, ""))
         self.assertIn("err", r["three"]["cls"].split())
-        self.assertEqual((r["three"]["strong"], r["three"]["n"], r["three"]["said"]), ("Qwen3.8 27B is wedged.", "3 notices", "Qwen3.8 27B is wedged."))
+        self.assertEqual((r["three"]["strong"], r["three"]["n"]), ("Qwen3.8 27B is wedged.", "3 notices"))
+        self.assertTrue(r["three"]["said"].startswith("Qwen3.8 27B is wedged. "), r["three"]["said"])
         self.assertEqual((r["three"]["open"], r["opened"]["open"]), ("false", "true"))
         self.assertEqual(r["closed"], {"open": "false", "focus": True})
         self.assertEqual((r["after"]["cls"], r["after"]["open"]), ("notices quiet", "false"), "nothing left to read: it closes")
+
+    def test_one_that_comes_under_the_gravest_is_said_too(self):
+        # the line kept the gravest's words alone, and a reader was told nothing of any other (review of v1.60.0)
+        r = run(self, r"""
+        const W = {'qwen38-sglang.service': eng('wedged')}, said = () => txt('notice-say');
+        feed({config: CONFIG, units: UNITS, lifecycle: life(W)}); const one = said();
+        feed({update: {behind: true, latest: 'v9', installed: 'v8', stale_code: ['x.js']}, lifecycle: life(W)}); const more = said();
+        report({one, more, live: $('notice-say').getAttribute('aria-live')});
+        """)
+        self.assertTrue(r["one"])
+        self.assertTrue(r["more"].startswith(r["one"]) and len(r["more"]) > len(r["one"]), r)
+        self.assertEqual(r["live"], "polite")
 
     def test_the_notices_lie_over_the_page_and_not_in_its_flow(self):
         rules = {s: d.replace(" ", "") for s, m, d in css_rules() if not m}
@@ -102,6 +115,15 @@ class ALanesCardIsShort(unittest.TestCase):
         self.assertEqual(r["voice"], {"lanes": ["transcribe"], "speech": True})
         self.assertEqual(r["here"], {"kolibri": False, "n": 16, "lab": "Installed only, 17 of 18"})
         self.assertEqual((r["jump"], r["back"], r["focus"]), ("To Qwen3.8 27B", 17, True))
+
+
+class TheWayOutOfAFailureStaysInSight(unittest.TestCase):
+    def test_a_broken_lanes_card_keeps_start_and_its_journal_at_every_width(self):
+        # on a phone its card said to read the journal, then to start the unit, and showed neither button (review of v1.60.0)
+        put_away = [(s, m) for s, m, d in css_rules() if "display:none" in d.replace(" ", "") and ".lane-panel:not(" in s and (".l-start" in s or ".l-logs" in s)]
+        self.assertEqual(len(put_away), 2, put_away)
+        for selector, media in put_away:
+            self.assertIn(":not(.open, .broken)", selector, media)
 
 
 class AReadoutsWordsAreNoFigure(unittest.TestCase):
