@@ -195,6 +195,20 @@ tokens/s over 16 inputs of 512 tokens with 2.87 GiB at the container's peak, cos
 ONNX reference on ten texts, none null; candle on the safetensors alone ran 113 tokens/s with
 3.2 GiB. So the lane fetches the export too, and the cap stays the proof's, well above either peak.
 
+Proved on the reference box on 2026-12-01 (NVIDIA driver 595.99.02, the GPU clock capped at 2,000 MHz), this release installed from its
+branch by a plain `./install.sh` (1 min 41 s): the boot lane it found stopped stayed stopped and enabled, and the two embeddings lanes
+were put in stopped, with nothing downloaded for them. Their Loads from the cockpit answered in 13 s each, the image and the model
+here. Through the proxy, ten texts of pplx-embed came back at cosine 1.0 with the ONNX reference, none null, and Clipstral's texts and
+images at 0.99994 at least with what the published code gave; LiteLLM and OpenAI's SDK 2.x and 3.x read them, and no key is a 401. The
+27B was loaded beside them while both answered (92 probes of 92), the 8 real clients passed on it, and Claude Code interactive did its
+three turns (two requests of its session are refused with a 400, as in v1.59.1: the next version's). Stopped one by one, Clipstral's
+name was a 404 and the route the text engine's 400. Inkling 2 Mini with its new flags held 1,196,960 tokens, 99.8 % of each prompt came
+from its prefix cache from the second turn on, by both APIs and for four agents at once, with no error. Beside the 27B with the box held
+at 9.5 GiB available, both embeddings lanes were refused at the first try, the reason on their cards and the warning in their Load
+window, and both started once that memory came back. No banner and no script error on any view. The matrix, on this very tree: the 8
+clients on the six text lanes whose weights are on the box (the 27B, Inkling 2 Mini, Flash-Next FP4-Local and Unsloth GGUF, LFM2.5 and
+LFM3), 48 of 48, and an image on the image lane.
+
 ## v1.59.1 (2026-11-30): what the views promise, they do, a start that does not move is said, and an update leaves a box as it is
 
 **Keyframes to video works again (#76).** Since v1.35.1 every "Keyframes to video" call ended in the lane's 500, "material
