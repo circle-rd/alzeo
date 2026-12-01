@@ -4,8 +4,8 @@ Mistral's [Multimodal Embed 1B](https://huggingface.co/mistralai/Mistral-Multimo
 1.24B parameters, Apache-2.0, published on 2026-11-30) gives a text and an image vectors of one space of 1,024 dimensions,
 each of norm 1: the dot product of two of them says how near they are, whichever kind each is. A sentence finds the photos
 it describes, a photo the photos like it. This lane serves it on the CPU, on a port of its own (30030) and on 127.0.0.1
-alone, answering `/v1/embeddings`. It is a lane beside every lane, as the [embeddings lane](embed-lane.md) is: it never
-touches the GPU, its Load stops nothing, and nothing stops for it.
+alone, answering `/v1/embeddings`. It is a lane beside the others, as the [embeddings lane](embed-lane.md) is: it never touches
+the GPU and its Load stops nothing. Three lanes leave the box too little memory for it ([below](#memory-cores-and-rights)).
 
 Which of the two to ask: the embeddings lane's pplx-embed for text alone (documents, code, an index to search with words),
 this one when images are part of it. The model's card puts documents, OCR-heavy content and code out of its scope.
@@ -93,11 +93,16 @@ folder, not the Hugging Face cache beside it, whose root holds an account's toke
 `CLIPSTRAL_THREADS` and `CLIPSTRAL_PRODUCTS` are the pins of `install-clipstral.sh`; `CLIPSTRAL_PORT` moves its port, which the
 proxy and the cockpit read in its unit.
 
-Its memory is the box's, 4.6 to 5.0 GiB: a text lane loaded while it runs gets a smaller KV cache, and one loaded before it keeps
-its own. It starts with 12 GiB of memory available at least (its cap, rounded up, and the 3 GiB under which the cockpit and the
-proxy stop the generations that run), waits 30 s for them, then stays failed with the reason on its card and in its journal: the
-embeddings lane's page has [the measures of both](embed-lane.md#memory-capped-by-its-cgroup-pinned-to-the-a725-cores) beside three
-text lanes. Its cgroup's own peak, which counts the pages of the files it reads as well, was 7.6 GiB in that run, under its cap.
+Its memory is the box's, 4.6 to 5.0 GiB: a lane loaded while it runs gets a smaller KV cache, or leaves the box less. It starts with
+12 GiB of memory available at least (its cap, rounded up, and the 3 GiB under which the cockpit and the proxy stop the generations
+that run), waits 30 s for them, then stays failed with the reason on its card and in its journal. It does not start beside the flash
+lane, Nemotron 3.5 Super VL or Kolibri-1 in FP8, which leave the box 6.9 to 10.9 GiB under their longest prompts, nor while the box
+boots one of the last two, and their Load stops it first. The embeddings lane's page has [the measures of
+both](embed-lane.md#memory-capped-by-its-cgroup-pinned-to-the-a725-cores) beside three text lanes.
+
+Its own pages were 6.0 GiB at the most, with eight clients at once and four photos of 12 megapixels each. Started with its model out
+of the page cache, its cgroup counts the 2.6 GiB of the file it reads as well and goes to its cap, where the kernel takes those pages
+back: no request failed (measured on 2026-12-01).
 
 ## Measured on the box
 

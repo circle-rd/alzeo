@@ -251,8 +251,9 @@ class ItsState(Base):
         the reason and the way out: the collector asks the journal of that run, as for an engine lane."""
         self.install_unit()
         self.addCleanup(self.unit.unlink, missing_ok=True)
-        line = ("preflight: qwen38-embed.service lacks room: this box has 9 GiB of memory available and this lane starts with 11 GiB at "
-                "least (its cap, and the 3 GiB under which generations are stopped): stop the lane that serves, or load one that leaves the box more")
+        line = ("preflight: qwen38-embed.service lacks room: the box had 9 GiB of memory available and this lane starts with 11 GiB at least "
+                "(its cap, and the 3 GiB under which generations are stopped): stop the lane that serves or load one that leaves the box "
+                "more, then start this one again")
         asked = []
 
         def run(argv, **kw):
@@ -263,11 +264,11 @@ class ItsState(Base):
                 return line + "\n"
             return ""
         self.ck.run = run
-        for self.active, lacks in (("failed", line.split(" lacks room: ")[1]), ("inactive", None)):
+        for self.active, room in (("failed", line.split(" lacks room: ")[1]), ("inactive", None)):
             asked.clear()
             d = self.ck.collect_lifecycle()
             e = d.get("data", d)["engines"][U]
-            self.assertEqual((e["lacks"], bool(asked)), (lacks, lacks is not None), self.active)
+            self.assertEqual((e["room"], e["lacks"], bool(asked)), (room, None, room is not None), self.active)
 
     def test_it_wears_none_of_the_text_belts_and_blocks_no_lane(self):
         ck = self.ck
@@ -365,25 +366,62 @@ class ItsLoadStopsNothing(unittest.TestCase):
         self.assertTrue(r["open"], r)
         self.assertEqual(r["warns"], "", r)
 
-    def warned(self, target, avail, engines, room_for="mem"):
-        """The warnings of a Load's window, MemAvailable and the lanes that run given."""
+    def warned(self, target, avail, engines, boot=None, owed=None):
+        """A Load's window, MemAvailable, the lanes that run and the boot lane given: its warnings and its steps. engines: each
+        unit's state, or its state and the target its unit serves."""
         return pagejs.run(self, HELPERS + r"""
         const a = %s, units = JSON.parse(JSON.stringify(UNITS.units)), engines = {};
-        for (const [u, s] of Object.entries(a.engines)){ engines[u] = eng(s, BESIDE_UNITS.has(u) ? {kind: 'embed'} : {}); units[u] = {active: s === 'ready' ? 'active' : 'inactive', enabled: 'disabled'}; }
-        feed({config: CONFIG, units: {units}, lifecycle: life(engines), lanes_ready: {embeddings: true, clipstral: true, '27b': true, flash: true, kolibri: true},
+        if (a.boot) for (const u of Object.keys(units)) units[u].enabled = 'disabled';
+        for (const [u, x] of Object.entries(a.engines)){
+          const [s, target] = Array.isArray(x) ? x : [x, null];
+          engines[u] = eng(s, Object.assign(BESIDE_UNITS.has(u) ? {kind: 'embed'} : {}, target ? {target} : {}));
+          units[u] = {active: s === 'ready' ? 'active' : 'inactive', enabled: a.boot === u ? 'enabled' : 'disabled'};
+        }
+        feed({config: CONFIG, units: {units}, lifecycle: life(engines), update: a.owed ? {stale_engines: {[a.owed]: 'Its unit changed'}} : {},
+              lanes_ready: {embeddings: true, clipstral: true, '27b': true, flash: true, kolibri: true, 'nemotron-super': true},
               machine: {mem: {MemTotal: 121.6 * GIB, MemAvailable: a.avail * GIB, Cached: 2 * GIB, SwapTotal: 0, SwapFree: 0}, disks: {}, net: {}}});
         askJourney(a.target);
-        report({warns: [...$('sh-warns').children].map(p => p.textContent), open: !$('scrim').hidden, steps: [...$('sh-journey').children].length});
-        """ % json.dumps({"target": target, "avail": avail, "engines": engines}))
+        report({warns: $('sh-warns').hidden ? [] : [...$('sh-warns').children].map(p => p.textContent), open: !$('scrim').hidden,
+                steps: [...$('sh-journey').children].map(li => li.textContent)});
+        """ % json.dumps({"target": target, "avail": avail, "engines": engines, "boot": boot, "owed": owed}))
 
     def test_its_load_says_before_the_click_that_its_start_would_be_refused(self):
         for target, unit, room in (("embeddings", "qwen38-embed.service", 11), ("clipstral", "qwen38-clipstral.service", 12)):
             beside = {"qwen38-sglang.service": "ready", unit: "stopped"}
-            r = self.warned(target, room - 0.2, beside)
+            r = self.warned(target, room - 0.03, beside)
             self.assertTrue(r["open"], r)
             self.assertEqual(len(r["warns"]), 1, r)
-            self.assertIn(f"The box has {room - 0.2:.1f} GiB of memory available and this lane starts with {room} GiB at least", r["warns"][0])
+            # the reading is cut, not rounded: 10.97 read "has 11.0 GiB ... starts with 11 GiB at least" (review of v1.60.0)
+            self.assertIn(f"The box has {room - 0.1:.1f} GiB of memory available and this lane starts with {room} GiB at least", r["warns"][0])
             self.assertEqual(self.warned(target, room + 0.2, beside)["warns"], [])
+
+    def test_a_restart_its_memory_would_not_come_back_from_is_said(self):
+        runs = {"qwen38-sglang.service": "ready", "qwen38-embed.service": "ready"}
+        r = self.warned("embeddings", 8, runs, boot="qwen38-embed.service", owed="qwen38-embed.service")
+        self.assertEqual(len(r["warns"]), 1, r)
+        self.assertIn("The box would have 10.9 GiB of memory available once it stops", r["warns"][0])
+        self.assertEqual(self.warned("embeddings", 8.3, runs, boot="qwen38-embed.service", owed="qwen38-embed.service")["warns"], [])
+
+    def test_beside_a_lane_that_leaves_the_box_little(self):
+        """What MemAvailable says while such a lane rests is not what its long prompts leave: the flash lane's 16.6 GiB let both
+        lanes start, with 1 left under its prompts (review of v1.60.0)."""
+        clip, embed = "qwen38-clipstral.service", "qwen38-embed.service"
+        for unit, target, name, little in (("qwen38-flash.service", "flash", "Qwen3.8 Flash-Next", "6.9"),
+                                           ("qwen38-nemotron-super.service", "nemotron-super", "Nemotron 3.5 Super VL", "9.1"),
+                                           ("qwen38-kolibri.service", "kolibri", "Kolibri-1", "10.9")):
+            r = self.warned("clipstral", 40, {unit: ["ready", target], clip: "stopped"}, boot=unit)
+            self.assertEqual(len(r["warns"]), 1, (unit, r))
+            self.assertIn(f"leaves the box as little as {little} GiB, and this lane holds 5: its start would be refused.", r["warns"][0])
+            self.assertIn(name, r["warns"][0])
+            # and while the box boots it, but for the flash lane, which sizes itself by what is left
+            r = self.warned("clipstral", 110, {unit: ["stopped", target], clip: "stopped"}, boot=unit)
+            self.assertEqual(len(r["warns"]), 0 if "flash" in unit else 1, (unit, r))
+        r = self.warned("embeddings", 16.6, {"qwen38-flash.service": ["ready", "flash"], embed: "stopped"})
+        self.assertIn("and this lane holds 2.9 of them: a long prompt there can come near the 3 GiB under which generations are stopped.", r["warns"][0])
+        for unit, target in (("qwen38-nemotron-super.service", "nemotron-super"), ("qwen38-kolibri.service", "kolibri"), ("qwen38-sglang.service", "stock")):
+            self.assertEqual(self.warned("embeddings", 40, {unit: ["ready", target], embed: "stopped"}, boot=unit)["warns"], [], unit)
+        for unit, target in (("qwen38-kolibri.service", "kolibri-nvfp4"), ("qwen38-sglang.service", "stock")):
+            self.assertEqual(self.warned("clipstral", 40, {unit: ["ready", target], clip: "stopped"}, boot=unit)["warns"], [], unit)
 
     def test_a_lane_loaded_while_they_run_is_told_what_they_keep(self):
         both = {"qwen38-sglang.service": "stopped", "qwen38-embed.service": "ready", "qwen38-clipstral.service": "ready"}
@@ -397,14 +435,48 @@ class ItsLoadStopsNothing(unittest.TestCase):
         self.assertEqual(self.warned("stock", 116, dict(one, **{"qwen38-embed.service": "stopped"}))["warns"], [])
         # beside a lane that leaves the box little by itself, the way is to stop them
         r = self.warned("flash", 108, {"qwen38-flash.service": "stopped", **both})
-        self.assertIn("This one leaves the box as little as 9.2 GiB by itself: stop them first.", r["warns"][0])
+        self.assertIn("This one leaves the box as little as 6.9 GiB by itself: stop them first.", r["warns"][0])
+        self.assertFalse([s for s in r["steps"] if "Stop Mistral" in s], "the flash lane sizes itself by what is left")
+
+    def test_a_lane_with_a_fixed_share_and_little_left_stops_the_clipstral_lane_first(self):
+        runs = {"qwen38-embed.service": "ready", "qwen38-clipstral.service": "ready"}
+        for unit, target, stops in (("qwen38-nemotron-super.service", "nemotron-super", True), ("qwen38-kolibri.service", "kolibri", True),
+                                    ("qwen38-kolibri.service", "kolibri-nvfp4", False), ("qwen38-sglang.service", "stock", False)):
+            r = self.warned(target, 108, {unit: ["stopped", target], **runs})
+            at = [i for i, s in enumerate(r["steps"]) if "systemctl stop qwen38-clipstral.service" in s]
+            self.assertEqual(bool(at), stops, (target, r["steps"]))
+            if stops:
+                self.assertIn(f"systemctl start {unit}", r["steps"][at[0] + 1])
+                self.assertIn("pplx-embed v1 0.6B runs on the CPU and keeps its memory", r["warns"][0])
+            self.assertFalse([s for s in r["steps"] if "systemctl stop qwen38-embed.service" in s], r["steps"])
+        self.assertFalse([s for s in self.warned("nemotron-super", 112, {"qwen38-nemotron-super.service": ["stopped", "nemotron-super"],
+                                                                         "qwen38-clipstral.service": "stopped"})["steps"] if "clipstral" in s])
 
     def test_what_the_window_says_of_those_lanes_is_what_their_pages_give(self):
-        for page, said in (("flash-local-lane.md", "| free memory in service, MemAvailable | 9.2 to 12.1 GiB |"),
+        for page, said in (("flash-lane.md", "(MemAvailable sampled throughout, floor 6.9 GiB)"),
                            ("nemotron-super-lane.md", "| MemAvailable, lowest seen | 9.1 GiB "), ("kolibri-lane.md", "| MemAvailable, lowest seen | 10.9 GiB |")):
             self.assertIn(said, (REPO / "docs" / page).read_text(), page)
         js = (REPO / "dashboard" / "static" / "js" / "base.js").read_text()
-        self.assertIn("({[UFLASH]: 9.2, [NEMOTRON_SUPER_UNIT]: 9.1})[unit] || (target === 'kolibri' ? 10.9 : 0)", js)
+        self.assertIn("({[UFLASH]: 6.9, [NEMOTRON_SUPER_UNIT]: 9.1})[unit] || (unit === KOLIBRI_UNIT && target === 'kolibri' ? 10.9 : 0)", js)
+
+    def test_a_start_the_box_had_too_little_memory_for_says_that(self):
+        """Its card and its bay read "cannot start: a file is missing", the word of another refusal (review of v1.60.0). And a lane
+        beside whose model is missing is said whichever lane serves: that banner waited until none did."""
+        why = "the box had 9 GiB of memory available and this lane starts with 11 GiB at least"
+        r = pagejs.run(self, HELPERS + r"""
+        const units = JSON.parse(JSON.stringify(UNITS.units)), seen = {};
+        for (const k of ['room', 'lacks']){
+          feed({config: CONFIG, units: {units}, lifecycle: life({'qwen38-sglang.service': eng('ready'), 'qwen38-embed.service': eng('failed', {kind: 'embed', [k]: %s})})});
+          showView('lanes');
+          seen[k] = {label: stateLabel(engines()['qwen38-embed.service']), card: LCARDS.get('qwen38-embed.service').why.textContent, banners: txt('banners')};
+        }
+        report(seen);
+        """ % json.dumps(why))
+        self.assertEqual(r["room"]["label"], "not started: too little memory")
+        self.assertEqual(r["room"]["card"], why[0].upper() + why[1:] + ".")
+        self.assertNotIn("pplx-embed", r["room"]["banners"])
+        self.assertEqual(r["lacks"]["label"], "cannot start: a file is missing")
+        self.assertIn("pplx-embed v1 0.6B cannot start: a file it reads is missing.", r["lacks"]["banners"])
 
     def test_prepared_its_load_enables_and_starts_only(self):
         r = self.journey(True)

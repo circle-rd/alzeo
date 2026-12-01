@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.60.0 (2026-12-01): embeddings on the CPU beside every lane, of texts (pplx-embed) and of images too (Mistral's Multimodal Embed 1B), and a cockpit that stays still
+## v1.60.0 (2026-12-01): embeddings on the CPU beside the lane that serves, of texts (pplx-embed) and of images too (Mistral's Multimodal Embed 1B), and a cockpit that stays still
 
 Embeddings arrive as two lanes of their own, for indexing beside whichever lane serves: one more
 route, `/v1/embeddings`, on the proxy's port and with the box's key. x42en asked for the first in
@@ -10,7 +10,7 @@ as every lane, decision 1564). Mistral published its Multimodal Embed 1B, which 
 in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
 
 - **Texts and images in one space: Mistral's Multimodal Embed 1B** (codename Clipstral, 1.24B, Apache-2.0), on
-  127.0.0.1:30030, the second lane beside every lane: a sentence finds the photos it describes. The request is the one
+  127.0.0.1:30030, the second of the two: a sentence finds the photos it describes. The request is the one
   of Mistral's own embeddings API, texts and images mixed, the images in base64 inside it (PNG, JPEG, WebP, GIF), and a
   `data:` URL given as a string is an image too, for OpenAI's SDK and LiteLLM. Through the proxy it is asked by its name
   (v6.66), and a request that names it while it is stopped is a 404, never another model's vectors. Documents, OCR and code
@@ -33,14 +33,14 @@ in one space, on 2026-11-30: it is the second (decisions 1624, 1629 and 1630).
   decoded, 50 million pixels at most, and its decoder gets its pixels' part alone.
 - **Their memory is the box's: it is said, and guarded** (found by the version's proof on the reference box, 2026-12-01). A GB10 has
   one memory, and an SGLang lane sizes its KV cache by what is free when it starts: the 27B got 895,242 tokens loaded alone and
-  771,373 loaded while the two ran; started after it, they leave it its whole pool and take 7.7 GiB of the 21.3 the box kept. A
-  start therefore asks for the memory it can take and the 3 GiB under which generations are stopped (11 GiB available for pplx-embed,
-  12 for Clipstral), waits 30 s for what a lane that stops hands back, then stays failed with the reason on its card: nothing held
-  it back beside a lane that leaves the box 9 GiB, and a GB10 whose memory runs out freezes whole. The Load windows say before the
-  click that a start would be refused, and what the two keep from a lane loaded while they run. Beside FP4-Local, the two of them
-  indexing, seven agents and a prompt of 153,234 tokens left the box 8.5 GiB at its lowest, and 7.2 beside the Unsloth GGUF, with
-  no error (docs/embed-lane.md; `tests/test_embed_lane.py`, `tests/test_clipstral_lane.py` and `dashboard/tests/test_embed_cockpit.py`
-  fail on the code before).
+  771,373 loaded while the two ran; started after it, they leave it its whole pool and take 7.7 GiB of the 21.3 the box kept. Beside
+  FP4-Local, the two of them indexing, seven agents and a prompt of 153,234 tokens left the box 8.5 GiB at its lowest, and 7.2 beside
+  the Unsloth GGUF, with no error. Nothing held a start back beside a lane that leaves less, and a GB10 whose memory runs out freezes
+  whole: the head of each unit now asks for the memory its start takes and the 3 GiB under which generations are stopped (11 GiB
+  available for pplx-embed, 12 for Clipstral), waits 30 s for what a lane that stops hands back, then stays failed with the reason on
+  its card. Clipstral does not start beside the flash lane, Super VL or Kolibri-1 FP8, which leave the box 6.9 to 10.9 GiB under their
+  longest prompts, and the Load of the last two stops it first. The Load windows say all of it before the click (docs/embed-lane.md;
+  `tests/test_embed_lane.py`, `tests/test_clipstral_lane.py` and `dashboard/tests/test_embed_cockpit.py` fail on the code before).
 - **The first lane: texts.** `pplx-embed-v1-0.6b` (MIT): 0.6B in float32, mean pooling, 1024 dimensions,
   normalized floats in the OpenAI shape. Served by Hugging Face's text-embeddings-inference 1.9.4
   (the arm64 CPU image, by its digest), whose ORT backend serves the model's ONNX export (its

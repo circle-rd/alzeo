@@ -83,9 +83,10 @@ const STATE_LABEL = {
 // the word for a lane, with what the start guard or a lost scheduler adds to its state: a lane
 // held by the guard read "starting", one it refused "failed" (engine-preflight.sh, issue #26),
 // a flash lane on a GPU outside its ATS mode is no matter of memory (issue #54), and neither is the
-// Qwen3.8 Flash-Next FP4-Local lane missing a file it reads (its unit's guard)
+// Qwen3.8 Flash-Next FP4-Local lane missing a file it reads (its unit's guard); a lane beside every lane whose start the box had
+// too little memory for says that
 const stateLabel = e => !e ? '' : startLevel(e) === 'still' ? 'barely moving' : e.held ? 'waiting for GPU memory' : e.refused ? 'not starting: GPU memory held'
-  : e.cannot ? 'cannot start on this GPU' : e.lacks ? 'cannot start: a file is missing' : e.zombie ? 'lost its scheduler' : e.state === 'failed' && e.crashed_serving ? 'restarting after a crash'
+  : e.cannot ? 'cannot start on this GPU' : e.lacks ? 'cannot start: a file is missing' : e.room ? 'not started: too little memory' : e.zombie ? 'lost its scheduler' : e.state === 'failed' && e.crashed_serving ? 'restarting after a crash'
   : (STATE_LABEL[e.state] || e.state);
 const sentence = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 const STATE_KIND = {ready: 'ok', degraded: 'warn', failed: 'err', stopped: '', stopping: 'warn', wedged: 'err', orphan: 'err'};
@@ -162,7 +163,7 @@ const LANE_META = {
   [TRANSCRIBE_UNIT]: {title: 'NVIDIA Nemotron Transcribe', kind: 'Speech to text, on its own port', desc: 'NVIDIA’s speech recognizer, 30B with 4B active, in GGUF Q8_0, served by llama.cpp on port 30036 with the box’s key: /v1/audio/transcriptions and /v1/realtime. Measured on this box: French WER 2.76 %, English 0.40 %, about ten times faster than real time.', view: 'transcribe', lane: 'transcribe', maker: 'nvidia'},
 
   [EMBED_UNIT]: {title: 'pplx-embed v1 0.6B', kind: 'Embeddings, on the CPU beside every lane', desc: 'Perplexity’s embeddings model (MIT), 0.6B in float32 with mean pooling, served by Hugging Face’s TEI on the CPU on a port of its own: /v1/embeddings, 1024 dimensions, through the proxy with the box’s key or on that port on the box. It runs beside whichever lane serves and stops nothing.', view: 'lanes', lane: 'embeddings', maker: 'perplexity'},
-  [CLIPSTRAL_UNIT]: {title: 'Mistral Multimodal Embed 1B', kind: 'Embeddings of texts and images, on the CPU beside every lane', desc: 'Mistral’s Clipstral (Apache-2.0), 1.24B: texts and images in one space of 1024 dimensions, so that a text finds the images it describes. Served by this project’s own server on the CPU on a port of its own: /v1/embeddings in the shape of Mistral’s API, through the proxy with the box’s key and this model’s name, or on that port on the box. It runs beside whichever lane serves and stops nothing.', view: 'lanes', lane: 'clipstral', maker: 'mistral'}};
+  [CLIPSTRAL_UNIT]: {title: 'Mistral Multimodal Embed 1B', kind: 'Embeddings of texts and images, on the CPU beside the others', desc: 'Mistral’s Clipstral (Apache-2.0), 1.24B: texts and images in one space of 1024 dimensions, so that a text finds the images it describes. Served by this project’s own server on the CPU on a port of its own: /v1/embeddings in the shape of Mistral’s API, through the proxy with the box’s key and this model’s name, or on that port on the box. It stops nothing, and runs beside every lane but Flash-Next, Nemotron 3.5 Super VL and Kolibri-1 FP8, which leave the box too little memory.', view: 'lanes', lane: 'clipstral', maker: 'mistral'}};
 // a lane's maker's mark, as an image the stylesheet sizes (the marks belong to their owners, img/logos/NOTICE.md)
 function makerMark(unit, cls = 'mark'){
   const box = el('span', cls); box.setAttribute('aria-hidden', 'true');
@@ -1102,14 +1103,14 @@ function besideJourneySteps(unit){
       desc: `Its new unit replaces the one it served with${pend.length ? ', now that the box has what it lacked: ' + pend.join('; ') : ''}. Nothing restarts yet.`});
   if ((F.units[unit] || {}).enabled !== 'enabled')
     steps.push({name: 'unit', params: {verb: 'enable', unit}, title: `Enable ${LANE_NAME[unit]} at boot`,
-      desc: 'It runs beside every lane, so this changes nothing else: no unit stops, no boot lane moves.'});
+      desc: 'It runs beside every lane: no unit stops and no boot lane moves.'});
   const up = !!e && !UNIT_DOWN.has(e.state);
   if (up && (pend || updateOwed(unit)))
     steps.push({name: 'unit', params: {verb: 'restart', unit}, title: `Restart ${LANE_NAME[unit]} on what the update installed`,
       desc: `It answers again in about ${READY_DEFAULT[unit]} s; an embedding it is computing then is cut, and the lane that serves is not touched.`});
   else if (!up)
     steps.push({name: 'unit', params: {verb: 'start', unit}, title: `Start ${LANE_NAME[unit]}`,
-      desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings. Its memory is the box's: a text lane loaded while it runs gets a smaller KV cache.`});
+      desc: `It answers in about ${READY_DEFAULT[unit]} s, on its own port and through the proxy's /v1/embeddings. Its memory is the box's: a lane loaded while it runs gets a smaller KV cache, or leaves the box less.`});
   return steps;
 }
 
@@ -1196,6 +1197,12 @@ function laneJourneySteps(target){
       desc: `It answers again in ${readyIn(unit)}.` + (isImageLane(unit) || unit === VIDEO_UNIT ? ' A generation in flight is lost.' : '')});
   else if (!serving || serving[0] !== unit)
     steps.push({name: 'unit', params: {verb: 'start', unit}, title: `Start ${LANE_NAME[unit]}`, desc: `It loads and answers in ${readyIn(unit)}.`});
+  // a lane whose share of the memory is fixed and which leaves the box too little for the Clipstral lane beside it: that one stops
+  // first, and does not start again while this one serves or boots (its unit's head)
+  const at = steps.findIndex(s => s.name === 'unit' && s.params.unit === unit && s.params.verb !== 'stop');
+  if (at >= 0 && unit !== UFLASH && LEAVES_LITTLE_GIB(unit, target) && besideUp(CLIPSTRAL_UNIT))
+    steps.splice(at, 0, {name: 'unit', params: {verb: 'stop', unit: CLIPSTRAL_UNIT}, title: `Stop ${LANE_NAME[CLIPSTRAL_UNIT]}`,
+      desc: `${LANE_NAME[unit]} leaves the box as little as ${LEAVES_LITTLE_GIB(unit, target)} GiB, and this lane holds ${BESIDE_HOLDS_GIB[CLIPSTRAL_UNIT]}: start it again once another lane serves.`});
   // a boot lane whose clients follow its window, started or restarted: they are set first, where its switch would be
   if (WINDOW_CLIENTS.has(unit) && !pointed && steps.length && steps[steps.length - 1].params.unit === unit)
     steps.splice(switchAt, 0, clientsStep(unit, target));
@@ -1217,19 +1224,33 @@ function updateOwed(unit){
   return why;
 }
 // The memory a Load takes from a box whose CPU and GPU share it, said before the first click. A lane beside every lane starts
-// with this much available at least, which its unit's head asks (EMBED_ROOM_GIB and CLIPSTRAL_ROOM_GIB in its installer). A lane
-// loaded while one runs gets what it leaves, and three leave the box too little by themselves: the least MemAvailable their own
-// pages give (docs/flash-local-lane.md, docs/nemotron-super-lane.md, docs/kolibri-lane.md for the FP8 one).
-const BESIDE_ROOM_GIB = {[EMBED_UNIT]: 11, [CLIPSTRAL_UNIT]: 12};
-const LEAVES_LITTLE_GIB = (unit, target) => ({[UFLASH]: 9.2, [NEMOTRON_SUPER_UNIT]: 9.1})[unit] || (target === 'kolibri' ? 10.9 : 0);
+// with this much available at least, which its unit's head asks (EMBED_ROOM_GIB and CLIPSTRAL_ROOM_GIB in its installer), and
+// holds that much (docs/embed-lane.md). A lane loaded while one runs gets what it leaves, and three leave the box too little by
+// themselves: the least MemAvailable their own pages give (docs/flash-lane.md, docs/nemotron-super-lane.md, docs/kolibri-lane.md
+// for the FP8 one). The Clipstral lane does not start beside one of them, nor while the box boots one whose share of the memory is
+// fixed (its unit's head).
+const BESIDE_ROOM_GIB = {[EMBED_UNIT]: 11, [CLIPSTRAL_UNIT]: 12}, BESIDE_HOLDS_GIB = {[EMBED_UNIT]: 2.9, [CLIPSTRAL_UNIT]: 5};
+const LEAVES_LITTLE_GIB = (unit, target) => ({[UFLASH]: 6.9, [NEMOTRON_SUPER_UNIT]: 9.1})[unit] || (unit === KOLIBRI_UNIT && target === 'kolibri' ? 10.9 : 0);
+const leavesLittle = u => LEAVES_LITTLE_GIB(u, laneTarget(u));
+const besideUp = u => { const e = engines()[u]; return !!e && !UNIT_DOWN.has(e.state); };
+function tightLane(){
+  const s = servingEngine(), b = bootUnit();
+  return s && leavesLittle(s[0]) ? s[0] : b && b !== UFLASH && leavesLittle(b) ? b : null;
+}
 function roomWarns(unit, target, steps){
   const does = verbs => steps.some(s => s.name === 'unit' && s.params.unit === unit && verbs.includes(s.params.verb));
   if (BESIDE_UNITS.has(unit)){
-    const avail = ((F.machine || {}).mem || {}).MemAvailable, room = BESIDE_ROOM_GIB[unit];
-    return !does(['start']) || avail == null || avail >= room * GIB ? []
-      : [`The box has ${fmtGiB(avail)} of memory available and this lane starts with ${room} GiB at least: its start would be refused. Stop the lane that serves first, or load one that leaves the box more.`];
+    const starts = does(['start']), again = does(['restart']), out = [];
+    const tight = starts ? tightLane() : null, little = tight ? leavesLittle(tight) : 0, holds = BESIDE_HOLDS_GIB[unit];
+    if (tight && unit === CLIPSTRAL_UNIT) out.push(`${LANE_NAME[tight]} leaves the box as little as ${little} GiB, and this lane holds ${holds}: its start would be refused. Load another lane first.`);
+    else if (tight && little - holds < 5) out.push(`${LANE_NAME[tight]} leaves the box as little as ${little} GiB, and this lane holds ${holds} of them: a long prompt there can come near the 3 GiB under which generations are stopped.`);
+    const avail = ((F.machine || {}).mem || {}).MemAvailable, room = BESIDE_ROOM_GIB[unit], has = avail == null ? null : avail / GIB + (again ? holds : 0);
+    if ((starts || again) && has != null && has < room)
+      out.push(`The box ${again ? 'would have' : 'has'} ${(Math.floor(has * 10) / 10).toFixed(1)} GiB of memory available${again ? ' once it stops' : ''} and this lane starts with ${room} GiB at least: its start would be refused. `
+        + 'Stop the lane that serves first, or load one that leaves the box more.');
+    return out;
   }
-  const up = [...BESIDE_UNITS].filter(u => { const e = engines()[u]; return e && !UNIT_DOWN.has(e.state); });
+  const up = [...BESIDE_UNITS].filter(u => besideUp(u) && !steps.some(s => s.name === 'unit' && s.params.unit === u && s.params.verb === 'stop'));
   if (!up.length || !does(['start', 'restart'])) return [];
   const many = up.length > 1, little = LEAVES_LITTLE_GIB(unit, target);
   return [`${up.map(u => LANE_NAME[u]).join(' and ')} run${many ? '' : 's'} on the CPU and keep${many ? '' : 's'} ${many ? 'their' : 'its'} memory: a lane loaded now gets a smaller KV cache, or leaves the box less. `
@@ -1542,7 +1563,10 @@ function renderBanners(state, errors){
     if (e.state === 'failed' && e.cannot) { if (!otherUp(n)) add('err', `${name} cannot start on this box.`, `${sentence(e.cannot)}. Load another lane from Lanes.`); }
     // a file the engine reads is missing (its checkpoint, a copy of its table): the unit exited 78
     // and stays failed, and its Load fetches the file again (its switch step, laneJourneySteps)
-    else if (e.state === 'failed' && e.lacks) { if (!otherUp(n)) add('err', `${name} cannot start: a file it reads is missing.`, `${sentence(e.lacks)}.`); }
+    // (a lane beside every lane starts whichever lane is up: that its model is missing is said all the same)
+    else if (e.state === 'failed' && e.lacks) { if (BESIDE_UNITS.has(n) || !otherUp(n)) add('err', `${name} cannot start: a file it reads is missing.`, `${sentence(e.lacks)}.`); }
+    // a start the box had too little memory for is refused, not broken: its card and its bay say it
+    else if (e.state === 'failed' && e.room) { /* nothing */ }
     else if (e.state === 'failed' && e.refused) add('err', `${name} is not starting.`, `${sentence(e.refused)}. ` + (e.restarting ? 'systemd checks again every 15 s and starts it once that memory is back; if nothing holds it, a reboot frees it.' : 'Start it again from Lanes once that memory is back; if nothing holds it, a reboot frees it.'));
     else if (e.state === 'failed' && e.restarting && e.crashed_serving) add('warn', `${name} stopped while it was serving and is starting again.`, 'systemd starts it again 15 s after it stops, and the lane comes back by itself. Its journal in Logs says why it stopped.');
     else if (e.state === 'failed' && e.restarting) add('err', `${name} keeps crashing.`, `It dies during startup and systemd relaunches it every 15 s${e.restarts ? ` (${e.restarts} so far)` : ''}. Stop it from Lanes to end the loop; its journal is in Logs.`);

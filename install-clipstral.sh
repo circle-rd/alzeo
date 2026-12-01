@@ -14,9 +14,10 @@
 #   ./install-clipstral.sh --stage FILE    the unit for the model in the cache, written to FILE
 #                                          with no sudo: the tests read what a Load will start
 #
-# WHY IT IS A LANE BESIDE EVERY LANE. Like the embeddings lane (install-embeddings.sh, whose shape
-# this one has): its engine never touches the GPU, so it runs beside whichever lane serves, with no
-# Conflicts= in its unit, and its Load from the cockpit stops nothing.
+# WHY IT IS A LANE BESIDE THE OTHERS. Like the embeddings lane (install-embeddings.sh, whose shape
+# this one has): its engine never touches the GPU, so it runs beside whichever lane serves, but the
+# three its unit's head names, which leave the box too little memory, with no Conflicts= in its unit,
+# and its Load from the cockpit stops nothing.
 #
 # WHY OUR OWN SERVER. No engine serves this model (TEI, vLLM and SGLang, read on 2026-12-01): its
 # repository ships its own Python, 935 lines, which transformers would run with
@@ -86,7 +87,9 @@ CLIPSTRAL_TOKENIZER="tokenizer.json=4cf03ba7a9f5527b5fb6f948b14d683a17a12e152ff9
 # The 27B lane's SGLang image (install.sh's IMAGE, by its digest), for its torch on the CPU.
 CLIPSTRAL_IMAGE="lmsysorg/sglang@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae"
 # CLIPSTRAL_MEMORY: the container's cgroup cap, --memory and --memory-swap equal: the highest its cgroup went, 6539 MiB
-#               (eight clients at once, four photos of 12 megapixels each, 2026-12-01), plus 2 GiB, rounded up to 512 MiB.
+#               (eight clients at once, four photos of 12 megapixels each, 2026-12-01), plus 2 GiB, rounded up to 512 MiB. That was
+#               with its model in the page cache: read from the disk, its file is counted too, and the kernel takes its pages back
+#               at the cap (its own were 6094 MiB at the most, the same work, no request failed).
 # CLIPSTRAL_CPUS, CLIPSTRAL_THREADS: the ten A725 cores (2.8 GHz, lscpu: 0-4 and 10-14), a thread on each, never the X925
 #               the text engines' busy threads run on.
 # CLIPSTRAL_PRODUCTS: how the matrices are multiplied, bf16 on the cores' bf16 instructions or fp32 (docs/clipstral-lane.md has
@@ -95,6 +98,8 @@ CLIPSTRAL_MEMORY=8704m
 # CLIPSTRAL_ROOM_GIB: what the box has to have available before the lane starts: its cap, rounded up, and the 3 GiB under
 # which the cockpit and the proxy stop the generations that run (install-embeddings.sh, EMBED_ROOM_GIB).
 CLIPSTRAL_ROOM_GIB=12
+# CLIPSTRAL_AGAIN_GIB: what a start of systemd's own asks, after a death: the 5 GiB the lane holds (docs/embed-lane.md) and the 3.
+CLIPSTRAL_AGAIN_GIB=8
 CLIPSTRAL_CPUS=0-4,10-14
 CLIPSTRAL_THREADS=10
 CLIPSTRAL_PRODUCTS=bf16
@@ -187,7 +192,7 @@ render_unit(){
       -e "s|__IMAGE__|$CLIPSTRAL_IMAGE|g" -e "s|__HF_CACHE__|$HF_CACHE|g" \
       -e "s|__CLIPSTRAL_MODEL__|$CLIPSTRAL_MODEL|g" -e "s|__CLIPSTRAL_MODEL_DASH__|${CLIPSTRAL_MODEL//\//--}|g" \
       -e "s|__CLIPSTRAL_REV__|$CLIPSTRAL_REV|g" -e "s|__CLIPSTRAL_PORT__|$PORT|g" \
-      -e "s|__CLIPSTRAL_MEMORY__|$CLIPSTRAL_MEMORY|g" -e "s|__CLIPSTRAL_ROOM_GIB__|$CLIPSTRAL_ROOM_GIB|g" -e "s|__CLIPSTRAL_CPUS__|$CLIPSTRAL_CPUS|g" \
+      -e "s|__CLIPSTRAL_MEMORY__|$CLIPSTRAL_MEMORY|g" -e "s|__CLIPSTRAL_ROOM_GIB__|$CLIPSTRAL_ROOM_GIB|g" -e "s|__CLIPSTRAL_AGAIN_GIB__|$CLIPSTRAL_AGAIN_GIB|g" -e "s|__CLIPSTRAL_CPUS__|$CLIPSTRAL_CPUS|g" \
       -e "s|__CLIPSTRAL_THREADS__|$CLIPSTRAL_THREADS|g" -e "s|__CLIPSTRAL_PRODUCTS__|$CLIPSTRAL_PRODUCTS|g" \
       -e "s|__CLIPSTRAL_CODE__|$CODE_DIR|g" \
       "$HERE/$UNIT.template" > "$1"

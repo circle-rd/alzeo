@@ -911,7 +911,7 @@ def parse_preflight(lines: list[str]) -> dict | None:
 
 # The flags preflight_flags may add, which the cockpit hands the page: one list, as the collector
 # copied them by hand and left "cannot" out (found on the reference box, 2026-10-19).
-GUARD_FLAGS = ("held", "refused", "cannot", "lacks")
+GUARD_FLAGS = ("held", "refused", "cannot", "lacks", "room")
 
 
 def preflight_flags(state: dict, *, unit_sub: str, preflight: dict | None) -> dict:
@@ -919,7 +919,8 @@ def preflight_flags(state: dict, *, unit_sub: str, preflight: dict | None) -> di
     waits (the unit runs its start step and nothing else), refused once it would not start
     (the unit failed, or waits for its next attempt), cannot when this GPU cannot start it
     (the unit failed and systemd does not start it again), lacks when a file the engine reads is
-    missing (failed too, until a Load fetches it) or when the box lacks the memory its start takes."""
+    missing (failed too, until a Load fetches it), room when the box had too little memory for its start (failed too, until
+    it is started again)."""
     if not preflight:
         return state
     out = dict(state)
@@ -929,8 +930,10 @@ def preflight_flags(state: dict, *, unit_sub: str, preflight: dict | None) -> di
         out["refused"] = preflight["reason"]
     elif preflight["verdict"] == "cannot start" and state.get("state") == "failed":
         out["cannot"] = preflight["reason"]
-    elif preflight["verdict"] in ("lacks its files", "lacks its model", "lacks room") and state.get("state") == "failed":
+    elif preflight["verdict"] in ("lacks its files", "lacks its model") and state.get("state") == "failed":
         out["lacks"] = preflight["reason"]
+    elif preflight["verdict"] == "lacks room" and state.get("state") == "failed":
+        out["room"] = preflight["reason"]
     return out
 
 

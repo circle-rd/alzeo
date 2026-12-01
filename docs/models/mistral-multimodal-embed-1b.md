@@ -4,9 +4,8 @@ Mistral's `Mistral-Multimodal-Embed-1B` (codename Clipstral, 1.24B parameters, p
 images vectors of one space of 1,024 dimensions: a sentence finds the photos it describes, a photo the photos like it. It is
 served by this repo's own server on the CPU, on a port of its own (30030) and on 127.0.0.1 alone, answering
 `/v1/embeddings` in the shape of Mistral's API. The proxy on :30001 relays the requests that name it with the box's key. It
-is a lane beside every lane: it never touches the GPU, its Load stops nothing, and nothing stops for it (its memory is the
-box's, and a text lane loaded after it gets a smaller KV cache: [embed-lane.md](../embed-lane.md)). Its licence is
-Apache-2.0.
+is a lane beside the others: it never touches the GPU and its Load stops nothing (its memory is the box's, and three lanes leave
+it too little: [embed-lane.md](../embed-lane.md)). Its licence is Apache-2.0.
 
 ## One command
 

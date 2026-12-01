@@ -89,18 +89,13 @@ a death at 32768) bounds one batch's tokens: an input longer than it is truncate
 `--auto-truncate`), which an indexing chunk rarely is. `EMBED_MEMORY`, `EMBED_CPUS` and
 `EMBED_MAX_BATCH_TOKENS` are the pins of `install-embeddings.sh`.
 
-**What it holds, a lane loaded after it does not get.** A GB10 has one memory for its CPU and its GPU, and a text lane sizes
+**What it holds, a lane loaded after it does not get.** A GB10 has one memory for its CPU and its GPU, and an SGLang lane sizes
 its KV cache by what is free when it starts. On the reference box, 2026-12-01: the 27B loaded alone got 895,242 tokens; loaded
 while this lane and the [Clipstral lane](clipstral-lane.md) ran, 771,373, 14 % fewer. Started after it, the two leave it its
 whole pool and take their memory from what is left (below). So load the text lane first when its context matters. Enabled at
 boot, these lanes are ready in 9 to 16 s, long before a text lane sizes its pool: expect the smaller one then. The cockpit fits
-opencode's limits to the pool a boot got. vLLM's and llama.cpp's lanes take their share whatever runs beside them, so it is the
-box that keeps less.
-
-**It starts with 11 GiB of memory available at least**, and the Clipstral lane with 12: its cap, rounded up, and the 3 GiB under
-which the cockpit and the proxy stop the generations that run. Its unit waits 30 s for that much, the time for a lane that stops
-to hand its memory back, then stays failed: its card and its journal give the reason, and its Load says it before the click. The
-cap bounds what its container grows to, not what its start takes, and a GB10 whose memory runs out freezes whole.
+opencode's limits to the pool a boot got. What a vLLM or a llama.cpp lane loaded after them gets was not measured: a smaller KV
+cache, or the box keeps less.
 
 What the box had left (MemAvailable), measured on 2026-12-01, the lanes started in this order:
 
@@ -110,9 +105,20 @@ What the box had left (MemAvailable), measured on 2026-12-01, the lanes started 
 | Qwen3.8 Flash-Next FP4-Local | 18.3 GiB | 15.4 GiB | 10.4 GiB | 8.5 GiB, all three at work: a prompt of 153,234 tokens, seven agents, the two indexing |
 | Qwen3.8 Flash-Next Unsloth GGUF | 19.4 GiB | 16.5 GiB | 11.9 GiB | 7.2 GiB, the same work |
 
-No request failed. So pplx-embed holds about 2.9 GiB and Clipstral 4.6 to 5.0. Three lanes leave the box too little for both by
-themselves: the flash lane (9.2 GiB at its lowest), Nemotron 3.5 Super VL (9.1) and Kolibri-1 in FP8 (10.9). The window of their
-Load says to stop the embeddings lanes first.
+No request failed. So pplx-embed holds about 2.9 GiB and Clipstral 4.6 to 5.0.
+
+**Its start asks for the memory it takes.** The cap bounds what its container grows to, not what its start takes from the lane that
+serves, and a GB10 whose memory runs out freezes whole. So the head of its unit asks for 11 GiB of memory available (its cap,
+rounded up, and the 3 GiB under which the cockpit and the proxy stop the generations that run), and the Clipstral lane's for 12. It
+waits 30 s, the time for a lane that stops to hand its memory back, then stays failed: its card and its journal give the reason, and
+its Load says it before the click. A start of systemd's own, after a death, asks for what the lane holds and the 3 GiB alone (6 and
+8 GiB).
+
+That reading is of one instant, and three lanes take more under their longest prompts than at rest: the flash lane leaves the box
+6.9 GiB at its lowest (and 16.6 at rest), Nemotron 3.5 Super VL 9.1, Kolibri-1 in FP8 10.9. Clipstral does not start beside one of
+them, nor while the box boots Super VL or Kolibri-1 FP8, whose share of the memory is fixed, and their Load stops it first; the
+flash lane sizes itself by what is left, so it can be loaded after. pplx-embed starts beside all three: it leaves Super VL's box 6.2
+GiB and Kolibri-1's 8.0, and the flash lane's 4.0, which its Load says.
 
 ## Measured on the box: the engine that serves (2026-11-24)
 

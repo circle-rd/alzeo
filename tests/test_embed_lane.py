@@ -166,12 +166,13 @@ class TheStagedUnit(unittest.TestCase):
         self.assertIn("RestartPreventExitStatus=78", unit)
         self.assertEqual([ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=") and "exit 78" in ln], [],
                          "the check is a start step, whose 78 systemd starts again every 10 s")
-        # it waits 90 s for a disk mounted late, then 78; with every file there the engine runs at once
+        # it waits 90 s for a disk mounted late, then a second for its word to reach the journal, then 78; with every file there the engine
+        # runs at once
         head = " ".join(pre.group(1).replace("\\\n", " ").split())
         files = re.search(r'for f in ([^;]+); do \[ -f', head).group(1).split()
         snap = pathlib.Path(re.search(r'snap="([^"]+)"', head).group(1))
         head = head.replace(str(snap), str(self.t / "snap")).replace("/proc/meminfo", str(self.meminfo(64)))
-        for have, rc, waits in (((), 78, 30), (files[:-1], 78, 30), (files, 0, 0)):
+        for have, rc, waits in (((), 78, 31), (files[:-1], 78, 31), (files, 0, 0)):
             shutil.rmtree(self.t / "snap", True)
             for f in have:
                 (self.t / "snap" / f).parent.mkdir(parents=True, exist_ok=True)
@@ -202,18 +203,29 @@ class TheStagedUnit(unittest.TestCase):
             (self.t / "snap" / f).write_text("x")
         head = head.replace(str(snap), str(self.t / "snap")).replace("/proc/meminfo", str(self.t / "meminfo"))
         room = int(PINS["EMBED_ROOM_GIB"])
-        waits = "sleep(){ echo waited; }; "
+        def restarts(n):
+            return f"systemctl(){{ [ \"$1 $2 $3\" = \"show -p NRestarts\" ] && echo {n}; }}; "
+        # systemd starts it again after a death with a smaller question: what the lane holds, and the 3 GiB. Asked the first
+        # start's, a lane that died on its cap beside a busy one stayed down; asked nothing, it took its part of a box that runs out
+        again = int(PINS["EMBED_AGAIN_GIB"])
+        self.assertEqual(again, 3 + 3)
+        for gib, rc in ((again, 0), (again - 0.1, 78)):
+            self.meminfo(gib)
+            r = subprocess.run(["bash", "-c", restarts(2) + "sleep(){ :; }; " + head + " exit 0"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, rc, (gib, r.stderr))
+        self.assertIn(f"this lane starts with {again} GiB at least", r.stderr)
+        waits = restarts(0) + "sleep(){ echo waited; }; "
         for gib, rc in ((room + 0.1, 0), (room, 0), (room - 0.1, 78), (1, 78)):
             self.meminfo(gib)
             r = subprocess.run(["bash", "-c", waits + head + " exit 0"], capture_output=True, text=True)
-            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, 10 if rc else 0), (gib, r.stderr))
+            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, 11 if rc else 0), (gib, r.stderr))
             if rc:
-                self.assertIn(f"preflight: qwen38-embed.service lacks room: this box has {int(gib)} GiB of memory available and "
+                self.assertIn(f"preflight: qwen38-embed.service lacks room: the box had {int(gib)} GiB of memory available and "
                               f"this lane starts with {room} GiB at least", r.stderr)
         # what a lane that stops hands back comes within the wait
         self.meminfo(1)
         back = f"sleep(){{ echo waited; printf 'MemTotal: 1 kB\\nMemAvailable: {(room + 20) * 1048576} kB\\n' > {self.t}/meminfo; }}; "
-        r = subprocess.run(["bash", "-c", back + head + " exit 0"], capture_output=True, text=True)
+        r = subprocess.run(["bash", "-c", restarts(0) + back + head + " exit 0"], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout.count("waited")), (0, 1), r.stderr)
         # a reading that does not come holds nothing back
         self.meminfo(1, line="MemElsewhere:   {} kB")

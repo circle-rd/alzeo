@@ -140,9 +140,10 @@ class ItsUnit(Staged):
         head = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", unit, re.S).group(1).replace("\\\n", " ")
         self.assertEqual([ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=") and "exit 78" in ln], [],
                          "the check is a start step, whose 78 systemd starts again every 10 s")
-        # it waits 90 s for a disk mounted late, then 78; with every file there the server runs at once
+        # it waits 90 s for a disk mounted late, then a second for its word to reach the journal, then 78; with every file there the server
+        # runs at once
         head = head.replace("/proc/meminfo", str(self.meminfo(64)))
-        for have, rc, waits in (((), 78, 30), (fetched[:1], 78, 30), (fetched, 0, 0)):
+        for have, rc, waits in (((), 78, 31), (fetched[:1], 78, 31), (fetched, 0, 0)):
             shutil.rmtree(self.hf, True)
             snap = pathlib.Path(m.group(1))
             snap.mkdir(parents=True)
@@ -169,16 +170,47 @@ class ItsUnit(Staged):
         head = re.search(r"ExecStart=/bin/bash -c '(.*?)exec /usr/bin/docker run ", unit, re.S).group(1).replace("\\\n", " ")
         self.assertNotIn("${", head, "systemd would read it as a variable of its own")
         self.assertNotIn("%", head, "systemd would read it as a specifier")
-        head = head.replace("/proc/meminfo", str(self.t / "meminfo"))
+        head = head.replace("/proc/meminfo", str(self.t / "meminfo")).replace("/etc/systemd/system/qwen38-kolibri.service", str(self.t / "kolibri"))
+        def fake(up=(), boot=(), n=0):
+            return (f"systemctl(){{ case \"$*\" in \"show -p NRestarts --value {UNIT}\") echo {n} ;; "
+                    + "".join(f"\"-q is-active {u}\") return 0 ;; " for u in up) + "".join(f"\"-q is-enabled {u}\") return 0 ;; " for u in boot)
+                    + "*) return 3 ;; esac; }; sleep(){ echo waited; }; ")
+
+        def starts(**kw):
+            r = subprocess.run(["bash", "-c", fake(**kw) + head + " exit 0"], capture_output=True, text=True)
+            return r.returncode, r.stdout.count("waited"), r.stderr
         for gib, rc in ((room + 0.1, 0), (room, 0), (room - 0.1, 78), (1, 78)):
             self.meminfo(gib)
-            r = subprocess.run(["bash", "-c", "sleep(){ echo waited; }; " + head + " exit 0"], capture_output=True, text=True)
-            self.assertEqual((r.returncode, r.stdout.count("waited")), (rc, 10 if rc else 0), (gib, r.stderr))
+            got, waited, said = starts()
+            self.assertEqual((got, waited), (rc, 11 if rc else 0), (gib, said))
             if rc:
-                self.assertIn(f"preflight: {UNIT} lacks room: this box has {int(gib)} GiB of memory available and this lane starts "
-                              f"with {room} GiB at least", r.stderr)
+                self.assertIn(f"preflight: {UNIT} lacks room: the box had {int(gib)} GiB of memory available and this lane starts "
+                              f"with {room} GiB at least", said)
+        # systemd starts it again after a death with a smaller question: what the lane holds, and the 3 GiB, beside any lane
+        again = int(PINS["CLIPSTRAL_AGAIN_GIB"])
+        self.assertEqual(again, 5 + 3)
+        for gib, rc in ((again, 0), (again - 0.1, 78)):
+            self.meminfo(gib)
+            self.assertEqual(starts(n=2, up=("qwen38-flash.service",))[0], rc, gib)
+        # three lanes leave the box 6.9 to 10.9 GiB under their longest prompts and more at rest, which is what MemAvailable says:
+        # beside the flash lane at rest (16.6 GiB) it started, and 1.9 were left under its prompts (review of v1.60.0)
+        self.meminfo(40)
+        flash, vl, kolibri, stock = ("qwen38-flash.service", "qwen38-nemotron-super.service", "qwen38-kolibri.service", "qwen38-sglang.service")
+        (self.t / "kolibri").write_text("  --gpu-memory-utilization 0.80 --max-num-seqs 16 \\\n")
+        for kw, unit in (({"up": (flash,)}, flash), ({"up": (vl,)}, vl), ({"up": (kolibri,)}, kolibri), ({"boot": (vl,)}, vl), ({"boot": (kolibri,)}, kolibri)):
+            got, waited, said = starts(**kw)
+            self.assertEqual((got, waited), (78, 1), kw)
+            self.assertIn(f"preflight: {UNIT} lacks room: {unit} leaves the box 6.9 to 10.9 GiB at its lowest, and this lane holds 5: ", said)
+        # beside any other lane, before the flash lane the box boots (it sizes itself by what is left), beside Kolibri-1 in NVFP4
+        for kw in ({"up": (stock,)}, {"boot": (flash,)}, {"boot": (stock,)}):
+            self.assertEqual(starts(**kw)[0], 0, kw)
+        (self.t / "kolibri").write_text("  --gpu-memory-utilization 0.55 --max-num-seqs 16 \\\n")
+        self.assertEqual(starts(up=(kolibri,), boot=(kolibri,))[0], 0)
+        self.assertIn('KOLIBRI_FP8_GMU="0.80"', (REPO / "install-kolibri.sh").read_text())
+        self.assertIn('KOLIBRI_NVFP4_GMU="0.55"', (REPO / "install-kolibri.sh").read_text())
         self.assertEqual(room, -(-int(PINS["CLIPSTRAL_MEMORY"].rstrip("m")) // 1024) + 3)
         self.assertIn(f"[CLIPSTRAL_UNIT]: {room}}}", (REPO / "dashboard/static/js/base.js").read_text().split("BESIDE_ROOM_GIB = ")[1][:60])
+        self.assertIn("BESIDE_HOLDS_GIB = {[EMBED_UNIT]: 2.9, [CLIPSTRAL_UNIT]: 5}", (REPO / "dashboard/static/js/base.js").read_text())
         self.assertIn(f"{room} GiB of memory available", " ".join((REPO / "docs/clipstral-lane.md").read_text().split()))
 
     def test_what_it_lacks_is_named_to_an_update_and_to_the_cockpit(self):

@@ -144,6 +144,8 @@ EMBED_MEMORY=7680m
 # would take what that lane's long prompts live on, and a GB10 whose memory runs out freezes whole: the unit's head refuses
 # it, with the reason (found by the proof of v1.60.0).
 EMBED_ROOM_GIB=11
+# EMBED_AGAIN_GIB: what a start of systemd's own asks, after a death: the 2.9 GiB the lane holds (docs/embed-lane.md) and the 3.
+EMBED_AGAIN_GIB=6
 EMBED_CPUS=0-4,10-14
 EMBED_MAX_BATCH_TOKENS=2048
 # The model whole, 2.38 GB of safetensors, 2.40 GB of ONNX export and 17 MB of small files, rounded up:
@@ -217,7 +219,7 @@ render_unit(){
       -e "s|__IMAGE__|$EMBED_IMAGE|g" -e "s|__HF_CACHE__|$HF_CACHE|g" \
       -e "s|__EMBED_MODEL__|$EMBED_MODEL|g" -e "s|__EMBED_MODEL_DASH__|${EMBED_MODEL//\//--}|g" \
       -e "s|__EMBED_REV__|$EMBED_REV|g" -e "s|__EMBED_PORT__|$PORT|g" \
-      -e "s|__EMBED_MEMORY__|$EMBED_MEMORY|g" -e "s|__EMBED_ROOM_GIB__|$EMBED_ROOM_GIB|g" -e "s|__EMBED_CPUS__|$EMBED_CPUS|g" \
+      -e "s|__EMBED_MEMORY__|$EMBED_MEMORY|g" -e "s|__EMBED_ROOM_GIB__|$EMBED_ROOM_GIB|g" -e "s|__EMBED_AGAIN_GIB__|$EMBED_AGAIN_GIB|g" -e "s|__EMBED_CPUS__|$EMBED_CPUS|g" \
       -e "s|__EMBED_MAX_BATCH_TOKENS__|$EMBED_MAX_BATCH_TOKENS|g" \
       "$HERE/$UNIT.template" > "$1"
   if grep -q '__[A-Z][A-Z0-9_]*__' "$1"; then die "the unit template still holds an unsubstituted placeholder: $(grep -o '__[A-Z][A-Z0-9_]*__' "$1" | sort -u | tr '\n' ' ')"; fi

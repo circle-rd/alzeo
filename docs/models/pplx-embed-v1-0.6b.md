@@ -5,7 +5,7 @@ Face's text-embeddings-inference on the CPU, on a port of its own (30028) and on
 `/v1/embeddings` in the OpenAI shape. The proxy on :30001 relays that route with the box's key while the
 lane runs, so a client keeps one base URL for chat and embeddings alike. It is a lane beside every lane:
 its engine never touches the GPU, so it runs beside whichever lane serves, and its Load stops nothing (its memory is the
-box's, and a text lane loaded after it gets a smaller KV cache: [embed-lane.md](../embed-lane.md)).
+box's: a lane loaded after it gets a smaller KV cache, or leaves the box less, [embed-lane.md](../embed-lane.md)).
 Its licence is MIT.
 
 ## One command
