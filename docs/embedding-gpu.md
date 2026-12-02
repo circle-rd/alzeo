@@ -62,6 +62,25 @@ cores. The GPU lane's `text-embeddings-router` process held 2,683 MiB of device 
 lane beside it held 94,320 MiB) and its container held 1.65 GiB of host memory. A 16 GB cap
 measured 10.28 %; the unit uses 8 GB, which leaves room for tokenisation and the CUDA runtime.
 
+## Beside the 27B lane on `nuk`, 2026-12-02
+
+This is the maintainer's own condition: the lane started after `qwen38-sglang.service`
+(Qwen3.8 27B, 91,402 MiB of device memory) was already serving. TEI's candle context took its
+2,683 MiB next to it and started in 22 s, with no CUDA out-of-memory. The installer's own proof
+ran in this state: two short vectors and 8 chunks of 3,840 tokens, 0 null, and the proxy route
+answered 200.
+
+| condition | chat decode | change |
+|---|---:|---:|
+| chat alone | 18.83 tokens/s | — |
+| chat + one 16 x 512 embedding request | 19.13 tokens/s | +1.6 % (within run-to-run noise) |
+| chat + four concurrent 8 x 512 requests | 17.29 tokens/s | -8.2 % |
+
+The embedding lane alone did 7,701 tokens/s on 16 x 512 and 9,230 tokens/s on four concurrent
+8 x 512. While the 27B decoded, the same loads did 4,239 and 4,323 tokens/s, all vectors finite.
+The lane is installed and enabled as `qwen38-embed.service`; it was left stopped by the installer
+because the previous embedding lane was stopped, then started by the operator.
+
 ## Beside Flash-Next on `nuk`, 2026-12-02
 
 The GPU lane ran on :30029 beside the box's `qwen3.8-flash-next-fp4` lane (vLLM,
