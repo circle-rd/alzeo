@@ -115,7 +115,15 @@ broken engine at boot.
 | batch | `--max-batch-tokens 2048` |
 
 The GPU image tag `121-1.9` and `121-1.9.4` resolve to the same digest on the registry; the
-installer pins the digest, not the tag.
+installer pins the digest, not the tag. TEI v1.9.4 is the release that merged the ARM64 CUDA
+build and the `sm_121` (DGX Spark GB10) target ([#840](https://github.com/huggingface/text-embeddings-inference/pull/840)),
+and the model card documents the same GPU recipe (`--gpus all --shm-size 1g`,
+`--dtype float32`). The unit carries `--shm-size 1g` for that reason.
+
+The batch limit is deliberately the lane's 2,048 tokens, not the 16,384 the model card suggests
+for a large GPU: a test run with `--max-batch-tokens 16384` failed its warmup on `nuk` (the GPU
+memory is shared with the text lane), while 2,048 measured 9,041 tokens/s on 32 x 512 and 8,192
+measured 7,834. Raising it is an operator's choice, not the default.
 
 ## The test server
 

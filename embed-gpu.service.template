@@ -24,7 +24,7 @@ ExecStart=/bin/bash -c 'snap="__HF_CACHE__/hub/__EMBED_MODEL_DIR__/snapshots/__E
   [ -z "$v" ] || [ "$v" -ge $((__EMBED_ROOM_GIB__ * 1048576)) ] && break; [ "$t" = 10 ] || sleep 3; done; \
   [ -z "$v" ] || [ "$v" -ge $((__EMBED_ROOM_GIB__ * 1048576)) ] || { echo "preflight: qwen38-embed.service lacks room: the box had $((v / 1048576)) GiB of memory available and this lane starts with __EMBED_ROOM_GIB__ GiB at least; stop the lane that serves or load one that leaves the box more, then start this one again" >&2; sleep 1; exit 78; }; \
   exec /usr/bin/docker run --rm --name qwen38-embed \
-  --gpus all --network host --no-healthcheck \
+  --gpus all --network host --shm-size 1g --no-healthcheck \
   --memory __EMBED_MEM_MAX__ --memory-swap __EMBED_MEM_MAX__ \
   --cpuset-cpus __EMBED_CPUS__ \
   -e HF_HUB_OFFLINE=1 \

@@ -31,7 +31,7 @@ class TheEngine(unittest.TestCase):
         self.assertIn("--max-batch-tokens __EMBED_MAX_BATCH_TOKENS__", UNIT)
 
     def test_it_runs_on_the_gpu_with_no_key_and_on_loopback(self):
-        self.assertIn("--gpus all --network host", UNIT)
+        self.assertIn("--gpus all --network host --shm-size 1g", UNIT)
         self.assertIn("--hostname 127.0.0.1 --port __EMBED_PORT__", UNIT)
         self.assertNotIn("--api-key", UNIT)
         self.assertNotIn("--api-key-file", INSTALLER)
