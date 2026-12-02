@@ -50,12 +50,15 @@ lane ran on the ten A725 cores; the GPU lane beside the Flash-Next FP4-Local lan
 |---|---:|---:|
 | 8 chunks of ~750 tokens | 10.0 s, 384 tokens/s | 0.42 s, 9,157 tokens/s |
 | 16 x 512 tokens | 12.8 s, 403 tokens/s | 0.60 s, 8,569 tokens/s |
+| 16 x ~128 tokens, the unit's CPU pinning | not measured | 0.285 s, 7,361 tokens/s |
 | 32 x 512 tokens | not measured | 1.15 s, 9,041 tokens/s |
 | 4 concurrent requests of 8 x 512 | not measured | 1.09 s, 9,133 tokens/s |
 | 40 random paragraphs, one per request | all finite | all finite |
 | cosine GPU vs CPU, same short text | — | 0.99999 |
 
-The GPU lane's `text-embeddings-router` process held 2,683 MiB of device memory (the VLLM text
+The 7,361 tokens/s row is the same docker command the unit runs, with tokenisation pinned to
+the ten A725 cores (`--cpuset-cpus 0,1,2,3,4,10,11,12,13,14`); the other GPU rows used all 20
+cores. The GPU lane's `text-embeddings-router` process held 2,683 MiB of device memory (the VLLM text
 lane beside it held 94,320 MiB) and its container held 1.65 GiB of host memory. A 16 GB cap
 measured 10.28 %; the unit uses 8 GB, which leaves room for tokenisation and the CUDA runtime.
 
