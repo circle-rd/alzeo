@@ -62,6 +62,23 @@ cores. The GPU lane's `text-embeddings-router` process held 2,683 MiB of device 
 lane beside it held 94,320 MiB) and its container held 1.65 GiB of host memory. A 16 GB cap
 measured 10.28 %; the unit uses 8 GB, which leaves room for tokenisation and the CUDA runtime.
 
+## Beside Flash-Next on `nuk`, 2026-12-02
+
+The GPU lane ran on :30029 beside the box's `qwen3.8-flash-next-fp4` lane (vLLM,
+`qwen38-flash-local.service`, 93,280 MiB of device memory) while a 256-token chat completion
+decoded. Three runs per condition, median:
+
+| condition | chat decode | change |
+|---|---:|---:|
+| chat alone | 40.35 tokens/s | — |
+| chat + one 16 x 512 embedding request | 36.04 tokens/s | -10.7 % |
+| chat + four concurrent 8 x 512 requests | 34.98 tokens/s | -13.3 % |
+
+The embedding lane alone did 8,194 tokens/s on 16 x 512 and 9,415 tokens/s on four concurrent
+8 x 512. While the chat decoded, the same loads did 4,386 and 4,471 tokens/s, all vectors finite.
+The impact is smaller than the llama.cpp path measured on the reference box (-19 % and -39 %),
+but it is the same shape: background indexing pays in chat decode, not in correctness.
+
 ## Why not llama.cpp
 
 The community F16 GGUF of `bowang0911` records causal Qwen3 attention, so llama.cpp needs
