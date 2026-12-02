@@ -43,6 +43,10 @@ class TheEngine(unittest.TestCase):
         self.assertIn("HF_CACHE", INSTALLER)
         self.assertIn("1_Pooling/config.json", INSTALLER)
         self.assertIn("model.safetensors", INSTALLER)
+        # the host path is checked before the start; the container path is what TEI opens
+        self.assertIn('csnap="__EMBED_CONTAINER_SNAP__"', UNIT)
+        self.assertIn('--model-id "$csnap"', UNIT)
+        self.assertIn("/root/.cache/huggingface/hub/", INSTALLER)
         # the candle backend does not read the ONNX export
         self.assertNotIn("onnx/model.onnx", INSTALLER)
 

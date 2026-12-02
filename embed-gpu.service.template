@@ -18,8 +18,8 @@ ExecStartPre=-/usr/bin/docker rm -f qwen38-embed
 # the tokenizer and the pooling config, all of them, and enough memory for the start. The
 # checks are in the unit's own main process so RestartPreventExitStatus=78 holds; an ExecStartPre
 # would retry forever. A cache on a disk mounted late at boot gets a moment to come.
-ExecStart=/bin/bash -c 'snap="__HF_CACHE__/hub/__EMBED_MODEL_DIR__/snapshots/__EMBED_REV__"; \
-  for f in __EMBED_FILES__; do [ -f "$snap/$f" ] || { echo "preflight: qwen38-embed.service lacks its model: $snap/$f (its disk is not mounted, or the model was never fetched: run ./install-embeddings.sh --fetch)" >&2; sleep 1; exit 78; }; done; \
+ExecStart=/bin/bash -c 'host="__HF_CACHE__/hub/__EMBED_MODEL_DIR__/snapshots/__EMBED_REV__"; csnap="__EMBED_CONTAINER_SNAP__"; \
+  for f in __EMBED_FILES__; do [ -f "$host/$f" ] || { echo "preflight: qwen38-embed.service lacks its model: $host/$f (its disk is not mounted, or the model was never fetched: run ./install-embeddings.sh --fetch)" >&2; sleep 1; exit 78; }; done; \
   for t in {0..10}; do while read -r k v _; do [ "$k" = MemAvailable: ] && break; done < /proc/meminfo; \
   [ -z "$v" ] || [ "$v" -ge $((__EMBED_ROOM_GIB__ * 1048576)) ] && break; [ "$t" = 10 ] || sleep 3; done; \
   [ -z "$v" ] || [ "$v" -ge $((__EMBED_ROOM_GIB__ * 1048576)) ] || { echo "preflight: qwen38-embed.service lacks room: the box had $((v / 1048576)) GiB of memory available and this lane starts with __EMBED_ROOM_GIB__ GiB at least; stop the lane that serves or load one that leaves the box more, then start this one again" >&2; sleep 1; exit 78; }; \
@@ -30,7 +30,7 @@ ExecStart=/bin/bash -c 'snap="__HF_CACHE__/hub/__EMBED_MODEL_DIR__/snapshots/__E
   -e HF_HUB_OFFLINE=1 \
   -v "__HF_CACHE__:/root/.cache/huggingface:ro" \
   __EMBED_IMAGE__ \
-  --model-id "$snap" --revision __EMBED_REV__ \
+  --model-id "$csnap" --revision __EMBED_REV__ \
   --dtype float32 --pooling mean \
   --served-model-name __EMBED_NAME__ \
   --max-batch-tokens __EMBED_MAX_BATCH_TOKENS__ \

@@ -123,6 +123,10 @@ if [ -z "${HF_CACHE:-}" ] && [ -f "$INSTALLED" ]; then
 fi
 HF_CACHE="${HF_CACHE:-$HOME/.cache/huggingface}"
 SNAP="$HF_CACHE/hub/$EMBED_MODEL_DIR/snapshots/$EMBED_REV"
+# The path inside the container. The cache is mounted at /root/.cache/huggingface, and TEI
+# treats --model-id as a local folder only when that folder exists in the container; given the
+# host path, it reads it as a Hub repository id and downloads (nuk, 2026-12-02: a 429 loop).
+CSNAP="/root/.cache/huggingface/hub/$EMBED_MODEL_DIR/snapshots/$EMBED_REV"
 missing_model(){
   local f
   for f in $EMBED_FILES; do [ -f "$SNAP/$f" ] || return 0; done
@@ -201,8 +205,9 @@ fi
 
 render(){
   sed -e "s|__USER__|$(id -un)|g" -e "s|__GROUP__|$(id -gn "$(id -un)")|g" \
-      -e "s|__HF_CACHE__|$HF_CACHE|g" -e "s|__EMBED_MODEL_DIR__|$EMBED_MODEL_DIR|g" \
-      -e "s|__EMBED_REV__|$EMBED_REV|g" -e "s|__EMBED_FILES__|$EMBED_FILES|g" \
+      -e "s|__HF_CACHE__|$HF_CACHE|g" -e "s|__EMBED_CONTAINER_SNAP__|$CSNAP|g" \
+      -e "s|__EMBED_MODEL_DIR__|$EMBED_MODEL_DIR|g" -e "s|__EMBED_REV__|$EMBED_REV|g" \
+      -e "s|__EMBED_FILES__|$EMBED_FILES|g" \
       -e "s|__EMBED_IMAGE__|$EMBED_IMAGE|g" -e "s|__EMBED_NAME__|$EMBED_NAME|g" \
       -e "s|__EMBED_PORT__|$PORT|g" -e "s|__EMBED_CPUS__|$EMBED_CPUS|g" \
       -e "s|__EMBED_MEM_MAX__|$EMBED_MEM_MAX|g" -e "s|__EMBED_ROOM_GIB__|$EMBED_ROOM_GIB|g" \
